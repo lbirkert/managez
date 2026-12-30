@@ -6,24 +6,62 @@
 	class="mangez-logo"
 	width={size}
 	height={size}
-	viewBox="0 0 64 64"
+	viewBox="-40 -79 940 940"
 	fill="none"
 	role="img"
 	aria-label="mangez"
 >
-	<rect x="1" y="1" width="62" height="62" rx="4" fill="var(--inverse-bg)" />
-	<circle cx="32" cy="32" r="12.5" fill="none" stroke="var(--text-inverse)" stroke-width="3" />
-	<circle cx="32" cy="32" r="6" fill="none" stroke="var(--text-inverse)" stroke-width="2" />
+	<!-- white sticker outline behind the black artwork -->
+	<g fill="#ffffff" stroke="#ffffff" stroke-linejoin="round">
+		<path
+			d="M241 131C206 111 159 118 122 148C70 191 43 251 47 297C51 344 95 369 148 369C185 369 218 354 239 340L266 420H596L625 340C647 354 678 369 714 369C769 369 812 344 816 296C820 249 791 190 739 149C702 118 655 112 620 131C598 61 528 9 431 9C334 9 264 61 241 131Z"
+			stroke-width="52"
+		/>
+		<path
+			d="M232 423C320 410 540 410 628 423L628 480C540 494 320 494 232 480Z"
+			stroke-width="48"
+		/>
+		<path
+			d="M430 535C394 510 350 499 300 503C238 508 185 530 140 573C115 598 85 628 54 620C24 612 16 577 36 546C50 523 77 507 104 492C68 491 30 512 10 550C-10 590 8 638 50 670C102 710 175 747 254 771C307 787 363 770 405 737C421 725 430 711 430 692Z"
+			stroke-width="26"
+		/>
+		<path
+			d="M430 535C394 510 350 499 300 503C238 508 185 530 140 573C115 598 85 628 54 620C24 612 16 577 36 546C50 523 77 507 104 492C68 491 30 512 10 550C-10 590 8 638 50 670C102 710 175 747 254 771C307 787 363 770 405 737C421 725 430 711 430 692Z"
+			stroke-width="26"
+			transform="translate(860 0) scale(-1 1)"
+		/>
+	</g>
+
+	<!-- black line-art icon -->
 	<path
-		d="M7 10H9.2V24H10.9V10H13.1V24H14.8V10H17V26L14.8 29V54H9.2V29L7 26Z"
-		fill="var(--text-inverse)"
+		d="M241 131C206 111 159 118 122 148C70 191 43 251 47 297C51 344 95 369 148 369C185 369 218 354 239 340L266 420H596L625 340C647 354 678 369 714 369C769 369 812 344 816 296C820 249 791 190 739 149C702 118 655 112 620 131C598 61 528 9 431 9C334 9 264 61 241 131Z"
+		fill="#ffffff"
+		stroke="#050505"
+		stroke-width="24"
+		stroke-linejoin="round"
 	/>
 	<path
-		d="M48 54V34L46 30V12L52 8L56 12V28L54 32V54H48Z"
-		fill="var(--text-inverse)"
+		d="M430 242V420M260 247C310 286 344 346 349 420M599 247C551 286 516 346 510 420"
+		stroke="#050505"
+		stroke-width="22"
+		stroke-linecap="round"
 	/>
-	<circle cx="39" cy="20" r="4" fill="var(--inverse-bg)" />
-	<circle cx="44" cy="24" r="3.2" fill="var(--inverse-bg)" />
+	<path
+		d="M232 423C320 410 540 410 628 423L628 480C540 494 320 494 232 480Z"
+		fill="#ffffff"
+		stroke="#050505"
+		stroke-width="22"
+		stroke-linejoin="round"
+	/>
+	<path
+		d="M430 535C394 510 350 499 300 503C238 508 185 530 140 573C115 598 85 628 54 620C24 612 16 577 36 546C50 523 77 507 104 492C68 491 30 512 10 550C-10 590 8 638 50 670C102 710 175 747 254 771C307 787 363 770 405 737C421 725 430 711 430 692Z"
+		fill="#050505"
+	/>
+	<path
+		d="M430 535C394 510 350 499 300 503C238 508 185 530 140 573C115 598 85 628 54 620C24 612 16 577 36 546C50 523 77 507 104 492C68 491 30 512 10 550C-10 590 8 638 50 670C102 710 175 747 254 771C307 787 363 770 405 737C421 725 430 711 430 692Z"
+		fill="#050505"
+		transform="translate(860 0) scale(-1 1)"
+	/>
 </svg>
 
 <style>
