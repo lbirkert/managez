@@ -53,6 +53,7 @@ fn build_install_command(
     public_url: Option<&str>,
     token: &str,
     name: Option<&str>,
+    target: Option<&str>,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let qbase = shell_single_quote(base);
@@ -60,10 +61,36 @@ fn build_install_command(
     let mut command = format!(
         "curl -fsSL {qbase}/api/agent/install.sh | sudo sh -s -- --server {qbase} --token {qtoken}"
     );
+    if let Some(target) = target {
+        command.push_str(&format!(" --target {}", shell_single_quote(target)));
+    }
     if let Some(name) = name {
         command.push_str(&format!(" --name {}", shell_single_quote(name)));
     }
     Some(command)
+}
+
+const AGENT_TARGETS: [(&str, &str); 5] = [
+    ("linux-x86_64", "Linux · x86_64"),
+    ("linux-aarch64", "Linux · arm64"),
+    ("linux-armv7", "Linux · armv7"),
+    ("macos-aarch64", "macOS · Apple Silicon"),
+    ("macos-x86_64", "macOS · Intel"),
+];
+
+async fn available_agent_targets(dir: &std::path::Path) -> Vec<(&'static str, &'static str)> {
+    let mut available = Vec::new();
+    for (target, label) in AGENT_TARGETS {
+        let path = dir.join(format!("mangez-agent-{target}"));
+        if tokio::fs::metadata(&path)
+            .await
+            .map(|meta| meta.is_file())
+            .unwrap_or(false)
+        {
+            available.push((target, label));
+        }
+    }
+    available
 }
 
 pub async fn list_agents(
@@ -181,8 +208,28 @@ pub async fn create_enrollment_token(
     )
     .await;
 
-    let install_command =
-        build_install_command(state.config.public_url.as_deref(), &token, name.as_deref());
+    let install_command = build_install_command(
+        state.config.public_url.as_deref(),
+        &token,
+        name.as_deref(),
+        None,
+    );
+    let available_targets = available_agent_targets(&state.config.agent_binary_dir).await;
+    let install_commands: Vec<Value> = available_targets
+        .iter()
+        .map(|(target, label)| {
+            json!({
+                "target": target,
+                "label": label,
+                "command": build_install_command(
+                    state.config.public_url.as_deref(),
+                    &token,
+                    name.as_deref(),
+                    Some(target),
+                ),
+            })
+        })
+        .collect();
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -192,6 +239,7 @@ pub async fn create_enrollment_token(
             "name": name,
             "expires_at": expires_at,
             "install_command": install_command,
+            "install_commands": install_commands,
         })),
     ))
 }

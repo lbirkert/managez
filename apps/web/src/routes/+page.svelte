@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { PUBLIC_API_URL } from '$app/env/public';
+	import Logo from '#lib/Logo.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 
 	type ProjectMembership = {
@@ -43,12 +44,19 @@
 		updated_at: string;
 	};
 
+	type InstallTarget = {
+		target: string;
+		label: string;
+		command: string | null;
+	};
+
 	type IssuedToken = {
 		id: string;
 		token: string;
 		name: string | null;
 		expires_at: string;
 		install_command: string | null;
+		install_commands?: InstallTarget[];
 	};
 
 	type Member = {
@@ -112,6 +120,9 @@
 	let selectedProjectId = $state('');
 	const selectedProject = $derived(
 		me?.projects.find((project) => project.project_id === selectedProjectId) ?? null
+	);
+	const activeTabLabel = $derived(
+		activeTab === 'machines' ? 'Machines' : activeTab === 'members' ? 'Members' : 'Account'
 	);
 	const canManageAgents = $derived(
 		selectedProject ? ['owner', 'admin'].includes(selectedProject.role) : false
@@ -178,6 +189,7 @@
 	let enrollMinutes = $state(60);
 	let tokenBusy = $state(false);
 	let issuedToken = $state<IssuedToken | null>(null);
+	let selectedInstallTarget = $state('');
 	let tokenError = $state('');
 	let copyStatus = $state('');
 	let terminalAgent = $state<Agent | null>(null);
@@ -216,14 +228,23 @@
 	let sessionsMessage = $state('');
 	let sessionsBusy = $state(false);
 
+	const installTargets = $derived(issuedToken?.install_commands ?? []);
+	const activeInstallTarget = $derived(
+		installTargets.find((target) => target.target === selectedInstallTarget) ??
+			installTargets[0] ??
+			null
+	);
 	const installCommand = $derived.by(() => {
 		if (!issuedToken) return '';
-		if (issuedToken.install_command) return issuedToken.install_command;
+		if (activeInstallTarget?.command) return activeInstallTarget.command;
 		const base = (
 			apiBase || (typeof window !== 'undefined' ? window.location.origin : '')
 		).replace(/\/$/, '');
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | sudo sh -s -- --server ${quote(base)} --token ${quote(issuedToken.token)}`;
+		if (activeInstallTarget?.target) {
+			command += ` --target ${quote(activeInstallTarget.target)}`;
+		}
 		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
 		return command;
 	});
@@ -538,6 +559,8 @@
 				return;
 			}
 			issuedToken = (await res.json()) as IssuedToken;
+			const targets = issuedToken.install_commands ?? [];
+			selectedInstallTarget = targets[0]?.target ?? '';
 			enrollName = '';
 		} catch {
 			tokenError = 'API unreachable';
@@ -965,18 +988,16 @@
 	});
 </script>
 
-<main>
-	<header class="topbar">
+<div class="app-shell">
+	<header class="app-topbar">
 		<div class="brand">
-			<span class="brand-mark" aria-hidden="true">m</span>
-			<div>
-				<h1>mangez</h1>
-				<p class="muted topbar-sub">Host management for standalone machines, Docker and Proxmox VE</p>
-			</div>
+			<Logo size={28} />
+			<h1>mangez</h1>
 		</div>
 		{#if me}
-			<div class="session">
-				<span class="muted">{me.user.display_name} · {me.user.email}</span>
+			<div class="topbar-session">
+				<span class="topbar-user">{me.user.display_name}</span>
+				<span class="muted topbar-email">{me.user.email}</span>
 				<button class="secondary small-btn" onclick={logout}>Sign out</button>
 			</div>
 		{/if}
@@ -1052,99 +1073,139 @@
 	{/if}
 
 	{#if loading}
-		<p class="muted">Loading…</p>
+		<div class="loading-state"><p class="muted">Loading…</p></div>
 	{:else if me}
-		<div class="project-bar card">
-			{#if me.projects.length > 0}
-				<label>
-					Project
-					<select value={selectedProjectId} onchange={selectProject}>
-						{#each me.projects as project (project.project_id)}
-							<option value={project.project_id}>
-								{project.project_name} ({project.role})
-							</option>
-						{/each}
-					</select>
-				</label>
-				{#if selectedProject}
-					<span class="badge">{roleLabel(selectedProject.role)}</span>
-				{/if}
-				<button
-					class="secondary small-btn"
-					onclick={() => {
-						newProjectOpen = !newProjectOpen;
-						newProjectError = '';
-					}}
-				>
-					{newProjectOpen ? 'Cancel' : 'New project'}
-				</button>
-			{:else}
-				<span class="muted">No projects yet.</span>
-				<button
-					class="small-btn"
-					onclick={() => {
-						newProjectOpen = true;
-						newProjectError = '';
-					}}
-				>
-					Create project
-				</button>
-			{/if}
-		</div>
+		<div class="app-body">
+			<aside class="sidebar" aria-label="Project navigation">
+				<div class="sidebar-panel">
+					<span class="sidebar-heading">Project</span>
+					{#if me.projects.length > 0}
+						<select value={selectedProjectId} onchange={selectProject} aria-label="Select project">
+							{#each me.projects as project (project.project_id)}
+								<option value={project.project_id}>
+									{project.project_name} ({project.role})
+								</option>
+							{/each}
+						</select>
+						<div class="sidebar-project-meta">
+							{#if selectedProject}
+								<span class="badge">{roleLabel(selectedProject.role)}</span>
+							{/if}
+							<button
+								class="secondary small-btn"
+								onclick={() => {
+									newProjectOpen = !newProjectOpen;
+									newProjectError = '';
+								}}
+							>
+								{newProjectOpen ? 'Cancel' : 'New project'}
+							</button>
+						</div>
+					{:else}
+						<p class="muted small">No projects yet.</p>
+						<button
+							class="small-btn"
+							onclick={() => {
+								newProjectOpen = true;
+								newProjectError = '';
+							}}
+						>
+							Create project
+						</button>
+					{/if}
 
-		{#if newProjectOpen}
-			<form class="card inline-project-form" onsubmit={createProject}>
-				<label>
-					Project name
-					<input
-						type="text"
-						required
-						maxlength="100"
-						placeholder="e.g. Production"
-						bind:value={newProjectName}
-					/>
-				</label>
-				{#if newProjectError}
-					<p class="error">{newProjectError}</p>
-				{/if}
-				<div class="inline-actions">
-					<button type="submit" disabled={newProjectBusy}>
-						{newProjectBusy ? 'Creating…' : 'Create project'}
+					{#if newProjectOpen}
+						<form class="sidebar-project-form" onsubmit={createProject}>
+							<label>
+								Project name
+								<input
+									type="text"
+									required
+									maxlength="100"
+									placeholder="e.g. Production"
+									bind:value={newProjectName}
+								/>
+							</label>
+							{#if newProjectError}
+								<p class="error">{newProjectError}</p>
+							{/if}
+							<div class="inline-actions">
+								<button type="submit" disabled={newProjectBusy}>
+									{newProjectBusy ? 'Creating…' : 'Create'}
+								</button>
+								<button
+									type="button"
+									class="secondary"
+									onclick={() => {
+										newProjectOpen = false;
+										newProjectError = '';
+									}}
+								>
+									Cancel
+								</button>
+							</div>
+						</form>
+					{/if}
+				</div>
+
+				<nav class="sidebar-nav" aria-label="Sections">
+					<span class="sidebar-heading">Workspace</span>
+					<button
+						class={activeTab === 'machines' ? 'sidebar-item active' : 'sidebar-item'}
+						onclick={() => (activeTab = 'machines')}
+					>
+						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<rect x="2" y="2.5" width="12" height="4.5" rx="1" stroke="currentColor" stroke-width="1.2" />
+							<rect x="2" y="9" width="12" height="4.5" rx="1" stroke="currentColor" stroke-width="1.2" />
+							<circle cx="4.5" cy="4.75" r="0.8" fill="currentColor" />
+							<circle cx="4.5" cy="11.25" r="0.8" fill="currentColor" />
+						</svg>
+						<span>Machines</span>
+						<span class="nav-count">{agents.length}</span>
 					</button>
 					<button
-						type="button"
-						class="secondary"
-						onclick={() => {
-							newProjectOpen = false;
-							newProjectError = '';
-						}}
+						class={activeTab === 'members' ? 'sidebar-item active' : 'sidebar-item'}
+						onclick={() => (activeTab = 'members')}
 					>
-						Cancel
+						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<circle cx="6" cy="5" r="2.25" stroke="currentColor" stroke-width="1.2" />
+							<path d="M2 13c0-2 1.8-3.5 4-3.5s4 1.5 4 3.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+							<path d="M11 3.4a2.1 2.1 0 0 1 0 4.1M11.5 9.8c1.5.2 2.5 1.4 2.5 3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+						</svg>
+						<span>Members</span>
 					</button>
-				</div>
-			</form>
-		{/if}
+					<button
+						class={activeTab === 'account' ? 'sidebar-item active' : 'sidebar-item'}
+						onclick={() => (activeTab = 'account')}
+					>
+						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<circle cx="8" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" />
+							<path d="M2.75 13.5c0-2.5 2.35-4.25 5.25-4.25s5.25 1.75 5.25 4.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+						</svg>
+						<span>Account</span>
+					</button>
+				</nav>
 
-		<nav class="tabs" aria-label="Sections">
-			<button
-				class={activeTab === 'machines' ? 'tab active' : 'tab'}
-				onclick={() => (activeTab = 'machines')}
-			>
-				Machines
-			</button>
-			<button
-				class={activeTab === 'members' ? 'tab active' : 'tab'}
-				onclick={() => (activeTab = 'members')}
-			>
-				Members
-			</button>
-			<button
-				class={activeTab === 'account' ? 'tab active' : 'tab'}
-				onclick={() => (activeTab = 'account')}
-			>
-				Account
-			</button>
-		</nav>
+				<div class="sidebar-footer">
+					<div class="sidebar-status">
+						<span class={onlineAgents.length > 0 ? 'status-dot active' : 'status-dot'}></span>
+						<span>{onlineAgents.length} of {agents.length} machines online</span>
+					</div>
+					<div class="sidebar-account">
+						<span class="sidebar-user">{me.user.display_name}</span>
+						<span class="sidebar-email">{me.user.email}</span>
+					</div>
+				</div>
+			</aside>
+
+			<main class="content">
+				<div class="content-breadcrumb">
+					<span>Projects</span>
+					<span aria-hidden="true">/</span>
+					<span>{selectedProject?.project_name ?? 'No project'}</span>
+					<span aria-hidden="true">/</span>
+					<span class="current">{activeTabLabel}</span>
+				</div>
 
 		{#if activeTab === 'machines'}
 			{#if !selectedProject}
@@ -1351,6 +1412,28 @@
 										current origin. Set PUBLIC_URL to your public API URL for a ready-to-share
 										command.
 									</p>
+								{/if}
+								{#if installTargets.length === 0}
+									<p class="hint">
+										No agent binaries are staged on the server yet. Run <code>just stage-agent</code>
+										(or let <code>just dev</code> run it), then generate a new command.
+									</p>
+								{:else if installTargets.length > 1}
+									<div class="segmented" role="group" aria-label="Target platform">
+										{#each installTargets as target (target.target)}
+											<button
+												type="button"
+												class={selectedInstallTarget === target.target
+													? 'segment active'
+													: 'segment'}
+												onclick={() => (selectedInstallTarget = target.target)}
+											>
+												{target.label}
+											</button>
+										{/each}
+									</div>
+								{:else if activeInstallTarget}
+									<p class="muted small target-label">{activeInstallTarget.label}</p>
 								{/if}
 								<pre class="command">{installCommand}</pre>
 								<div class="install-actions">
@@ -1704,11 +1787,14 @@
 				{/if}
 			</div>
 		{/if}
+			</main>
+		</div>
 	{:else}
-		<div class="card auth-card">
-			<p>
-				{mode === 'login' ? 'Sign in to your account' : 'Create an account and project'}
-			</p>
+		<main class="auth-main">
+			<div class="card auth-card">
+				<p class="auth-title">
+					{mode === 'login' ? 'Sign in to your account' : 'Create an account and project'}
+				</p>
 			<form onsubmit={submitAuth}>
 				<label>
 					Email
@@ -1763,7 +1849,8 @@
 					</p>
 				{/if}
 			</form>
-		</div>
+			</div>
+		</main>
 	{/if}
 
 	{#if terminalAgent && selectedProject}
@@ -1774,4 +1861,4 @@
 			onclose={() => (terminalAgent = null)}
 		/>
 	{/if}
-</main>
+</div>

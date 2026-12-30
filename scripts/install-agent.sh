@@ -6,6 +6,7 @@
 #     --server "$SERVER" --token "$ENROLLMENT_TOKEN" [--name "my-box"]
 #
 # Optional flags:
+#   --target OS-ARCH                 Explicit download target (e.g. linux-x86_64)
 #   --binary /path/to/mangez-agent   Use an already available local binary
 #   --binary-url URL                 Download the binary from a custom URL
 set -eu
@@ -15,6 +16,7 @@ TOKEN=""
 NAME=""
 BINARY=""
 BINARY_URL=""
+TARGET=""
 
 usage() {
 	cat <<'EOF'
@@ -24,6 +26,7 @@ Options:
   --server URL        Base URL of the mangez server (required)
   --token TOKEN       One-time enrollment token (required)
   --name NAME         Optional friendly name for this machine
+  --target OS-ARCH    Download a specific target (default: detect this host)
   --binary PATH       Use a local mangez-agent binary instead of downloading
   --binary-url URL    Download the binary from a custom URL
   -h, --help          Show this help
@@ -45,6 +48,11 @@ while [ $# -gt 0 ]; do
 		--name)
 			[ $# -ge 2 ] || { echo "error: --name needs a value" >&2; exit 2; }
 			NAME="$2"
+			shift 2
+			;;
+		--target)
+			[ $# -ge 2 ] || { echo "error: --target needs a value" >&2; exit 2; }
+			TARGET="$2"
 			shift 2
 			;;
 		--binary)
@@ -84,26 +92,36 @@ SERVER="${SERVER%/}"
 
 OS_RAW="$(uname -s)"
 case "$OS_RAW" in
-	Linux) OS="linux" ;;
-	Darwin) OS="macos" ;;
+	Linux) HOST_OS="linux" ;;
+	Darwin) HOST_OS="macos" ;;
 	*)
 		echo "error: unsupported operating system: $OS_RAW" >&2
 		exit 1
 		;;
 esac
 
-ARCH_RAW="$(uname -m)"
-case "$ARCH_RAW" in
-	x86_64|amd64) ARCH="x86_64" ;;
-	aarch64|arm64) ARCH="aarch64" ;;
-	armv7l|armv7) ARCH="armv7" ;;
-	*)
-		echo "error: unsupported architecture: $ARCH_RAW" >&2
-		exit 1
-		;;
-esac
+if [ -z "$TARGET" ]; then
+	ARCH_RAW="$(uname -m)"
+	case "$ARCH_RAW" in
+		x86_64|amd64) ARCH="x86_64" ;;
+		aarch64|arm64) ARCH="aarch64" ;;
+		armv7l|armv7) ARCH="armv7" ;;
+		*)
+			echo "error: unsupported architecture: $ARCH_RAW" >&2
+			exit 1
+			;;
+	esac
+	TARGET="${HOST_OS}-${ARCH}"
+else
+	case "$TARGET" in
+		linux-*|macos-*) ;;
+		*)
+			echo "error: invalid --target: $TARGET" >&2
+			exit 2
+			;;
+	esac
+fi
 
-TARGET="${OS}-${ARCH}"
 TMP_BIN="$(mktemp "${TMPDIR:-/tmp}/mangez-agent.XXXXXX")"
 cleanup() {
 	rm -f "$TMP_BIN"
@@ -147,7 +165,43 @@ else
 	/usr/local/bin/mangez-agent enroll --server "$SERVER" --token "$TOKEN"
 fi
 
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+if [ "$HOST_OS" = "macos" ]; then
+	PLIST="/Library/LaunchDaemons/com.mangez.agent.plist"
+	mkdir -p /Library/LaunchDaemons /var/log
+	cat >"$PLIST" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.mangez.agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/mangez-agent</string>
+		<string>run</string>
+		<string>--config</string>
+		<string>/etc/mangez/agent.json</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/var/log/mangez-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/mangez-agent.log</string>
+</dict>
+</plist>
+EOF
+	launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
+	if ! launchctl bootstrap system "$PLIST" >/dev/null 2>&1; then
+		launchctl unload "$PLIST" >/dev/null 2>&1 || true
+		launchctl load -w "$PLIST"
+	fi
+	launchctl kickstart -k system/com.mangez.agent >/dev/null 2>&1 || true
+	echo "mangez-agent is installed, enrolled, and running under launchd."
+	echo "Logs: tail -f /var/log/mangez-agent.log"
+elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 	cat >/etc/systemd/system/mangez-agent.service <<'EOF'
 [Unit]
 Description=mangez host agent

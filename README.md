@@ -1,3 +1,5 @@
+<img src="apps/web/static/logo.svg" width="64" height="64" alt="mangez logo" align="right" />
+
 # mangez
 
 Self-hostable control plane for monitoring and managing **standalone machines**, **Docker** hosts/containers, and **Proxmox VE** from one place.
@@ -16,7 +18,7 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux/macOS (x86_64/aarch64/armv7 targets) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions.
-- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch, enrolls it, and installs a systemd service with automatic restart.
+- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch (Linux and macOS), enrolls it, and installs a systemd service or launchd daemon with automatic restart. The UI offers per-platform install commands for the agent binaries staged on the server (`just stage-agent`).
 - **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and remove machines. The UI auto-refreshes every 5 seconds.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, remove members, and rename/delete projects. Pending invitations can be listed and revoked.

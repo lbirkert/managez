@@ -1,12 +1,35 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Build the host agent binary and stage it for /api/agent/download.
+stage-agent:
+    #!/bin/sh
+    set -eu
+    cargo build -p mangez-agent
+    mkdir -p agent-bin
+    os="$(uname -s)"
+    case "$os" in
+        Linux) os=linux ;;
+        Darwin) os=macos ;;
+        *) echo "unsupported operating system: $os" >&2; exit 1 ;;
+    esac
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64) arch=x86_64 ;;
+        aarch64|arm64) arch=aarch64 ;;
+        armv7l|armv7) arch=armv7 ;;
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
+    esac
+    target="mangez-agent-${os}-${arch}"
+    cp target/debug/mangez-agent "agent-bin/${target}"
+    echo "Staged agent-bin/${target}"
+
 # Build the Rust workspace (API + agent) and the SvelteKit frontend.
-build:
+build: stage-agent
     cargo build --workspace
     cd apps/web && npm run build
 
 # Run the API and frontend dev servers together. Requires .env with DATABASE_URL.
-dev:
+dev: stage-agent
     #!/usr/bin/env bash
     set -euo pipefail
     # Put each background job in its own process group so cleanup also stops
