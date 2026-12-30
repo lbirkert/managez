@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { PUBLIC_API_URL } from '$app/env/public';
-	import RFB from '@novnc/novnc';
+	import type RFB from '@novnc/novnc';
 
 	type Props = {
 		projectId: string;
@@ -39,56 +39,58 @@
 	}
 
 	onMount(() => {
-		try {
-			const client = new RFB(container, vncUrl());
-			rfb = client;
-			client.background = '#000000';
-			client.scaleViewport = true;
-			client.resizeSession = false;
-			client.focusOnClick = true;
-
-			client.addEventListener('connect', () => {
+		void (async () => {
+			try {
+				const { default: RFBClient } = await import('@novnc/novnc');
 				if (disposed) return;
-				status = 'connected';
-				error = '';
-				needPassword = false;
-				client.focus();
-			});
 
-			client.addEventListener('credentialsrequired', () => {
+				const client = new RFBClient(container, vncUrl());
+				rfb = client;
+				client.background = '#000000';
+				client.scaleViewport = true;
+				client.resizeSession = false;
+				client.focusOnClick = true;
+
+				client.addEventListener('connect', () => {
+					if (disposed) return;
+					status = 'connected';
+					error = '';
+					needPassword = false;
+					client.focus();
+				});
+
+				client.addEventListener('credentialsrequired', () => {
+					if (disposed) return;
+					status = 'authentication required';
+					needPassword = true;
+					error = '';
+				});
+
+				client.addEventListener('securityfailure', (event) => {
+					const detail = (event as CustomEvent<{ status?: string }>).detail;
+					status = 'error';
+					error = detail?.status
+						? `VNC authentication failed (${detail.status})`
+						: 'VNC authentication failed';
+				});
+
+				client.addEventListener('disconnect', (event) => {
+					if (disposed) return;
+					const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean;
+					status = clean ? 'disconnected' : 'connection lost';
+				});
+			} catch (err) {
 				if (disposed) return;
-				status = 'authentication required';
-				needPassword = true;
-				error = '';
-			});
-
-			client.addEventListener('securityfailure', (event) => {
-				const detail = (event as CustomEvent<{ status?: string }>).detail;
 				status = 'error';
-				error = detail?.status ? `VNC authentication failed (${detail.status})` : 'VNC authentication failed';
-			});
-
-			client.addEventListener('disconnect', (event) => {
-				if (disposed) return;
-				const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean;
-				status = clean ? 'disconnected' : 'connection lost';
-			});
-		} catch (err) {
-			status = 'error';
-			error = err instanceof Error ? err.message : 'Failed to initialize VNC client';
-		}
+				error = err instanceof Error ? err.message : 'Failed to initialize VNC client';
+			}
+		})();
 
 		return () => {
 			disposed = true;
 			rfb?.disconnect();
 			rfb = undefined;
 		};
-	});
-
-	onDestroy(() => {
-		disposed = true;
-		rfb?.disconnect();
-		rfb = undefined;
 	});
 </script>
 
