@@ -106,10 +106,12 @@ if [ -z "$TOKEN" ]; then
 	exit 2
 fi
 
-if [ -z "$SERVER" ] || [ "$SERVER" = "{{SERVER_URL}}" ]; then
-	echo "error: this installer must be downloaded from a mangez server" >&2
-	exit 1
-fi
+case "$SERVER" in
+	""|*"{"*)
+		echo "error: this installer must be downloaded from a mangez server" >&2
+		exit 1
+		;;
+esac
 
 case "$MODE" in
 	system|user|transient|transient-root) ;;

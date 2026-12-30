@@ -60,7 +60,7 @@ function PsQuote([string]$Value) {
 if ([string]::IsNullOrWhiteSpace($Token)) {
     Fail '-Token is required'
 }
-if ([string]::IsNullOrWhiteSpace($Server) -or $Server -eq '{{SERVER_URL}}') {
+if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Contains('{')) {
     Fail 'this installer must be downloaded from a mangez server'
 }
 if (($Mode -eq 'system' -or $Mode -eq 'transient-root') -and -not (Test-IsAdmin)) {
