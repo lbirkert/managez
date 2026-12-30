@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
+	import Avatar from '#lib/Avatar.svelte';
 	import {
 		api,
 		formatDateTime,
@@ -14,6 +15,7 @@
 		user_id: string;
 		email: string;
 		display_name: string;
+		avatar_url?: string;
 		role: string;
 		created_at: string;
 	};
@@ -259,8 +261,11 @@
 				{#each members as member (member.user_id)}
 					<div class="list-row">
 						<div class="member-main">
-							<strong>{member.display_name}</strong>
-							<span class="muted small">{member.email}</span>
+							<Avatar name={member.display_name || member.email} url={member.avatar_url} size={30} />
+							<div class="member-text">
+								<strong>{member.display_name}</strong>
+								<span class="muted small">{member.email}</span>
+							</div>
 						</div>
 						<div class="member-actions">
 							{#if canManageRow(member)}

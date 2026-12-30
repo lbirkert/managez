@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import Avatar from '#lib/Avatar.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
@@ -178,6 +179,7 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
+			<Avatar name={agent.name} size={38} />
 			<div>
 				<h2>{agent.name}</h2>
 				<p class="muted small">
@@ -185,7 +187,7 @@
 					{#if agent.agent_version}· v{agent.agent_version}{/if}
 				</p>
 			</div>
-			<span class="badge {agent.online ? 'badge-online' : ''}">
+			<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 				{agent.online ? 'online' : 'offline'}
 			</span>
 		</div>
@@ -287,13 +289,21 @@
 	{/if}
 
 	<div class="histogram-grid">
-		<MetricChart title="CPU usage" subtitle="Last 60 minutes" samples={cpuSeries} unit="%" max={100} />
+		<MetricChart
+			title="CPU usage"
+			subtitle="Last 60 minutes"
+			samples={cpuSeries}
+			unit="%"
+			max={100}
+			tone="cpu"
+		/>
 		<MetricChart
 			title="Memory usage"
 			subtitle="Used of total"
 			samples={memorySeries}
 			unit="%"
 			max={100}
+			tone="memory"
 		/>
 		<MetricChart
 			title="Disk usage"
@@ -301,6 +311,7 @@
 			samples={diskSeries}
 			unit="%"
 			max={100}
+			tone="disk"
 		/>
 	</div>
 

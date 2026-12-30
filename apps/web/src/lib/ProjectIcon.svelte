@@ -8,6 +8,13 @@
 	let { name, iconUrl, size = 20 }: Props = $props();
 	let failed = $state(false);
 	const initial = $derived((name.trim()[0] ?? '?').toUpperCase());
+	const hue = $derived.by(() => {
+		let hash = 0;
+		for (const char of name) {
+			hash = (hash * 31 + char.codePointAt(0)!) >>> 0;
+		}
+		return hash % 360;
+	});
 
 	$effect(() => {
 		iconUrl;
@@ -17,7 +24,7 @@
 
 <span
 	class="project-icon"
-	style={`--project-icon-size: ${size}px`}
+	style={`--project-icon-size: ${size}px; --avatar-hue: ${hue}`}
 	aria-hidden="true"
 >
 	{#if iconUrl && !failed}
@@ -55,10 +62,15 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		filter: grayscale(1);
 	}
 
 	.project-icon-fallback {
+		display: grid;
+		place-items: center;
+		width: 100%;
+		height: 100%;
+		background: hsl(var(--avatar-hue) 55% 88%);
+		color: hsl(var(--avatar-hue) 55% 25%);
 		text-transform: uppercase;
 	}
 </style>

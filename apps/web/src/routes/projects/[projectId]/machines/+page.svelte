@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
+	import Avatar from '#lib/Avatar.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
@@ -275,17 +276,20 @@
 	{:else}
 		<div class="agents-grid">
 			{#each agents as agent (agent.id)}
-				<article class={`agent-card${agent.online ? '' : ' offline'}`}>
+				<article class={`agent-card ${agent.online ? 'online' : 'offline'}`}>
 					<div class="agent-head">
-						<div>
-							<h3><a class="agent-link" href={`/projects/${projectId}/machines/${agent.id}`}>{agent.name}</a></h3>
-							<p class="muted small">
-								{agent.hostname} · {agent.os}/{agent.arch}
-								{#if agent.agent_version}· v{agent.agent_version}{/if}
-							</p>
+						<div class="agent-ident">
+							<Avatar name={agent.name} size={34} />
+							<div>
+								<h3><a class="agent-link" href={`/projects/${projectId}/machines/${agent.id}`}>{agent.name}</a></h3>
+								<p class="muted small">
+									{agent.hostname} · {agent.os}/{agent.arch}
+									{#if agent.agent_version}· v{agent.agent_version}{/if}
+								</p>
+							</div>
 						</div>
 						<span class="badge-line">
-							<span class="badge {agent.online ? 'badge-online' : ''}">
+							<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 								{agent.online ? 'online' : 'offline'}
 							</span>
 							{#if agent.transient}

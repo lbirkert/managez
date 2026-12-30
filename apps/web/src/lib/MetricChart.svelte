@@ -4,15 +4,19 @@
 		value: number;
 	};
 
+	type Tone = 'cpu' | 'memory' | 'disk' | 'neutral';
+
 	type Props = {
 		title: string;
 		subtitle?: string;
 		samples: Sample[];
 		unit?: string;
 		max?: number;
+		tone?: Tone;
 	};
 
-	let { title, subtitle = '', samples, unit = '%', max = 100 }: Props = $props();
+	let { title, subtitle = '', samples, unit = '%', max = 100, tone = 'neutral' }: Props =
+		$props();
 
 	const latest = $derived(samples.length > 0 ? samples[samples.length - 1].value : null);
 	const average = $derived.by(() => {
@@ -33,9 +37,35 @@
 		if (!Number.isFinite(value) || max <= 0) return 0;
 		return Math.min(100, Math.max(0, (value / max) * 100));
 	}
+
+	function pointY(value: number) {
+		return 4 + (100 - heightPercent(value)) * 0.92;
+	}
+
+	const linePoints = $derived.by(() => {
+		if (samples.length === 0) return '';
+		if (samples.length === 1) {
+			const y = pointY(samples[0].value).toFixed(2);
+			return `1,${y} 99,${y}`;
+		}
+		return samples
+			.map((sample, index) => {
+				const x = 1 + (index / (samples.length - 1)) * 98;
+				return `${x.toFixed(2)},${pointY(sample.value).toFixed(2)}`;
+			})
+			.join(' ');
+	});
+
+	const areaPoints = $derived(linePoints ? `1,100 ${linePoints} 99,100` : '');
+
+	const lastPoint = $derived.by(() => {
+		if (samples.length === 0) return null;
+		const last = samples[samples.length - 1];
+		return { x: 99, y: pointY(last.value) };
+	});
 </script>
 
-<figure class="histogram-card">
+<figure class={`histogram-card tone-${tone}`}>
 	<figcaption class="histogram-head">
 		<div>
 			<h4>{title}</h4>
@@ -51,19 +81,36 @@
 			<span></span>
 			<span></span>
 			<span></span>
+			<span></span>
 		</div>
 		{#if samples.length === 0}
 			<div class="histogram-empty muted small">Collecting samples…</div>
 		{:else}
-			<div class="histogram-bars" role="img" aria-label={`${title} history`}>
-				{#each samples as sample, index (index)}
-					<span
-						class={`histogram-bar${index === samples.length - 1 ? ' latest' : ''}`}
-						style={`height: ${heightPercent(sample.value)}%`}
-						title={`${formatValue(sample.value)} · ${new Date(sample.timestamp).toLocaleTimeString()}`}
-					></span>
-				{/each}
-			</div>
+			<svg
+				class="histogram-svg"
+				viewBox="0 0 100 100"
+				preserveAspectRatio="none"
+				role="img"
+				aria-label={`${title} history`}
+			>
+				<polygon points={areaPoints} fill="currentColor" opacity="0.16" />
+				<polyline
+					points={linePoints}
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linejoin="round"
+					stroke-linecap="round"
+					vector-effect="non-scaling-stroke"
+				/>
+			</svg>
+			{#if lastPoint}
+				<span
+					class="histogram-dot"
+					style={`left: ${lastPoint.x}%; top: ${lastPoint.y}%`}
+					title={formatValue(latest)}
+				></span>
+			{/if}
 		{/if}
 	</div>
 

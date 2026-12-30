@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronDown, Plus, Server, Settings, Users } from '@lucide/svelte';
+	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
 	import ProjectIcon from '#lib/ProjectIcon.svelte';
 	import { roleLabel, type Agent, type Me } from '#lib/state.svelte.js';
@@ -26,7 +27,6 @@
 
 	let projectMenuOpen = $state(false);
 	let projectMenuEl: HTMLDivElement | undefined;
-	let avatarFailed = $state(false);
 	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	let resizingSidebar = $state(false);
 	let resizeStartX = 0;
@@ -42,14 +42,6 @@
 		return match ? decodeURIComponent(match[1]) : '';
 	});
 	const currentAgent = $derived(agents.find((agent) => agent.id === machineId) ?? null);
-	const userInitials = $derived(
-		(me.user.display_name || me.user.email || '')
-			.split(/\s+/)
-			.filter(Boolean)
-			.slice(0, 2)
-			.map((part) => part[0]?.toUpperCase() ?? '')
-			.join('') || '?'
-	);
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
@@ -274,19 +266,11 @@
 				href="/settings"
 				title="Open user settings"
 			>
-				<span class="avatar-frame">
-					{#if me.user.avatar_url && !avatarFailed}
-						<img
-							src={me.user.avatar_url}
-							alt=""
-							loading="lazy"
-							referrerpolicy="no-referrer"
-							onerror={() => (avatarFailed = true)}
-						/>
-					{:else}
-						<span>{userInitials}</span>
-					{/if}
-				</span>
+				<Avatar
+					name={me.user.display_name || me.user.email}
+					url={me.user.avatar_url}
+					size={34}
+				/>
 				<span class="sidebar-account-text">
 					<span class="sidebar-user">{me.user.display_name}</span>
 					<span class="sidebar-email">{me.user.email}</span>

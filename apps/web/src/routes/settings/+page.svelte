@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import Avatar from '#lib/Avatar.svelte';
 	import {
 		api,
 		formatDateTime,
@@ -179,9 +180,18 @@
 </script>
 
 <section class="section-head">
-	<div>
-		<h2>User settings</h2>
-		<p class="muted">Manage your profile, password, and active sessions.</p>
+	<div class="machine-title">
+		{#if session.me}
+			<Avatar
+				name={session.me.user.display_name || session.me.user.email}
+				url={session.me.user.avatar_url}
+				size={38}
+			/>
+		{/if}
+		<div>
+			<h2>User settings</h2>
+			<p class="muted">Manage your profile, password, and active sessions.</p>
+		</div>
 	</div>
 	<button class="secondary" onclick={signOut}>Sign out</button>
 </section>

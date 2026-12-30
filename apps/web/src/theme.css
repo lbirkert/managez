@@ -32,6 +32,18 @@
 	--modal-bg: #0a0a0a;
 	--shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.22);
 
+	--chart-cpu: #e57000;
+	--chart-memory: #2f9e5b;
+	--chart-disk: #2f7ed8;
+	--color-online: #2f9e5b;
+	--color-offline: #c94b4b;
+	--online-bg: #e9f6ee;
+	--online-border: #a5d6b5;
+	--online-text: #1e6a3b;
+	--offline-bg: #f9ecec;
+	--offline-border: #e0b4b4;
+	--offline-text: #963636;
+
 	--radius-1: 2px;
 	--radius-2: 3px;
 	--radius-3: 4px;
@@ -60,6 +72,18 @@
 	--overlay: rgba(0, 0, 0, 0.8);
 	--modal-bg: #000000;
 	--shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.7);
+
+	--chart-cpu: #ff8a1f;
+	--chart-memory: #5fd08a;
+	--chart-disk: #5aa9f0;
+	--color-online: #5fd08a;
+	--color-offline: #e07070;
+	--online-bg: rgba(95, 208, 138, 0.14);
+	--online-border: rgba(95, 208, 138, 0.45);
+	--online-text: #8fe3ad;
+	--offline-bg: rgba(224, 112, 112, 0.14);
+	--offline-border: rgba(224, 112, 112, 0.45);
+	--offline-text: #ef9a9a;
 }
 
 *,
@@ -349,9 +373,9 @@ textarea:disabled {
 }
 
 .badge-online {
-	border-color: var(--inverse-bg);
-	background: var(--inverse-bg);
-	color: var(--text-inverse);
+	border-color: var(--online-border);
+	background: var(--online-bg);
+	color: var(--online-text);
 }
 
 .badge-online::before {
@@ -359,7 +383,21 @@ textarea:disabled {
 	width: 5px;
 	height: 5px;
 	border-radius: 1px;
-	background: currentColor;
+	background: var(--color-online);
+}
+
+.badge-offline {
+	border-color: var(--offline-border);
+	background: var(--offline-bg);
+	color: var(--offline-text);
+}
+
+.badge-offline::before {
+	content: '';
+	width: 5px;
+	height: 5px;
+	border-radius: 1px;
+	background: var(--color-offline);
 }
 
 .error,

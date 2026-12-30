@@ -99,6 +99,8 @@ body.resizing-sidebar {
 	--inverse-bg: #f7f7f7;
 	--inverse-bg-hover: #ffffff;
 	--selection: rgba(255, 255, 255, 0.22);
+	--color-online: #5fd08a;
+	--color-offline: #e07070;
 	position: sticky;
 	top: 0;
 	display: flex;
@@ -326,7 +328,11 @@ body.resizing-sidebar {
 }
 
 .sidebar-machine.active .status-dot {
-	background: var(--bg);
+	background: #1e7a44;
+}
+
+.sidebar-machine.active .status-dot:not(.active) {
+	background: #9c3838;
 }
 
 .sidebar-machine-name {
@@ -372,12 +378,13 @@ body.resizing-sidebar {
 	width: 6px;
 	height: 6px;
 	flex: none;
-	border-radius: 1px;
-	background: var(--border-strong);
+	border-radius: 50%;
+	background: var(--color-offline);
 }
 
 .status-dot.active {
-	background: var(--text);
+	background: var(--color-online);
+	box-shadow: 0 0 5px var(--color-online);
 }
 
 .sidebar-account-row {
@@ -407,11 +414,12 @@ body.resizing-sidebar {
 	background: var(--surface-hover);
 }
 
-.avatar-frame {
-	display: grid;
+.entity-avatar {
+	position: relative;
+	display: inline-grid;
 	place-items: center;
-	width: 34px;
-	height: 34px;
+	width: var(--avatar-size, 32px);
+	height: var(--avatar-size, 32px);
 	flex: none;
 	overflow: hidden;
 	border: 1px solid var(--border-strong);
@@ -419,15 +427,26 @@ body.resizing-sidebar {
 	background: var(--surface);
 	color: var(--text);
 	font-family: var(--font-mono);
-	font-size: 0.7rem;
+	font-size: calc(var(--avatar-size, 32px) * 0.34);
 	font-weight: 600;
+	line-height: 1;
 }
 
-.avatar-frame img {
+.entity-avatar img {
+	position: absolute;
+	inset: 0;
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
-	filter: grayscale(1) contrast(1.15);
+}
+
+.entity-avatar-initials {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	height: 100%;
+	background: hsl(var(--avatar-hue, 210) 55% 88%);
+	color: hsl(var(--avatar-hue, 210) 55% 25%);
 }
 
 .sidebar-account-text {
@@ -598,9 +617,18 @@ body.resizing-sidebar {
 	gap: 0.85rem;
 	padding: 1.1rem;
 	border: 1px solid var(--border);
+	border-left-width: 3px;
 	border-radius: var(--radius-3);
 	background: var(--surface);
 	transition: border-color 140ms ease;
+}
+
+.agent-card.online {
+	border-left-color: var(--color-online);
+}
+
+.agent-card.offline {
+	border-left-color: var(--color-offline);
 }
 
 .agent-card:hover {
@@ -625,6 +653,13 @@ body.resizing-sidebar {
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 0.75rem;
+}
+
+.agent-ident {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.65rem;
+	min-width: 0;
 }
 
 .agent-head h3 {
@@ -753,7 +788,14 @@ body.resizing-sidebar {
 	border-top: 1px solid var(--border);
 }
 
-.member-main,
+.member-main {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	min-width: 0;
+}
+
+.member-text,
 .session-info {
 	display: grid;
 	gap: 0.15rem;
@@ -1090,13 +1132,27 @@ body.resizing-sidebar {
 }
 
 .histogram-card {
+	--chart-color: var(--text-muted);
 	display: grid;
 	gap: 0.55rem;
 	margin: 0;
 	padding: 0.85rem;
 	border: 1px solid var(--border);
+	border-top: 2px solid var(--chart-color);
 	border-radius: var(--radius-2);
 	background: var(--surface);
+}
+
+.histogram-card.tone-cpu {
+	--chart-color: var(--chart-cpu);
+}
+
+.histogram-card.tone-memory {
+	--chart-color: var(--chart-memory);
+}
+
+.histogram-card.tone-disk {
+	--chart-color: var(--chart-disk);
 }
 
 .histogram-head {
@@ -1112,8 +1168,20 @@ body.resizing-sidebar {
 	font-weight: 600;
 }
 
+.histogram-head h4::before {
+	content: '';
+	display: inline-block;
+	width: 7px;
+	height: 7px;
+	margin-right: 0.4rem;
+	border-radius: 50%;
+	background: var(--chart-color);
+	vertical-align: baseline;
+}
+
 .histogram-current {
 	flex: none;
+	color: var(--chart-color);
 	font-family: var(--font-mono);
 	font-size: 1rem;
 	font-weight: 600;
@@ -1121,7 +1189,7 @@ body.resizing-sidebar {
 
 .histogram-plot {
 	position: relative;
-	height: 120px;
+	height: 130px;
 	border: 1px solid var(--border);
 	background: var(--bg);
 	overflow: hidden;
@@ -1131,37 +1199,36 @@ body.resizing-sidebar {
 	position: absolute;
 	inset: 0;
 	display: grid;
-	grid-template-rows: repeat(3, 1fr);
+	grid-template-rows: repeat(4, 1fr);
 }
 
 .histogram-lines span {
-	border-top: 1px solid var(--border);
-	opacity: 0.65;
+	border-top: 1px dashed var(--border);
+	opacity: 0.85;
 }
 
 .histogram-lines span:first-child {
 	border-top: 0;
 }
 
-.histogram-bars {
+.histogram-svg {
 	position: absolute;
 	inset: 0;
-	display: flex;
-	align-items: flex-end;
-	gap: 1px;
-	padding: 2px;
+	width: 100%;
+	height: 100%;
+	color: var(--chart-color);
+	overflow: visible;
 }
 
-.histogram-bar {
-	flex: 1;
-	min-width: 1px;
-	background: var(--text-muted);
-	opacity: 0.72;
-}
-
-.histogram-bar.latest {
-	background: var(--text);
-	opacity: 1;
+.histogram-dot {
+	position: absolute;
+	width: 7px;
+	height: 7px;
+	border: 1.5px solid var(--bg);
+	border-radius: 50%;
+	background: var(--chart-color);
+	box-shadow: 0 0 0 1px var(--chart-color);
+	transform: translate(-50%, -50%);
 }
 
 .histogram-empty {
