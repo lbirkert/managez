@@ -10,6 +10,10 @@ fn default_heartbeat_interval() -> u64 {
     DEFAULT_HEARTBEAT_INTERVAL_SECS
 }
 
+fn default_vnc_target() -> String {
+    "127.0.0.1:5900".to_owned()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
     pub server_url: String,
@@ -17,6 +21,9 @@ pub struct AgentConfig {
     pub agent_token: String,
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_seconds: u64,
+    /// Local VNC server address on this machine used for browser VNC sessions.
+    #[serde(default = "default_vnc_target")]
+    pub vnc_target: String,
 }
 
 impl AgentConfig {

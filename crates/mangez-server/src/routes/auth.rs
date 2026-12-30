@@ -7,6 +7,7 @@ use chrono::Utc;
 use mangez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
 use mangez_core::Role;
 use mangez_db::{membership, project, session, user};
+use md5::{Digest, Md5};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
@@ -52,7 +53,17 @@ pub struct UserResponse {
     pub id: Uuid,
     pub email: String,
     pub display_name: String,
+    pub avatar_url: String,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+fn gravatar_url(email: &str) -> String {
+    let digest = Md5::digest(normalize_email(email).as_bytes());
+    let hash = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("https://www.gravatar.com/avatar/{hash}?d=identicon&s=160")
 }
 
 impl From<&user::Model> for UserResponse {
@@ -61,6 +72,7 @@ impl From<&user::Model> for UserResponse {
             id: user.id,
             email: user.email.clone(),
             display_name: user.display_name.clone(),
+            avatar_url: gravatar_url(&user.email),
             created_at: user.created_at,
         }
     }
@@ -190,6 +202,7 @@ pub async fn register(
             "id": user_id,
             "email": email,
             "display_name": display_name,
+            "avatar_url": gravatar_url(&email),
             "created_at": now,
         },
         "project": {

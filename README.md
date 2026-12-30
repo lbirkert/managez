@@ -18,11 +18,13 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux/macOS (x86_64/aarch64/armv7 targets) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions.
-- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the explicitly selected target platform (Linux and macOS), enrolls the machine, and installs a systemd service or launchd daemon with automatic restart. The UI lets you pick the target machine platform for every install command and marks binaries staged on the server (`just stage-agent`).
+- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the explicitly selected target platform (Linux and macOS), enrolls the machine, and supports three run modes: `system` (root systemd service or launchd daemon), `user` (non-root systemd user service or macOS LaunchAgent), and `foreground` (no service; prints the run command). The UI lets you pick the target machine platform and run mode for every install command and marks binaries staged on the server (`just stage-agent`).
 - **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and remove machines. The UI auto-refreshes every 5 seconds.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
-- **Projects, members, and invitations** — machines belong to projects; owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, remove members, and rename/delete projects. Pending invitations can be listed and revoked.
-- **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. Invitation links support both new-account registration and existing-account sign-in.
+- **VNC console over the agent tunnel** — browser noVNC session relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). Supports VNC password prompts and role-gated access (`console.access`).
+- **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
+- **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. The sidebar footer shows the signed-in user with a Gravatar (entropy fallback to initials); clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
+- **Dashboard UX** — Proxmox VE/PDM-inspired sidebar shell with project selector, clickable machine list, overview cards, monochrome high-contrast theme, and a circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events.
 - **SvelteKit 3 + Svelte 5 frontend** and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
@@ -72,10 +74,10 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
                              ├── DockerProvider  ──▶ Docker Engine API (planned, likely via agent)
                              └── StandaloneProvider
                                         │
-                                        │ outbound WebSocket (implemented: enrollment, metrics, PTY terminal)
+                                        │ outbound WebSocket (implemented: enrollment, metrics, PTY terminal, VNC)
                                         ▼
                                   mangez-agent on host
-                                  (implemented: metrics, shell terminal; future: VNC, control, Docker)
+                                  (implemented: metrics, shell terminal, VNC; future: control, Docker)
 ```
 
 - **Server**: `crates/mangez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
@@ -99,17 +101,22 @@ docker compose up --build
 
 1. Register in the UI; this creates a user, a first project, and an `owner` membership.
 2. In **Add a machine**, optionally choose a name and token lifetime, then click **Generate install command**.
-3. Pick the **target machine** platform (for example `Linux · x86_64` or `macOS · Apple Silicon`), copy the command, and run it as root on that machine. The target is explicit and is never inferred from the browser. Example:
+3. Pick the **target machine** platform (for example `Linux · x86_64` or `macOS · Apple Silicon`) and the **run mode**, copy the command, and run it on that machine. The target is explicit and is never inferred from the browser:
+   - `system` — root install; systemd system service on Linux or LaunchDaemon on macOS (uses `sudo sh`).
+   - `user` — non-root install into `$HOME/.local/bin`; systemd `--user` service or macOS LaunchAgent. May need `loginctl enable-linger $USER` to survive logout.
+   - `foreground` — non-root install/enroll without a service; prints the command to run the agent manually.
+
+   Example:
 
    ```bash
    curl -fsSL 'http://localhost:8080/api/agent/install.sh' | sudo sh -s -- \
      --server 'http://localhost:8080' --token '<one-time-token>' \
-     --target linux-x86_64 --name 'web-1'
+     --target linux-x86_64 --mode system --name 'web-1'
    ```
 
-4. The installer downloads `mangez-agent-<target>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service on Linux or a launchd daemon on macOS (`Restart=always` / `KeepAlive`).
-5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** on an online machine to open a shell from the browser.
-6. Use the **Members** tab to invite people to the project (share the generated invitation link) and manage roles. Use the **Account** tab to update your profile, change your password, and manage active sessions.
+4. The installer downloads `mangez-agent-<target>`, enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`/`foreground`), and starts the service when applicable (`Restart=always` / `KeepAlive`).
+5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** to open a shell or **VNC** to open the noVNC console for a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`).
+6. Use **Project settings** (first sidebar item) to rename/delete a project, **Members** to invite people and manage roles, and click your Gravatar/name in the sidebar footer for **User settings** (profile, password, active sessions).
 
 For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. Use HTTPS in production; agent traffic carries the agent token.
 
@@ -191,13 +198,14 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | POST | `/api/projects/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
 | DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
 | GET | `/api/projects/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
+| GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
 | POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script |
 | GET | `/api/agent/download/{target}` | Public: serve `mangez-agent-<os>-<arch>` binary |
 | GET | `/api/projects/{id}/audit` | Audit events |
 
-Invitation links are generated by the web UI using the browser's current origin (`/?invite=<token>`). Planned routes: VNC WebSocket sessions, host control actions, provider resource actions.
+Invitation links are generated by the web UI using the browser's current origin (`/?invite=<token>`). Planned routes: host control actions and provider resource actions.
 
 ## Roles & permissions
 
@@ -219,6 +227,7 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 - Presence: the server tracks live connections in memory (`AgentHub`); duplicate connections replace the previous one and only the current connection can mark an agent offline on disconnect.
 - Terminal protocol messages (JSON tagged by `type`): server→agent `terminal_open { session_id, cols, rows }`, `terminal_input { session_id, data }`, `terminal_resize { session_id, cols, rows }`, `terminal_close { session_id }`; agent→server `terminal_output { session_id, data }` (base64 bytes) and `terminal_closed { session_id, reason? }`.
 - Browser terminal WebSocket: server→browser `{ type: "output", data }` (base64), `{ type: "closed", reason? }`, `{ type: "error", message }`; browser→server `{ type: "input", data }`, `{ type: "resize", cols, rows }`, `{ type: "close" }`. Sizes are clamped to cols 10–500 and rows 5–200; input frames are capped at 64 KiB. When an agent disconnects, its browser terminals are closed cleanly.
+- VNC protocol messages (JSON tagged by `type`): server→agent `vnc_open { session_id }`, `vnc_input { session_id, data }` (base64 RFB bytes), `vnc_close { session_id }`; agent→server `vnc_output { session_id, data }` and `vnc_closed { session_id, reason? }`. The browser WebSocket carries raw binary RFB frames via noVNC.
 
 ## Security notes
 
@@ -234,8 +243,8 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 ## Roadmap
 
 1. **Foundation** — workspace, schema, projects + invitations + account/session management + RBAC, agent enrollment + metrics + dashboard, compose stack
-2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics (current)
-3. **Agent power** — agent-managed virtual display VNC, start/stop/restart and service control, fuller Cockpit-style host pages
+2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics
+3. **Agent console + power** — VNC console over the agent tunnel (implemented), start/stop/restart and service control, fuller Cockpit-style host pages (next)
 4. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
 5. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
 6. **Proxmox VE** — API token support, resource inventory, lifecycle actions, shell/VNC console

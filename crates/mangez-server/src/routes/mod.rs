@@ -93,6 +93,10 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{project_id}/agents/{agent_id}/terminal",
             get(agents::connect_terminal),
         )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/vnc",
+            get(agents::connect_vnc),
+        )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))
         .route("/agent/install.sh", get(agents::install_script))

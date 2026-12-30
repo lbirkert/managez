@@ -54,6 +54,12 @@ pub enum AgentToServer {
         session_id: Uuid,
         reason: Option<String>,
     },
+    /// Base64-encoded RFB bytes read from the local VNC target.
+    VncOutput { session_id: Uuid, data: String },
+    VncClosed {
+        session_id: Uuid,
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +87,17 @@ pub enum ServerToAgent {
         rows: u16,
     },
     TerminalClose {
+        session_id: Uuid,
+    },
+    VncOpen {
+        session_id: Uuid,
+    },
+    /// Base64-encoded RFB bytes from the browser to write to the VNC socket.
+    VncInput {
+        session_id: Uuid,
+        data: String,
+    },
+    VncClose {
         session_id: Uuid,
     },
     Error {

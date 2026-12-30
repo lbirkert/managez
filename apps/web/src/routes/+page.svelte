@@ -3,6 +3,7 @@
 	import { PUBLIC_API_URL } from '$app/env/public';
 	import Logo from '#lib/Logo.svelte';
 	import Terminal from '#lib/Terminal.svelte';
+	import Vnc from '#lib/Vnc.svelte';
 
 	type ProjectMembership = {
 		project_id: string;
@@ -15,6 +16,7 @@
 		id: string;
 		email: string;
 		display_name: string;
+		avatar_url?: string;
 		created_at: string;
 	};
 
@@ -44,11 +46,14 @@
 		updated_at: string;
 	};
 
+	type InstallMode = 'system' | 'user' | 'foreground';
+
 	type InstallTarget = {
 		target: string;
 		label: string;
 		available: boolean;
-		command: string | null;
+		commands?: Partial<Record<InstallMode, string | null>>;
+		command?: string | null;
 	};
 
 	type IssuedToken = {
@@ -102,7 +107,7 @@
 		expired: boolean;
 	};
 
-	type Tab = 'machines' | 'members' | 'account';
+	type Tab = 'project' | 'machines' | 'members' | 'settings';
 
 	const apiBase = (PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
@@ -123,7 +128,13 @@
 		me?.projects.find((project) => project.project_id === selectedProjectId) ?? null
 	);
 	const activeTabLabel = $derived(
-		activeTab === 'machines' ? 'Machines' : activeTab === 'members' ? 'Members' : 'Account'
+		activeTab === 'project'
+			? 'Project settings'
+			: activeTab === 'machines'
+				? 'Machines'
+				: activeTab === 'members'
+					? 'Members'
+					: 'User settings'
 	);
 	const canManageAgents = $derived(
 		selectedProject ? ['owner', 'admin'].includes(selectedProject.role) : false
@@ -191,10 +202,13 @@
 	let tokenBusy = $state(false);
 	let issuedToken = $state<IssuedToken | null>(null);
 	let selectedInstallTarget = $state('');
+	let selectedInstallMode = $state<InstallMode>('system');
 	let selectedAgentId = $state('');
 	let tokenError = $state('');
 	let copyStatus = $state('');
 	let terminalAgent = $state<Agent | null>(null);
+	let vncAgent = $state<Agent | null>(null);
+	let avatarFailed = $state(false);
 
 	// Members & invitations
 	let members = $state<Member[]>([]);
@@ -239,15 +253,31 @@
 	);
 	const installCommand = $derived.by(() => {
 		if (!issuedToken || !activeInstallTarget) return '';
-		if (activeInstallTarget.command) return activeInstallTarget.command;
+		const fromTarget =
+			activeInstallTarget.commands?.[selectedInstallMode] ?? activeInstallTarget.command ?? null;
+		if (fromTarget) return fromTarget;
 		const base = (
 			apiBase || (typeof window !== 'undefined' ? window.location.origin : '')
 		).replace(/\/$/, '');
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | sudo sh -s -- --server ${quote(base)} --token ${quote(issuedToken.token)} --target ${quote(activeInstallTarget.target)}`;
+		const runner = selectedInstallMode === 'system' ? 'sudo sh' : 'sh';
+		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --server ${quote(base)} --token ${quote(issuedToken.token)} --target ${quote(activeInstallTarget.target)} --mode ${selectedInstallMode}`;
 		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
 		return command;
 	});
+	const installModes: { value: InstallMode; label: string; hint: string }[] = [
+		{ value: 'system', label: 'System service', hint: 'Requires sudo; installs a systemd/launchd service.' },
+		{ value: 'user', label: 'User service', hint: 'No root; installs a user systemd/launchd service.' },
+		{ value: 'foreground', label: 'Foreground', hint: 'No root or service; prints the command to run it.' }
+	];
+	const userInitials = $derived(
+		(me?.user.display_name ?? me?.user.email ?? '')
+			.split(/\s+/)
+			.filter(Boolean)
+			.slice(0, 2)
+			.map((part) => part[0]?.toUpperCase() ?? '')
+			.join('') || '?'
+	);
 
 	let refreshTimer: ReturnType<typeof setInterval> | undefined;
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -427,6 +457,8 @@
 		issuedToken = null;
 		issuedInvite = null;
 		terminalAgent = null;
+		vncAgent = null;
+		avatarFailed = false;
 		activeTab = 'machines';
 	}
 
@@ -564,6 +596,7 @@
 			const targets = issuedToken.install_commands ?? [];
 			selectedInstallTarget =
 				(targets.find((target) => target.available) ?? targets[0])?.target ?? '';
+			selectedInstallMode = 'system';
 			enrollName = '';
 		} catch {
 			tokenError = 'API unreachable';
@@ -959,7 +992,7 @@
 	});
 
 	$effect(() => {
-		if (me && activeTab === 'account') {
+		if (me && activeTab === 'settings') {
 			void loadSessions();
 		}
 	});
@@ -1001,19 +1034,6 @@
 </script>
 
 <div class="app-shell">
-	<header class="app-topbar">
-		<div class="brand">
-			<Logo size={28} />
-			<h1>mangez</h1>
-		</div>
-		{#if me}
-			<div class="topbar-session">
-				<span class="topbar-user">{me.user.display_name}</span>
-				<span class="muted topbar-email">{me.user.email}</span>
-				<button class="secondary small-btn" onclick={logout}>Sign out</button>
-			</div>
-		{/if}
-	</header>
 
 	{#if inviteToken}
 		<div class="card invite-card">
@@ -1089,6 +1109,10 @@
 	{:else if me}
 		<div class="app-body">
 			<aside class="sidebar" aria-label="Project navigation">
+				<div class="sidebar-brand">
+					<Logo size={28} />
+					<h1>mangez</h1>
+				</div>
 				<div class="sidebar-panel">
 					<span class="sidebar-heading">Project</span>
 					{#if me.projects.length > 0}
@@ -1163,6 +1187,16 @@
 				<nav class="sidebar-nav" aria-label="Sections">
 					<span class="sidebar-heading">Workspace</span>
 					<button
+						class={activeTab === 'project' ? 'sidebar-item active' : 'sidebar-item'}
+						onclick={() => (activeTab = 'project')}
+					>
+						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+							<circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.2" />
+							<path d="M8 1.75v2M8 12.25v2M1.75 8h2M12.25 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+						</svg>
+						<span>Project settings</span>
+					</button>
+					<button
 						class={activeTab === 'machines' ? 'sidebar-item active' : 'sidebar-item'}
 						onclick={() => (activeTab = 'machines')}
 					>
@@ -1185,16 +1219,6 @@
 							<path d="M11 3.4a2.1 2.1 0 0 1 0 4.1M11.5 9.8c1.5.2 2.5 1.4 2.5 3.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
 						</svg>
 						<span>Members</span>
-					</button>
-					<button
-						class={activeTab === 'account' ? 'sidebar-item active' : 'sidebar-item'}
-						onclick={() => (activeTab = 'account')}
-					>
-						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-							<circle cx="8" cy="5.25" r="2.5" stroke="currentColor" stroke-width="1.2" />
-							<path d="M2.75 13.5c0-2.5 2.35-4.25 5.25-4.25s5.25 1.75 5.25 4.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-						</svg>
-						<span>Account</span>
 					</button>
 				</nav>
 
@@ -1231,9 +1255,38 @@
 						<span class={onlineAgents.length > 0 ? 'status-dot active' : 'status-dot'}></span>
 						<span>{onlineAgents.length} of {agents.length} machines online</span>
 					</div>
-					<div class="sidebar-account">
-						<span class="sidebar-user">{me.user.display_name}</span>
-						<span class="sidebar-email">{me.user.email}</span>
+					<div class="sidebar-account-row">
+						<button
+							type="button"
+							class={`sidebar-account${activeTab === 'settings' ? ' active' : ''}`}
+							onclick={() => (activeTab = 'settings')}
+							title="Open user settings"
+						>
+							<span class="avatar-frame">
+								{#if me.user.avatar_url && !avatarFailed}
+									<img
+										src={me.user.avatar_url}
+										alt=""
+										loading="lazy"
+										referrerpolicy="no-referrer"
+										onerror={() => (avatarFailed = true)}
+									/>
+								{:else}
+									<span>{userInitials}</span>
+								{/if}
+							</span>
+							<span class="sidebar-account-text">
+								<span class="sidebar-user">{me.user.display_name}</span>
+								<span class="sidebar-email">{me.user.email}</span>
+							</span>
+						</button>
+						<button
+							type="button"
+							class="secondary small-btn sidebar-signout"
+							onclick={logout}
+						>
+							Sign out
+						</button>
 					</div>
 				</div>
 			</aside>
@@ -1247,7 +1300,76 @@
 					<span class="current">{activeTabLabel}</span>
 				</div>
 
-		{#if activeTab === 'machines'}
+		{#if activeTab === 'project'}
+			{#if !selectedProject}
+				<div class="card empty">
+					<h3>Create a project first</h3>
+					<p class="muted">Projects group machines and team members.</p>
+					<button onclick={() => (newProjectOpen = true)}>Create project</button>
+				</div>
+			{:else}
+				<section class="section-head">
+					<div>
+						<h2>Project settings</h2>
+						<p class="muted">Manage {selectedProject.project_name} and its access.</p>
+					</div>
+				</section>
+
+				<div class="card">
+					<h3>Details</h3>
+					<div class="meta-grid">
+						<div>
+							<span class="meta-label">Project ID</span>
+							<code>{selectedProject.project_id}</code>
+						</div>
+						<div>
+							<span class="meta-label">Slug</span>
+							<code>{selectedProject.project_slug}</code>
+						</div>
+						<div>
+							<span class="meta-label">Your role</span>
+							<span class="badge">{roleLabel(selectedProject.role)}</span>
+						</div>
+					</div>
+				</div>
+
+				{#if canManageProject}
+					<div class="card">
+						<h3>General</h3>
+						<form class="project-settings-form" onsubmit={saveProjectName}>
+							<label>
+								Project name
+								<input type="text" required maxlength="100" bind:value={projectRename} />
+							</label>
+							{#if projectRenameError}
+								<p class="error">{projectRenameError}</p>
+							{/if}
+							{#if projectRenameSaved}
+								<p class="ok">{projectRenameSaved}</p>
+							{/if}
+							<div class="inline-actions">
+								<button type="submit" disabled={projectRenameBusy}>
+									{projectRenameBusy ? 'Saving…' : 'Save name'}
+								</button>
+							</div>
+						</form>
+						<div class="danger-zone">
+							<p class="muted small">
+								Deleting the project also removes its machines, invitations, and audit history.
+							</p>
+							{#if projectDeleteError}
+								<p class="error">{projectDeleteError}</p>
+							{/if}
+							<button class="danger" onclick={deleteProject} disabled={projectDeleteBusy}>
+								{projectDeleteBusy ? 'Deleting…' : 'Delete project'}
+							</button>
+						</div>
+					</div>
+				{:else}
+					<p class="hint">Only project owners can rename or delete this project.</p>
+				{/if}
+			{/if}
+		{:else if activeTab === 'machines'}
 			{#if !selectedProject}
 				<div class="card empty">
 					<h3>Create a project first</h3>
@@ -1390,6 +1512,14 @@
 											>
 												Terminal
 											</button>
+											<button
+												class="secondary small-btn"
+												disabled={!agent.online}
+												title={agent.online ? 'Open VNC console' : 'Agent is offline'}
+												onclick={() => (vncAgent = agent)}
+											>
+												VNC
+											</button>
 										{/if}
 										{#if canManageAgents}
 											<button class="danger small-btn" onclick={() => deleteAgent(agent)}>
@@ -1449,7 +1579,7 @@
 										Expires {formatRelative(issuedToken.expires_at)}
 									</span>
 								</div>
-								{#if installTargets.length > 0 && installTargets.every((target) => !target.command)}
+								{#if installTargets.length > 0 && installTargets.every((target) => !target.commands && !target.command)}
 									<p class="hint">
 										PUBLIC_URL is not configured on the API server, so the command is using the
 										current origin. Set PUBLIC_URL to your public API URL for a ready-to-share
@@ -1474,6 +1604,25 @@
 												</button>
 											{/each}
 										</div>
+									</div>
+									<div class="target-picker">
+										<span class="target-picker-label">Run mode</span>
+										<div class="segmented" role="group" aria-label="Run mode">
+											{#each installModes as installMode (installMode.value)}
+												<button
+													type="button"
+													class={`segment${selectedInstallMode === installMode.value ? ' active' : ''}`}
+													aria-pressed={selectedInstallMode === installMode.value}
+													title={installMode.hint}
+													onclick={() => (selectedInstallMode = installMode.value)}
+												>
+													{installMode.label}
+												</button>
+											{/each}
+										</div>
+										<p class="muted small target-picker-hint">
+											{installModes.find((item) => item.value === selectedInstallMode)?.hint}
+										</p>
 									</div>
 									{#if activeInstallTarget && !activeInstallTarget.available}
 										<p class="hint">
@@ -1522,40 +1671,6 @@
 						</p>
 					</div>
 				</section>
-
-				{#if canManageProject}
-					<div class="card">
-						<h3>Project settings</h3>
-						<form class="project-settings-form" onsubmit={saveProjectName}>
-							<label>
-								Project name
-								<input type="text" required maxlength="100" bind:value={projectRename} />
-							</label>
-							{#if projectRenameError}
-								<p class="error">{projectRenameError}</p>
-							{/if}
-							{#if projectRenameSaved}
-								<p class="ok">{projectRenameSaved}</p>
-							{/if}
-							<div class="inline-actions">
-								<button type="submit" disabled={projectRenameBusy}>
-									{projectRenameBusy ? 'Saving…' : 'Save name'}
-								</button>
-							</div>
-						</form>
-						<div class="danger-zone">
-							<p class="muted small">
-								Deleting the project also removes its machines, invitations, and audit history.
-							</p>
-							{#if projectDeleteError}
-								<p class="error">{projectDeleteError}</p>
-							{/if}
-							<button class="danger" onclick={deleteProject} disabled={projectDeleteBusy}>
-								{projectDeleteBusy ? 'Deleting…' : 'Delete project'}
-							</button>
-						</div>
-					</div>
-				{/if}
 
 				{#if membersError}
 					<p class="error">{membersError}</p>
@@ -1704,10 +1819,10 @@
 					{/if}
 				</div>
 			{/if}
-		{:else if activeTab === 'account'}
+		{:else if activeTab === 'settings'}
 			<section class="section-head">
 				<div>
-					<h2>Account</h2>
+					<h2>User settings</h2>
 					<p class="muted">Manage your profile, password, and active sessions.</p>
 				</div>
 			</section>
@@ -1840,6 +1955,13 @@
 	{:else}
 		<main class="auth-main">
 			<div class="card auth-card">
+				<div class="auth-brand">
+					<Logo size={38} />
+					<div>
+						<h1>mangez</h1>
+						<p class="auth-brand-sub">Host management</p>
+					</div>
+				</div>
 				<p class="auth-title">
 					{mode === 'login' ? 'Sign in to your account' : 'Create an account and project'}
 				</p>
@@ -1907,6 +2029,15 @@
 			agentId={terminalAgent.id}
 			agentName={terminalAgent.name}
 			onclose={() => (terminalAgent = null)}
+		/>
+	{/if}
+
+	{#if vncAgent && selectedProject}
+		<Vnc
+			projectId={selectedProjectId}
+			agentId={vncAgent.id}
+			agentName={vncAgent.name}
+			onclose={() => (vncAgent = null)}
 		/>
 	{/if}
 </div>

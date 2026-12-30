@@ -3,6 +3,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
 use chrono::{Duration, Utc};
 use futures_util::{SinkExt, StreamExt};
 use mangez_auth::{generate_opaque_token, hash_opaque_token};
@@ -20,7 +21,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::agent_hub::TerminalEvent;
+use crate::agent_hub::{TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
@@ -49,18 +50,22 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+const INSTALL_MODES: [&str; 3] = ["system", "user", "foreground"];
+
 fn build_install_command(
     public_url: Option<&str>,
     token: &str,
     name: Option<&str>,
     target: &str,
+    mode: &str,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let qbase = shell_single_quote(base);
     let qtoken = shell_single_quote(token);
     let qtarget = shell_single_quote(target);
+    let shell = if mode == "system" { "sudo sh" } else { "sh" };
     let mut command = format!(
-        "curl -fsSL {qbase}/api/agent/install.sh | sudo sh -s -- --server {qbase} --token {qtoken} --target {qtarget}"
+        "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --server {qbase} --token {qtoken} --target {qtarget} --mode {mode}"
     );
     if let Some(name) = name {
         command.push_str(&format!(" --name {}", shell_single_quote(name)));
@@ -210,16 +215,23 @@ pub async fn create_enrollment_token(
     let install_commands: Vec<Value> = target_entries
         .iter()
         .map(|(target, label, available)| {
+            let commands = serde_json::Map::from_iter(INSTALL_MODES.iter().map(|mode| {
+                (
+                    (*mode).to_owned(),
+                    json!(build_install_command(
+                        state.config.public_url.as_deref(),
+                        &token,
+                        name.as_deref(),
+                        target,
+                        mode,
+                    )),
+                )
+            }));
             json!({
                 "target": target,
                 "label": label,
                 "available": available,
-                "command": build_install_command(
-                    state.config.public_url.as_deref(),
-                    &token,
-                    name.as_deref(),
-                    target,
-                ),
+                "commands": commands,
             })
         })
         .collect();
@@ -233,6 +245,7 @@ pub async fn create_enrollment_token(
             &token,
             name.as_deref(),
             target,
+            "system",
         )
     });
 
@@ -504,6 +517,18 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
                                     .publish(session_id, TerminalEvent::Closed(reason))
                                     .await;
                             }
+                            Ok(AgentToServer::VncOutput { session_id, data }) => {
+                                state
+                                    .vnc_hub
+                                    .publish(session_id, VncEvent::Data(data))
+                                    .await;
+                            }
+                            Ok(AgentToServer::VncClosed { session_id, reason }) => {
+                                state
+                                    .vnc_hub
+                                    .publish(session_id, VncEvent::Closed(reason))
+                                    .await;
+                            }
                             Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
                         }
                     }
@@ -526,6 +551,10 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
     let was_current = state.agent_hub.unregister(&agent_id, connection_id).await;
     state
         .terminal_hub
+        .close_connection_sessions(agent_id, connection_id, "agent disconnected")
+        .await;
+    state
+        .vnc_hub
         .close_connection_sessions(agent_id, connection_id, "agent disconnected")
         .await;
     if was_current {
@@ -712,6 +741,133 @@ async fn handle_terminal_socket(
         .await;
     let _ = sink.close().await;
     tracing::info!(%agent_id, %session_id, "terminal session closed");
+}
+
+pub async fn connect_vnc(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ConsoleAccess,
+    )
+    .await?;
+
+    agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    if !state.agent_hub.is_online(&agent_id).await {
+        return Err(ApiError::Conflict("agent is offline".to_owned()));
+    }
+
+    Ok(ws.on_upgrade(move |socket| handle_vnc_socket(state, agent_id, socket)))
+}
+
+async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+
+    let Some(connection_id) = state.agent_hub.connection_id(&agent_id).await else {
+        let _ = sink.close().await;
+        return;
+    };
+
+    let session_id = Uuid::new_v4();
+    let (event_tx, mut event_rx) = mpsc::channel::<VncEvent>(256);
+    state
+        .vnc_hub
+        .register(session_id, agent_id, connection_id, event_tx)
+        .await;
+
+    let open = ServerToAgent::VncOpen { session_id };
+    if !state
+        .agent_hub
+        .send_on_connection(&agent_id, connection_id, &open)
+        .await
+    {
+        state.vnc_hub.unregister(session_id).await;
+        let _ = sink.close().await;
+        return;
+    }
+
+    tracing::info!(%agent_id, %session_id, "VNC session opened");
+
+    loop {
+        tokio::select! {
+            event = event_rx.recv() => {
+                let Some(event) = event else { break; };
+                match event {
+                    VncEvent::Data(data) => {
+                        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&data) else {
+                            tracing::warn!(%agent_id, %session_id, "invalid base64 from agent VNC");
+                            break;
+                        };
+                        if sink.send(Message::Binary(bytes.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    VncEvent::Closed(reason) => {
+                        if let Some(reason) = reason {
+                            tracing::info!(%agent_id, %session_id, %reason, "VNC session closed by agent");
+                        }
+                        break;
+                    }
+                }
+            }
+            incoming = stream.next() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        if bytes.len() > 64 * 1024 {
+                            tracing::warn!(%agent_id, %session_id, "VNC input frame too large");
+                            break;
+                        }
+                        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                        let message = ServerToAgent::VncInput { session_id, data };
+                        if !state
+                            .agent_hub
+                            .send_on_connection(&agent_id, connection_id, &message)
+                            .await
+                        {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Text(_))) => {
+                        // noVNC speaks binary RFB; ignore unexpected text frames.
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        if sink.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(err)) => {
+                        tracing::debug!(%agent_id, %session_id, error = %err, "VNC websocket error");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    state.vnc_hub.unregister(session_id).await;
+    state
+        .agent_hub
+        .send_on_connection(
+            &agent_id,
+            connection_id,
+            &ServerToAgent::VncClose { session_id },
+        )
+        .await;
+    let _ = sink.close().await;
+    tracing::info!(%agent_id, %session_id, "VNC session closed");
 }
 
 async fn record_status(

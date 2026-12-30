@@ -1,0 +1,120 @@
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { PUBLIC_API_URL } from '$app/env/public';
+	import RFB from '@novnc/novnc';
+
+	type Props = {
+		projectId: string;
+		agentId: string;
+		agentName: string;
+		onclose: () => void;
+	};
+
+	let { projectId, agentId, agentName, onclose }: Props = $props();
+
+	let container: HTMLDivElement;
+	let status = $state('connecting');
+	let error = $state('');
+	let needPassword = $state(false);
+	let password = $state('');
+
+	let rfb: RFB | undefined;
+	let disposed = false;
+
+	function vncUrl() {
+		const base = PUBLIC_API_URL || window.location.origin;
+		const url = new URL(base, window.location.origin);
+		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+		url.pathname = `/api/projects/${projectId}/agents/${agentId}/vnc`;
+		return url.toString();
+	}
+
+	function sendPassword(event: SubmitEvent) {
+		event.preventDefault();
+		if (!rfb) return;
+		rfb.sendCredentials({ password });
+		needPassword = false;
+		password = '';
+		status = 'authenticating';
+	}
+
+	onMount(() => {
+		try {
+			const client = new RFB(container, vncUrl());
+			rfb = client;
+			client.background = '#000000';
+			client.scaleViewport = true;
+			client.resizeSession = false;
+			client.focusOnClick = true;
+
+			client.addEventListener('connect', () => {
+				if (disposed) return;
+				status = 'connected';
+				error = '';
+				needPassword = false;
+				client.focus();
+			});
+
+			client.addEventListener('credentialsrequired', () => {
+				if (disposed) return;
+				status = 'authentication required';
+				needPassword = true;
+				error = '';
+			});
+
+			client.addEventListener('securityfailure', (event) => {
+				const detail = (event as CustomEvent<{ status?: string }>).detail;
+				status = 'error';
+				error = detail?.status ? `VNC authentication failed (${detail.status})` : 'VNC authentication failed';
+			});
+
+			client.addEventListener('disconnect', (event) => {
+				if (disposed) return;
+				const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean;
+				status = clean ? 'disconnected' : 'connection lost';
+			});
+		} catch (err) {
+			status = 'error';
+			error = err instanceof Error ? err.message : 'Failed to initialize VNC client';
+		}
+
+		return () => {
+			disposed = true;
+			rfb?.disconnect();
+			rfb = undefined;
+		};
+	});
+
+	onDestroy(() => {
+		disposed = true;
+		rfb?.disconnect();
+		rfb = undefined;
+	});
+</script>
+
+<div class="modal-overlay" role="dialog" aria-modal="true" aria-label={`VNC for ${agentName}`}>
+	<div class="modal">
+		<header class="modal-header">
+			<div class="modal-title">
+				<strong>{agentName}</strong>
+				<span class="muted small">VNC · {status}</span>
+			</div>
+			<div class="inline-actions">
+				{#if error}
+					<span class="error small">{error}</span>
+				{/if}
+				<button class="btn btn-secondary btn-sm" onclick={onclose}>Close</button>
+			</div>
+		</header>
+		{#if needPassword}
+			<form class="vnc-auth" onsubmit={sendPassword}>
+				<label>
+					VNC password
+					<input type="password" bind:value={password} autocomplete="off" />
+				</label>
+				<button type="submit">Connect</button>
+			</form>
+		{/if}
+		<div class="modal-body vnc-body" bind:this={container}></div>
+	</div>
+</div>

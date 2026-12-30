@@ -177,3 +177,81 @@ impl TerminalHub {
         }
     }
 }
+
+/// Event delivered from an agent to the browser WebSocket driving VNC.
+#[derive(Debug, Clone)]
+pub enum VncEvent {
+    Data(String),
+    Closed(Option<String>),
+}
+
+struct ActiveVnc {
+    agent_id: Uuid,
+    connection_id: Uuid,
+    tx: mpsc::Sender<VncEvent>,
+}
+
+/// Routes VNC protocol messages between agent connections and browser VNC
+/// WebSockets.
+#[derive(Clone, Default)]
+pub struct VncHub {
+    inner: Arc<Mutex<HashMap<Uuid, ActiveVnc>>>,
+}
+
+impl VncHub {
+    pub async fn register(
+        &self,
+        session_id: Uuid,
+        agent_id: Uuid,
+        connection_id: Uuid,
+        tx: mpsc::Sender<VncEvent>,
+    ) {
+        self.inner.lock().await.insert(
+            session_id,
+            ActiveVnc {
+                agent_id,
+                connection_id,
+                tx,
+            },
+        );
+    }
+
+    pub async fn unregister(&self, session_id: Uuid) {
+        self.inner.lock().await.remove(&session_id);
+    }
+
+    pub async fn publish(&self, session_id: Uuid, event: VncEvent) -> bool {
+        let tx = self
+            .inner
+            .lock()
+            .await
+            .get(&session_id)
+            .map(|vnc| vnc.tx.clone());
+        match tx {
+            Some(tx) => tx.send(event).await.is_ok(),
+            None => false,
+        }
+    }
+
+    pub async fn close_connection_sessions(
+        &self,
+        agent_id: Uuid,
+        connection_id: Uuid,
+        reason: &str,
+    ) {
+        let senders: Vec<mpsc::Sender<VncEvent>> = {
+            let mut inner = self.inner.lock().await;
+            let ids: Vec<Uuid> = inner
+                .iter()
+                .filter(|(_, vnc)| vnc.agent_id == agent_id && vnc.connection_id == connection_id)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| inner.remove(&id).map(|vnc| vnc.tx))
+                .collect()
+        };
+        for tx in senders {
+            let _ = tx.send(VncEvent::Closed(Some(reason.to_owned()))).await;
+        }
+    }
+}

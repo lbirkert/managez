@@ -1,6 +1,7 @@
 mod config;
 mod metrics;
 mod terminal;
+mod vnc;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,6 +19,7 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 use crate::config::AgentConfig;
 use crate::metrics::MetricsCollector;
 use crate::terminal::TerminalManager;
+use crate::vnc::VncManager;
 
 #[derive(Debug, Parser)]
 #[command(name = "mangez-agent", version, about = "mangez host agent")]
@@ -48,6 +50,9 @@ enum Command {
         /// Optional friendly display name for this machine.
         #[arg(long)]
         name: Option<String>,
+        /// Local VNC server address used for browser VNC sessions.
+        #[arg(long, default_value = "127.0.0.1:5900")]
+        vnc_target: String,
     },
     /// Connect to the server and send metrics heartbeats.
     Run,
@@ -65,7 +70,8 @@ async fn main() -> Result<()> {
             server,
             token,
             name,
-        } => enroll(&server, &token, name.as_deref(), &cli.config).await,
+            vnc_target,
+        } => enroll(&server, &token, name.as_deref(), &vnc_target, &cli.config).await,
         Command::Run => run_agent(&cli.config).await,
         Command::Status => {
             let config = AgentConfig::load(&cli.config)?;
@@ -76,6 +82,7 @@ async fn main() -> Result<()> {
                 "heartbeat_interval_seconds: {}",
                 config.heartbeat_interval_seconds
             );
+            println!("vnc_target: {}", config.vnc_target);
             Ok(())
         }
     }
@@ -99,7 +106,13 @@ fn normalize_server_url(raw: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-async fn enroll(server: &str, token: &str, name: Option<&str>, config_path: &Path) -> Result<()> {
+async fn enroll(
+    server: &str,
+    token: &str,
+    name: Option<&str>,
+    vnc_target: &str,
+    config_path: &Path,
+) -> Result<()> {
     let server_url = normalize_server_url(server)?;
     let token = token.trim();
     if token.is_empty() {
@@ -146,6 +159,7 @@ async fn enroll(server: &str, token: &str, name: Option<&str>, config_path: &Pat
         agent_id: enrolled.agent_id,
         agent_token: enrolled.agent_token,
         heartbeat_interval_seconds: enrolled.heartbeat_interval_seconds,
+        vnc_target: vnc_target.trim().to_owned(),
     };
     config.save(config_path)?;
 
@@ -228,6 +242,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
     let mut terminals = TerminalManager::new(event_tx.clone());
+    let mut vnc = VncManager::new(event_tx.clone(), config.vnc_target.clone());
 
     loop {
         tokio::select! {
@@ -293,6 +308,21 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                             }
                             Ok(ServerToAgent::TerminalClose { session_id }) => {
                                 terminals.close(&session_id);
+                            }
+                            Ok(ServerToAgent::VncOpen { session_id }) => {
+                                if let Err(err) = vnc.open(session_id).await {
+                                    tracing::warn!(%session_id, error = %err, "failed to open VNC session");
+                                    let _ = event_tx.send(AgentToServer::VncClosed {
+                                        session_id,
+                                        reason: Some(err.to_string()),
+                                    });
+                                }
+                            }
+                            Ok(ServerToAgent::VncInput { session_id, data }) => {
+                                vnc.input(session_id, &data);
+                            }
+                            Ok(ServerToAgent::VncClose { session_id }) => {
+                                vnc.close(&session_id);
                             }
                             Ok(ServerToAgent::Error { message }) => {
                                 bail!("server reported error: {message}");
