@@ -4,11 +4,16 @@
 //! new providers (Proxmox VE, Docker, standalone hosts, ...) and future
 //! authentication backends (OIDC, SAML, ...) can depend only on stable traits.
 
+pub mod agent;
 pub mod auth;
 pub mod error;
 pub mod permissions;
 pub mod provider;
 
+pub use agent::{
+    AGENT_PROTOCOL_VERSION, AgentMetrics, AgentToServer, DEFAULT_HEARTBEAT_INTERVAL_SECS,
+    EnrollmentRequest, EnrollmentResponse, ServerToAgent,
+};
 pub use error::CoreError;
 pub use permissions::{Permission, Role};
 pub use provider::{

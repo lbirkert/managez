@@ -1,3 +1,4 @@
+mod agent_hub;
 mod auth;
 mod authz;
 mod config;
@@ -32,6 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState {
         db,
         config: Arc::new(config),
+        agent_hub: agent_hub::AgentHub::default(),
     };
     let app = routes::build_router(state);
 

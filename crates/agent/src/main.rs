@@ -1,0 +1,279 @@
+mod config;
+mod metrics;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use futures_util::{SinkExt, StreamExt};
+use mangez_core::{
+    AGENT_PROTOCOL_VERSION, AgentToServer, EnrollmentRequest, EnrollmentResponse, ServerToAgent,
+};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+
+use crate::config::AgentConfig;
+use crate::metrics::MetricsCollector;
+
+#[derive(Debug, Parser)]
+#[command(name = "mangez-agent", version, about = "mangez host agent")]
+struct Cli {
+    /// Path to the agent config file.
+    #[arg(
+        long,
+        global = true,
+        env = "MANGEZ_AGENT_CONFIG",
+        default_value = "/etc/mangez/agent.json"
+    )]
+    config: PathBuf,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Enroll this machine using a one-time enrollment token.
+    Enroll {
+        /// Base URL of the mangez server, e.g. https://mangez.example.com
+        #[arg(long)]
+        server: String,
+        /// One-time enrollment token from the mangez UI/API.
+        #[arg(long)]
+        token: String,
+        /// Optional friendly display name for this machine.
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Connect to the server and send metrics heartbeats.
+    Run,
+    /// Show the local agent configuration summary.
+    Status,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    init_tracing();
+    let cli = Cli::parse();
+
+    match cli.command {
+        Command::Enroll {
+            server,
+            token,
+            name,
+        } => enroll(&server, &token, name.as_deref(), &cli.config).await,
+        Command::Run => run_agent(&cli.config).await,
+        Command::Status => {
+            let config = AgentConfig::load(&cli.config)?;
+            println!("config: {}", cli.config.display());
+            println!("server: {}", config.server_url);
+            println!("agent_id: {}", config.agent_id);
+            println!(
+                "heartbeat_interval_seconds: {}",
+                config.heartbeat_interval_seconds
+            );
+            Ok(())
+        }
+    }
+}
+
+fn init_tracing() {
+    tracing_subscriber::registry()
+        .with(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,mangez_agent=debug")),
+        )
+        .with(fmt::layer())
+        .init();
+}
+
+fn normalize_server_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        bail!("server URL must start with http:// or https://");
+    }
+    Ok(trimmed.to_owned())
+}
+
+async fn enroll(server: &str, token: &str, name: Option<&str>, config_path: &Path) -> Result<()> {
+    let server_url = normalize_server_url(server)?;
+    let token = token.trim();
+    if token.is_empty() {
+        bail!("enrollment token must not be empty");
+    }
+
+    let hostname = sysinfo::System::host_name()
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .unwrap_or_else(|| "unknown".to_owned());
+    let payload = EnrollmentRequest {
+        token: token.to_owned(),
+        name: name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned),
+        hostname: hostname.clone(),
+        os: std::env::consts::OS.to_owned(),
+        arch: std::env::consts::ARCH.to_owned(),
+        agent_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .context("failed to build HTTP client")?;
+    let url = format!("{server_url}/api/agent/enroll");
+    let response = client
+        .post(&url)
+        .json(&payload)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach {url}"))?;
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        bail!("enrollment failed ({status}): {}", body.trim());
+    }
+    let enrolled: EnrollmentResponse =
+        serde_json::from_str(&body).context("invalid enrollment response from server")?;
+
+    let config = AgentConfig {
+        server_url,
+        agent_id: enrolled.agent_id,
+        agent_token: enrolled.agent_token,
+        heartbeat_interval_seconds: enrolled.heartbeat_interval_seconds,
+    };
+    config.save(config_path)?;
+
+    println!("Enrolled {} as agent {}", hostname, enrolled.agent_id);
+    println!("Config written to {}", config_path.display());
+    Ok(())
+}
+
+async fn run_agent(config_path: &Path) -> Result<()> {
+    let config = AgentConfig::load(config_path)?;
+    tracing::info!(
+        server = %config.server_url,
+        agent_id = %config.agent_id,
+        "starting mangez-agent"
+    );
+
+    tokio::select! {
+        _ = run_loop(&config) => {}
+        _ = tokio::signal::ctrl_c() => {
+            tracing::info!("shutting down");
+        }
+    }
+    Ok(())
+}
+
+async fn run_loop(config: &AgentConfig) -> Result<()> {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        let connected = match run_connection(config).await {
+            Ok(()) => {
+                tracing::warn!("connection closed; reconnecting");
+                true
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "connection failed");
+                false
+            }
+        };
+
+        tokio::time::sleep(backoff).await;
+        if connected {
+            backoff = Duration::from_secs(1);
+        } else {
+            backoff = (backoff * 2).min(Duration::from_secs(60));
+        }
+    }
+}
+
+async fn run_connection(config: &AgentConfig) -> Result<()> {
+    let base = config.server_url.trim_end_matches('/');
+    let ws_base = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        bail!("server_url must start with http:// or https://");
+    };
+    let url = format!("{ws_base}/api/agent/connect/{}", config.agent_id);
+
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .context("invalid websocket URL")?;
+    request.headers_mut().insert(
+        "x-mangez-agent-token",
+        tokio_tungstenite::tungstenite::http::HeaderValue::from_str(&config.agent_token)
+            .context("invalid agent token")?,
+    );
+
+    let (socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .context("websocket connection failed")?;
+    tracing::info!(server = %config.server_url, "connected to server");
+
+    let (mut sink, mut stream) = socket.split();
+    let mut collector = MetricsCollector::new()?;
+    let interval_secs = config.heartbeat_interval_seconds.max(5);
+    let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                let metrics = collector.collect().await;
+                let message = AgentToServer::Heartbeat {
+                    protocol_version: AGENT_PROTOCOL_VERSION,
+                    uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
+                    metrics,
+                };
+                let text = serde_json::to_string(&message)?;
+                sink.send(Message::Text(text.into()))
+                    .await
+                    .context("failed to send heartbeat")?;
+            }
+            incoming = stream.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        match serde_json::from_str::<ServerToAgent>(&text) {
+                            Ok(ServerToAgent::Connected {
+                                protocol_version,
+                                heartbeat_interval_seconds,
+                                ..
+                            }) => {
+                                tracing::debug!(
+                                    protocol_version,
+                                    heartbeat_interval_seconds,
+                                    "server welcomed agent"
+                                );
+                            }
+                            Ok(ServerToAgent::HeartbeatAck) => {
+                                tracing::trace!("heartbeat acknowledged");
+                            }
+                            Ok(ServerToAgent::Error { message }) => {
+                                bail!("server reported error: {message}");
+                            }
+                            Err(err) => {
+                                tracing::warn!(error = %err, "invalid message from server");
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        sink.send(Message::Pong(payload))
+                            .await
+                            .context("failed to send pong")?;
+                    }
+                    Some(Ok(Message::Close(_))) | None => return Ok(()),
+                    Some(Err(err)) => return Err(anyhow::anyhow!("websocket error: {err}")),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

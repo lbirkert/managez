@@ -15,6 +15,8 @@ pub enum Permission {
     MembersManage,
     ProvidersRead,
     ProvidersWrite,
+    AgentsRead,
+    AgentsManage,
     ResourcesRead,
     ResourcesControl,
     ConsoleAccess,
@@ -28,6 +30,8 @@ impl Permission {
         Permission::MembersManage,
         Permission::ProvidersRead,
         Permission::ProvidersWrite,
+        Permission::AgentsRead,
+        Permission::AgentsManage,
         Permission::ResourcesRead,
         Permission::ResourcesControl,
         Permission::ConsoleAccess,
@@ -41,6 +45,8 @@ impl Permission {
             Permission::MembersManage => "members.manage",
             Permission::ProvidersRead => "providers.read",
             Permission::ProvidersWrite => "providers.write",
+            Permission::AgentsRead => "agents.read",
+            Permission::AgentsManage => "agents.manage",
             Permission::ResourcesRead => "resources.read",
             Permission::ResourcesControl => "resources.control",
             Permission::ConsoleAccess => "console.access",
@@ -83,6 +89,8 @@ impl Role {
                 Permission::MembersManage,
                 Permission::ProvidersRead,
                 Permission::ProvidersWrite,
+                Permission::AgentsRead,
+                Permission::AgentsManage,
                 Permission::ResourcesRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
@@ -91,6 +99,7 @@ impl Role {
             Role::Operator => &[
                 Permission::MembersRead,
                 Permission::ProvidersRead,
+                Permission::AgentsRead,
                 Permission::ResourcesRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
@@ -98,6 +107,7 @@ impl Role {
             Role::Viewer => &[
                 Permission::MembersRead,
                 Permission::ProvidersRead,
+                Permission::AgentsRead,
                 Permission::ResourcesRead,
                 Permission::ConsoleAccess,
             ],
@@ -146,6 +156,8 @@ mod tests {
         assert!(!Role::Viewer.has(Permission::ProvidersWrite));
         assert!(!Role::Viewer.has(Permission::MembersManage));
         assert!(Role::Viewer.has(Permission::ResourcesRead));
+        assert!(Role::Viewer.has(Permission::AgentsRead));
+        assert!(!Role::Viewer.has(Permission::AgentsManage));
     }
 
     #[test]

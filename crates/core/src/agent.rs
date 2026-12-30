@@ -1,0 +1,99 @@
+//! Wire protocol shared by `mangez-agent` and the server.
+//!
+//! The agent is always the one opening the outbound WebSocket connection, so
+//! standalone hosts do not need inbound firewall rules or a public SSH port.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub const AGENT_PROTOCOL_VERSION: u32 = 1;
+pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 15;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrollmentRequest {
+    /// One-time enrollment token generated from the UI/API.
+    pub token: String,
+    /// Optional display name; falls back to the token name, then hostname.
+    #[serde(default)]
+    pub name: Option<String>,
+    pub hostname: String,
+    pub os: String,
+    pub arch: String,
+    #[serde(default)]
+    pub agent_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrollmentResponse {
+    pub agent_id: Uuid,
+    /// Long-lived credential for the agent; only returned at enrollment.
+    pub agent_token: String,
+    pub heartbeat_interval_seconds: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgentMetrics {
+    pub cpu_percent: f32,
+    pub memory_used_bytes: u64,
+    pub memory_total_bytes: u64,
+    pub disk_used_bytes: u64,
+    pub disk_total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AgentToServer {
+    Heartbeat {
+        protocol_version: u32,
+        uptime_seconds: u64,
+        metrics: AgentMetrics,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerToAgent {
+    Connected {
+        protocol_version: u32,
+        heartbeat_interval_seconds: u64,
+        server_version: String,
+    },
+    HeartbeatAck,
+    Error {
+        message: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_roundtrip_as_tagged_json() {
+        let heartbeat = AgentToServer::Heartbeat {
+            protocol_version: AGENT_PROTOCOL_VERSION,
+            uptime_seconds: 123,
+            metrics: AgentMetrics {
+                cpu_percent: 12.5,
+                memory_used_bytes: 1024,
+                memory_total_bytes: 4096,
+                disk_used_bytes: 10,
+                disk_total_bytes: 20,
+            },
+        };
+        let json = serde_json::to_value(&heartbeat).unwrap();
+        assert_eq!(json["type"], "heartbeat");
+        let parsed: AgentToServer = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, heartbeat);
+
+        let connected = ServerToAgent::Connected {
+            protocol_version: AGENT_PROTOCOL_VERSION,
+            heartbeat_interval_seconds: DEFAULT_HEARTBEAT_INTERVAL_SECS,
+            server_version: "0.1.0".to_owned(),
+        };
+        let json = serde_json::to_string(&connected).unwrap();
+        assert!(json.contains("\"type\":\"connected\""));
+        let parsed: ServerToAgent = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, connected);
+    }
+}

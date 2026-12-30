@@ -23,6 +23,8 @@ services:
       SESSION_TTL_DAYS: "14"
       COOKIE_SECURE: "false"
       ALLOWED_ORIGINS: http://localhost:3000
+      PUBLIC_URL: http://localhost:8080
+      AGENT_BINARY_DIR: /opt/mangez/agent-bin
     ports:
       - "8080:8080"
     depends_on:

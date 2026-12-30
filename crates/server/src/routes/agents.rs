@@ -1,0 +1,552 @@
+use axum::Json;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{Duration, Utc};
+use futures_util::{SinkExt, StreamExt};
+use mangez_auth::{generate_opaque_token, hash_opaque_token};
+use mangez_core::{
+    AGENT_PROTOCOL_VERSION, AgentMetrics, AgentToServer, DEFAULT_HEARTBEAT_INTERVAL_SECS,
+    EnrollmentRequest, EnrollmentResponse, Permission, ServerToAgent,
+};
+use mangez_db::{agent, agent_enrollment_token};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use crate::auth::AuthSession;
+use crate::authz::{audit, require_permission};
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+
+fn sanitize_field(raw: &str, fallback: &str, max_len: usize) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_len)
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        fallback.to_owned()
+    } else {
+        cleaned.to_owned()
+    }
+}
+
+fn clamp_i64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn build_install_command(
+    public_url: Option<&str>,
+    token: &str,
+    name: Option<&str>,
+) -> Option<String> {
+    let base = public_url?.trim_end_matches('/');
+    let qbase = shell_single_quote(base);
+    let qtoken = shell_single_quote(token);
+    let mut command = format!(
+        "curl -fsSL {qbase}/api/agent/install.sh | sudo sh -s -- --server {qbase} --token {qtoken}"
+    );
+    if let Some(name) = name {
+        command.push_str(&format!(" --name {}", shell_single_quote(name)));
+    }
+    Some(command)
+}
+
+pub async fn list_agents(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(organization_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        organization_id,
+        auth_session.user.id,
+        Permission::AgentsRead,
+    )
+    .await?;
+
+    let agents = agent::Entity::find()
+        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .order_by_asc(agent::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let mut items = Vec::with_capacity(agents.len());
+    for a in agents {
+        let online = state.agent_hub.is_online(&a.id).await;
+        items.push(json!({
+            "id": a.id,
+            "organization_id": a.organization_id,
+            "name": a.name,
+            "hostname": a.hostname,
+            "os": a.os,
+            "arch": a.arch,
+            "agent_version": a.agent_version,
+            "status": if online { "online" } else { "offline" },
+            "online": online,
+            "last_seen_at": a.last_seen_at,
+            "uptime_seconds": a.uptime_seconds,
+            "cpu_percent": a.cpu_percent,
+            "memory_used_bytes": a.memory_used_bytes,
+            "memory_total_bytes": a.memory_total_bytes,
+            "disk_used_bytes": a.disk_used_bytes,
+            "disk_total_bytes": a.disk_total_bytes,
+            "created_at": a.created_at,
+            "updated_at": a.updated_at,
+        }));
+    }
+
+    Ok(Json(json!({ "agents": items })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEnrollmentTokenRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub expires_in_minutes: Option<i64>,
+}
+
+pub async fn create_enrollment_token(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(organization_id): Path<Uuid>,
+    Json(payload): Json<CreateEnrollmentTokenRequest>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    require_permission(
+        &state.db,
+        organization_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let name = match payload.name.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 100 {
+                return Err(ApiError::Validation(
+                    "agent name must be between 1 and 100 characters".to_owned(),
+                ));
+            }
+            Some(sanitize_field(trimmed, "agent", 100))
+        }
+        None => None,
+    };
+    let minutes = payload.expires_in_minutes.unwrap_or(60);
+    if !(1..=24 * 60).contains(&minutes) {
+        return Err(ApiError::Validation(
+            "expires_in_minutes must be between 1 and 1440".to_owned(),
+        ));
+    }
+
+    let token = generate_opaque_token();
+    let now = Utc::now().fixed_offset();
+    let expires_at = (Utc::now() + Duration::minutes(minutes)).fixed_offset();
+
+    let record = agent_enrollment_token::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        organization_id: Set(organization_id),
+        name: Set(name.clone()),
+        token_hash: Set(hash_opaque_token(&token)),
+        created_by: Set(Some(auth_session.user.id)),
+        expires_at: Set(expires_at),
+        used_at: Set(None),
+        created_at: Set(now),
+    }
+    .insert(&state.db)
+    .await?;
+
+    audit(
+        &state.db,
+        Some(organization_id),
+        Some(auth_session.user.id),
+        "agent.enrollment_token.create",
+        Some(record.id.to_string()),
+        json!({ "name": name, "expires_at": expires_at }),
+    )
+    .await;
+
+    let install_command =
+        build_install_command(state.config.public_url.as_deref(), &token, name.as_deref());
+
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(json!({
+            "id": record.id,
+            "token": token,
+            "name": name,
+            "expires_at": expires_at,
+            "install_command": install_command,
+        })),
+    ))
+}
+
+pub async fn delete_agent(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((organization_id, agent_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<axum::http::StatusCode> {
+    require_permission(
+        &state.db,
+        organization_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let agent = agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    agent::Entity::delete_by_id(agent.id)
+        .exec(&state.db)
+        .await?;
+    state.agent_hub.disconnect(&agent_id).await;
+
+    audit(
+        &state.db,
+        Some(organization_id),
+        Some(auth_session.user.id),
+        "agent.delete",
+        Some(agent.id.to_string()),
+        json!({ "name": agent.name }),
+    )
+    .await;
+
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Public enrollment endpoint called once by `mangez-agent enroll`.
+pub async fn enroll(
+    State(state): State<AppState>,
+    Json(payload): Json<EnrollmentRequest>,
+) -> ApiResult<Json<EnrollmentResponse>> {
+    let token = payload.token.trim();
+    if token.is_empty() {
+        return Err(ApiError::Unauthorized);
+    }
+    let token_hash = hash_opaque_token(token);
+    let now = Utc::now().fixed_offset();
+
+    let txn = state.db.begin().await?;
+    let enrollment = agent_enrollment_token::Entity::find()
+        .filter(agent_enrollment_token::Column::TokenHash.eq(&token_hash))
+        .filter(agent_enrollment_token::Column::UsedAt.is_null())
+        .one(&txn)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Validation("invalid or already used enrollment token".to_owned())
+        })?;
+
+    if enrollment.expires_at <= now {
+        return Err(ApiError::Validation(
+            "enrollment token has expired".to_owned(),
+        ));
+    }
+
+    let organization_id = enrollment.organization_id;
+    let token_name = enrollment.name.clone();
+    let mut active: agent_enrollment_token::ActiveModel = enrollment.into();
+    active.used_at = Set(Some(now));
+    active.update(&txn).await?;
+
+    let hostname = sanitize_field(&payload.hostname, "unknown", 128);
+    let os = sanitize_field(&payload.os, "unknown", 32);
+    let arch = sanitize_field(&payload.arch, "unknown", 32);
+    let agent_version = payload
+        .agent_version
+        .as_deref()
+        .map(|v| sanitize_field(v, "", 64))
+        .filter(|v| !v.is_empty());
+
+    let base_name = payload
+        .name
+        .as_deref()
+        .or(token_name.as_deref())
+        .unwrap_or(&hostname);
+    let base_name = sanitize_field(base_name, "agent", 64);
+
+    let mut name = base_name.clone();
+    let mut attempts = 0;
+    loop {
+        let existing = agent::Entity::find()
+            .filter(agent::Column::OrganizationId.eq(organization_id))
+            .filter(agent::Column::Name.eq(&name))
+            .one(&txn)
+            .await?;
+        if existing.is_none() {
+            break;
+        }
+        attempts += 1;
+        if attempts > 5 {
+            return Err(ApiError::Conflict(
+                "could not allocate a unique agent name; choose a different name".to_owned(),
+            ));
+        }
+        let suffix = &Uuid::new_v4().simple().to_string()[..4];
+        let prefix: String = base_name.chars().take(59).collect();
+        name = format!("{prefix}-{suffix}");
+    }
+
+    let agent_id = Uuid::new_v4();
+    let agent_token = generate_opaque_token();
+    let inserted = agent::ActiveModel {
+        id: Set(agent_id),
+        organization_id: Set(organization_id),
+        name: Set(name.clone()),
+        hostname: Set(hostname.clone()),
+        os: Set(os),
+        arch: Set(arch),
+        agent_version: Set(agent_version),
+        token_hash: Set(hash_opaque_token(&agent_token)),
+        status: Set("offline".to_owned()),
+        last_seen_at: Set(None),
+        uptime_seconds: Set(None),
+        cpu_percent: Set(None),
+        memory_used_bytes: Set(None),
+        memory_total_bytes: Set(None),
+        disk_used_bytes: Set(None),
+        disk_total_bytes: Set(None),
+        metadata: Set(json!({ "protocol_version": AGENT_PROTOCOL_VERSION })),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&txn)
+    .await?;
+    txn.commit().await?;
+
+    audit(
+        &state.db,
+        Some(organization_id),
+        None,
+        "agent.enroll",
+        Some(agent_id.to_string()),
+        json!({ "name": name, "hostname": hostname }),
+    )
+    .await;
+
+    tracing::info!(%agent_id, agent_name = %inserted.name, "agent enrolled");
+
+    Ok(Json(EnrollmentResponse {
+        agent_id,
+        agent_token,
+        heartbeat_interval_seconds: DEFAULT_HEARTBEAT_INTERVAL_SECS,
+    }))
+}
+
+fn extract_agent_token(headers: &HeaderMap) -> Option<String> {
+    if let Some(value) = headers
+        .get("x-mangez-agent-token")
+        .and_then(|v| v.to_str().ok())
+    {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_owned());
+        }
+    }
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
+pub async fn connect_agent(
+    State(state): State<AppState>,
+    Path(agent_id): Path<Uuid>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let token = extract_agent_token(&headers).ok_or(ApiError::Unauthorized)?;
+    let agent = agent::Entity::find_by_id(agent_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    if hash_opaque_token(&token) != agent.token_hash {
+        return Err(ApiError::Unauthorized);
+    }
+
+    Ok(ws.on_upgrade(move |socket| handle_agent_socket(state, agent_id, socket)))
+}
+
+async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<ServerToAgent>(32);
+    let connection_id = state.agent_hub.register(agent_id, tx).await;
+
+    tracing::info!(%agent_id, "agent connected");
+    if let Err(err) = record_status(&state.db, agent_id, "online").await {
+        tracing::warn!(%agent_id, error = %err, "failed to mark agent online");
+    }
+
+    let connected = ServerToAgent::Connected {
+        protocol_version: AGENT_PROTOCOL_VERSION,
+        heartbeat_interval_seconds: DEFAULT_HEARTBEAT_INTERVAL_SECS,
+        server_version: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    if let Ok(text) = serde_json::to_string(&connected) {
+        if let Err(err) = sink.send(Message::Text(text.into())).await {
+            tracing::warn!(%agent_id, error = %err, "failed to send connected message");
+        }
+    }
+
+    loop {
+        tokio::select! {
+            outbound = rx.recv() => {
+                let Some(message) = outbound else { break; };
+                let Ok(text) = serde_json::to_string(&message) else { continue; };
+                if sink.send(Message::Text(text.into())).await.is_err() {
+                    break;
+                }
+            }
+            inbound = stream.next() => {
+                match inbound {
+                    Some(Ok(Message::Text(text))) => {
+                        match serde_json::from_str::<AgentToServer>(&text) {
+                            Ok(AgentToServer::Heartbeat {
+                                protocol_version,
+                                uptime_seconds,
+                                metrics,
+                            }) => {
+                                if protocol_version != AGENT_PROTOCOL_VERSION {
+                                    tracing::warn!(%agent_id, protocol_version, "agent protocol version mismatch");
+                                }
+                                if let Err(err) = record_heartbeat(&state.db, agent_id, uptime_seconds, metrics).await {
+                                    tracing::warn!(%agent_id, error = %err, "failed to persist agent heartbeat");
+                                }
+                                if let Ok(ack) = serde_json::to_string(&ServerToAgent::HeartbeatAck) {
+                                    if sink.send(Message::Text(ack.into())).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        if sink.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(err)) => {
+                        tracing::warn!(%agent_id, error = %err, "agent websocket error");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let was_current = state.agent_hub.unregister(&agent_id, connection_id).await;
+    if was_current {
+        if let Err(err) = record_status(&state.db, agent_id, "offline").await {
+            tracing::warn!(%agent_id, error = %err, "failed to mark agent offline");
+        }
+        tracing::info!(%agent_id, "agent disconnected");
+    }
+}
+
+async fn record_status(
+    db: &DatabaseConnection,
+    agent_id: Uuid,
+    status: &str,
+) -> Result<(), sea_orm::DbErr> {
+    agent::ActiveModel {
+        id: Set(agent_id),
+        status: Set(status.to_owned()),
+        updated_at: Set(Utc::now().fixed_offset()),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .map(|_| ())
+}
+
+async fn record_heartbeat(
+    db: &DatabaseConnection,
+    agent_id: Uuid,
+    uptime_seconds: u64,
+    metrics: AgentMetrics,
+) -> Result<(), sea_orm::DbErr> {
+    let now = Utc::now().fixed_offset();
+    let cpu_percent = if metrics.cpu_percent.is_finite() {
+        metrics.cpu_percent as f64
+    } else {
+        0.0
+    };
+    agent::ActiveModel {
+        id: Set(agent_id),
+        status: Set("online".to_owned()),
+        last_seen_at: Set(Some(now)),
+        uptime_seconds: Set(Some(clamp_i64(uptime_seconds))),
+        cpu_percent: Set(Some(cpu_percent)),
+        memory_used_bytes: Set(Some(clamp_i64(metrics.memory_used_bytes))),
+        memory_total_bytes: Set(Some(clamp_i64(metrics.memory_total_bytes))),
+        disk_used_bytes: Set(Some(clamp_i64(metrics.disk_used_bytes))),
+        disk_total_bytes: Set(Some(clamp_i64(metrics.disk_total_bytes))),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .update(db)
+    .await
+    .map(|_| ())
+}
+
+pub async fn install_script() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")],
+        include_str!("../../../../scripts/install-agent.sh"),
+    )
+        .into_response()
+}
+
+pub async fn download_agent_binary(
+    State(state): State<AppState>,
+    Path(target): Path<String>,
+) -> ApiResult<Response> {
+    let valid = !target.is_empty()
+        && target.len() <= 100
+        && !target.contains("..")
+        && target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !valid {
+        return Err(ApiError::NotFound);
+    }
+
+    let path = state.config.agent_binary_dir.join(&target);
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ApiError::NotFound);
+        }
+        Err(err) => return Err(ApiError::Internal(anyhow::Error::new(err))),
+    };
+
+    let mut response = bytes.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/octet-stream"),
+    );
+    Ok(response)
+}

@@ -10,14 +10,226 @@ body {
 }
 
 main {
-	max-width: 720px;
+	max-width: 960px;
 	margin: 0 auto;
-	padding: 3rem 1.5rem;
+	padding: 2.5rem 1.5rem 4rem;
 }
 
 h1 {
 	font-size: 2rem;
 	margin-bottom: 0.25rem;
+}
+
+h2 {
+	font-size: 1.25rem;
+	margin: 0 0 0.35rem;
+}
+
+h3 {
+	margin: 0;
+	font-size: 1.05rem;
+}
+
+.topbar {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 1rem;
+	flex-wrap: wrap;
+}
+
+.session {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+}
+
+.org-bar {
+	display: flex;
+	align-items: end;
+	justify-content: space-between;
+	gap: 1rem;
+	flex-wrap: wrap;
+	padding: 1rem 1.25rem;
+}
+
+.org-bar select {
+	min-width: 220px;
+}
+
+.section-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 1rem;
+	margin: 2rem 0 0.75rem;
+}
+
+.section-head p {
+	margin: 0;
+}
+
+.small {
+	font-size: 0.85rem;
+}
+
+select {
+	padding: 0.55rem 0.7rem;
+	border-radius: 6px;
+	border: 1px solid #2f3542;
+	background: #0f1115;
+	color: inherit;
+}
+
+.agents-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+	gap: 1rem;
+}
+
+.agent-card {
+	background: #171a21;
+	border: 1px solid #262b36;
+	border-radius: 10px;
+	padding: 1.1rem;
+	display: grid;
+	gap: 0.65rem;
+}
+
+.agent-card.offline {
+	opacity: 0.75;
+}
+
+.agent-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.agent-head p {
+	margin: 0.2rem 0 0;
+}
+
+.badge {
+	font-size: 0.72rem;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	padding: 0.2rem 0.5rem;
+	border-radius: 999px;
+	background: #2f3542;
+	color: #cbd5e1;
+	white-space: nowrap;
+}
+
+.badge-online {
+	background: rgba(74, 222, 128, 0.14);
+	color: #4ade80;
+}
+
+.metrics {
+	display: grid;
+	gap: 0.55rem;
+}
+
+.metric-label {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
+	font-size: 0.8rem;
+	margin-bottom: 0.25rem;
+}
+
+.bar {
+	height: 6px;
+	border-radius: 999px;
+	background: #262b36;
+	overflow: hidden;
+}
+
+.bar span {
+	display: block;
+	height: 100%;
+	background: #3b82f6;
+	border-radius: inherit;
+}
+
+.agent-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+
+.small-btn {
+	padding: 0.35rem 0.6rem;
+	font-size: 0.8rem;
+}
+
+button.danger {
+	background: #7f1d1d;
+}
+
+.empty {
+	text-align: center;
+	padding: 2.25rem 1.5rem;
+}
+
+.enroll-form {
+	margin-top: 1rem;
+}
+
+.form-row {
+	display: grid;
+	grid-template-columns: 2fr 1fr;
+	gap: 0.75rem;
+}
+
+@media (max-width: 560px) {
+	.form-row {
+		grid-template-columns: 1fr;
+	}
+}
+
+.install-box {
+	margin-top: 1.25rem;
+	border: 1px solid #2f3542;
+	border-radius: 8px;
+	padding: 1rem;
+	background: #0f1115;
+}
+
+.install-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 1rem;
+	align-items: baseline;
+	margin-bottom: 0.6rem;
+}
+
+.hint {
+	color: #fbbf24;
+	font-size: 0.85rem;
+	margin: 0 0 0.6rem;
+}
+
+.command {
+	margin: 0;
+	padding: 0.75rem;
+	background: #05070a;
+	border: 1px solid #262b36;
+	border-radius: 6px;
+	font-size: 0.8rem;
+	white-space: pre-wrap;
+	word-break: break-all;
+	user-select: all;
+}
+
+.install-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	flex-wrap: wrap;
+	margin-top: 0.75rem;
 }
 
 .muted {

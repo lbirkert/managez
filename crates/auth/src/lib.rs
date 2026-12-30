@@ -68,6 +68,15 @@ pub fn hash_session_token(token: &str) -> String {
     hex::encode(digest)
 }
 
+/// Alias used for agent/enrollment tokens; same entropy and encoding as sessions.
+pub fn generate_opaque_token() -> String {
+    generate_session_token()
+}
+
+pub fn hash_opaque_token(token: &str) -> String {
+    hash_session_token(token)
+}
+
 /// Normalize an email address for storage and lookup.
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()

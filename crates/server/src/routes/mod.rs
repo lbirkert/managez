@@ -1,3 +1,4 @@
+pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod health;
@@ -6,7 +7,7 @@ pub mod providers;
 
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -41,6 +42,25 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/organizations/{organization_id}/audit",
             get(audit::list_audit_events),
+        )
+        .route(
+            "/organizations/{organization_id}/agents",
+            get(agents::list_agents),
+        )
+        .route(
+            "/organizations/{organization_id}/agents/enrollment-tokens",
+            post(agents::create_enrollment_token),
+        )
+        .route(
+            "/organizations/{organization_id}/agents/{agent_id}",
+            delete(agents::delete_agent),
+        )
+        .route("/agent/enroll", post(agents::enroll))
+        .route("/agent/connect/{agent_id}", get(agents::connect_agent))
+        .route("/agent/install.sh", get(agents::install_script))
+        .route(
+            "/agent/download/{target}",
+            get(agents::download_agent_binary),
         )
         .with_state(state.clone());
 

@@ -1,29 +1,41 @@
 # mangez
 
-Minimal, self-hostable control plane for monitoring and managing **Proxmox VE**, **Docker** hosts/containers, and **standalone machines** from one place.
+Self-hostable control plane for monitoring and managing **standalone machines**, **Docker** hosts/containers, and **Proxmox VE** from one place.
 
 The first milestone is deliberately small:
 
 1. Basic monitoring — RAM, disk, CPU usage
-2. Power control — start / stop / restart
+2. Power / lifecycle control — start / stop / restart
 3. Console & VNC access
 4. Integrations — Proxmox VE, Docker, standalone machines
 
+The current focus is **agent-first standalone host management**: an easy-to-install outbound agent that gives mangez a durable foothold on a machine, with Docker and Proxmox integrations built on top later.
+
 ## Status
 
-This repository currently contains the **foundation scaffold**:
+Implemented in the current scaffold:
 
-- Rust workspace API with PostgreSQL + SeaORM migrations
-- Argon2id password hashing, cookie sessions, RBAC, multi-tenant organizations, audit log table
-- Provider abstraction with Proxmox, Docker, and Standalone implementations stubbed (API returns `501` until providers are implemented)
-- SvelteKit 3 + Svelte 5 frontend with login/register flow
-- Docker Compose stack for PostgreSQL, API, and web UI
+- **mangez-agent** — small Rust binary for Linux/macOS (x86_64/aarch64/armv7 targets) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions.
+- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch, enrolls it, and installs a systemd service with automatic restart.
+- **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, remove machines. The UI auto-refreshes.
+- **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, multi-tenant organizations, RBAC, audit events.
+- **SvelteKit 3 + Svelte 5 frontend** and a Docker Compose stack for PostgreSQL, API, and web UI.
+- **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
+- **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
 
 ## Design inspiration
 
+### Cockpit
+
+[Cockpit](https://cockpit-project.org/) is the UX target for host management:
+
+- Browser-based, immediately useful host dashboard with live CPU/RAM/disk visibility
+- Frictionless onboarding: connect a machine and start managing it without a heavy control-panel setup
+- Host-centric pages for terminals, services/containers, and system actions
+
 ### cfcenter
 
-[cfcenter](https://github.com/PyKestrel/cfcenter) informed the initial Proxmox-centric feature set:
+[cfcenter](https://github.com/PyKestrel/cfcenter) informed the Proxmox-oriented parts:
 
 - Host/resource inventory built from Proxmox `/cluster/resources` (CPU, memory, disk)
 - VM lifecycle actions (start / stop / reboot)
@@ -33,11 +45,11 @@ This repository currently contains the **foundation scaffold**:
 
 [OpenRPort](https://github.com/openrport/openrport) is the reference model for **standalone machines behind NAT/firewalls**:
 
-- A small native agent on each machine opens an **outbound** secure tunnel to the server; no inbound ports or VPN required
-- Tunnels can be **on-demand**: agent stays in standby, server requests a tunnel when a user opens a console or action
-- Single self-hosted server manages many clients with users, permissions, and auditing
+- A small native agent opens an **outbound** secure tunnel to the server; no inbound ports, firewall holes, or VPN required
+- Tunnels can be **on-demand**: the agent stays connected in standby and the server requests a tunnel when a user opens a console or action
+- One self-hosted server manages many clients with users, permissions, and auditing
 
-For mangez, this means the Standalone provider should eventually be backed by a `mangez-agent` binary rather than requiring inbound SSH. The agent is the transport for metrics, process/service control, shell/serial console, and VNC bridging; direct SSH can remain an optional provider mode.
+For mangez, the agent is the transport for metrics, shell/serial console, VNC bridging, and eventually container management. SSH is reserved for bootstrapping — first install, or restarting the agent if it failed to start — rather than regular operations.
 
 ## Architecture
 
@@ -51,21 +63,24 @@ For mangez, this means the Standalone provider should eventually be backed by a 
           Auth/RBAC      Provider          Audit
          (Argon2,       abstraction          log
           sessions)          │
-                             ├── ProxmoxProvider ──▶ Proxmox VE API / VNC / termproxy
-                             ├── DockerProvider  ──▶ Docker Engine API (socket/TCP/TLS)
+                             ├── ProxmoxProvider ──▶ Proxmox VE API / VNC / termproxy (planned)
+                             ├── DockerProvider  ──▶ Docker Engine API (planned, likely via agent)
                              └── StandaloneProvider
-                                        │ outbound tunnel (planned)
+                                        │
+                                        │ outbound WebSocket (implemented: enrollment + metrics)
                                         ▼
                                   mangez-agent on host
+                                  (future: console, control, Docker)
 ```
 
-- **Server**: `crates/server` — Axum HTTP API, cookie auth, RBAC, provider routes, audit events
-- **Core**: `crates/core` — shared domain types, permissions/roles, `Provider` trait, SSO extension point
+- **Server**: `crates/server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
+- **Agent**: `crates/agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, outbound WebSocket
+- **Core**: `crates/core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
 - **Providers**: `crates/providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/db` + `crates/migration` — SeaORM entities and PostgreSQL migrations
-- **Auth**: `crates/auth` — Argon2id, session token hashing, email normalization
+- **Auth**: `crates/auth` — Argon2id, opaque/session token hashing, email normalization
 - **Web**: `apps/web` — SvelteKit 3 / Svelte 5 UI
-- **Roadmap**: `crates/agent` — single static-ish binary per OS/arch, outbound WebSocket/TLS tunnel (OpenRPort-inspired)
+- **Installer**: `scripts/install-agent.sh` — served by the API and embedded in the server binary
 
 ## Quick start (Docker Compose)
 
@@ -77,7 +92,19 @@ docker compose up --build
 - Web UI: <http://localhost:3000>
 - API: <http://localhost:8080>
 
-Create an account from the UI; registration creates a user, a personal organization, and an `owner` membership.
+1. Register in the UI; this creates a user, personal organization, and `owner` membership.
+2. In **Add a machine**, optionally choose a name and token lifetime, then click **Generate install command**.
+3. Copy the command and run it as root on the target machine. Example:
+
+   ```bash
+   curl -fsSL 'http://localhost:8080/api/agent/install.sh' | sudo sh -s -- \
+     --server 'http://localhost:8080' --token '<one-time-token>' --name 'web-1'
+   ```
+
+4. The installer downloads `mangez-agent-<os>-<arch>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service (`Restart=always`).
+5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 10 seconds.
+
+For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. Use HTTPS in production; agent traffic carries the agent token.
 
 ## Local development
 
@@ -92,6 +119,17 @@ cd apps/web
 npm install
 npm run dev          # proxies /api to http://localhost:8080
 ```
+
+To test the agent locally without Docker:
+
+```bash
+cargo build -p mangez-agent
+# serve it through the installer using a local binary:
+curl -fsSL http://localhost:8080/api/agent/install.sh | sudo sh -s -- \
+  --server http://localhost:8080 --token '<token>' --binary target/debug/mangez-agent
+```
+
+Or copy/rename `target/release/mangez-agent` to `agent-bin/mangez-agent-linux-x86_64` so `/api/agent/download/...` can serve it.
 
 Checks:
 
@@ -117,45 +155,54 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET/POST | `/api/organizations/{id}/providers` | List/create provider connections |
 | GET/PATCH/DELETE | `/api/organizations/{id}/providers/{pid}` | Manage provider connection |
 | GET | `/api/organizations/{id}/providers/{pid}/resources` | List resources (501 until provider implemented) |
+| GET | `/api/organizations/{id}/agents` | List machines with status + latest metrics |
+| POST | `/api/organizations/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
+| DELETE | `/api/organizations/{id}/agents/{aid}` | Remove a machine and disconnect it |
+| POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
+| GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
+| GET | `/api/agent/install.sh` | Public: POSIX installer script |
+| GET | `/api/agent/download/{target}` | Public: serve `mangez-agent-<os>-<arch>` binary |
 | GET | `/api/organizations/{id}/audit` | Audit events |
 
-Planned routes: resource metrics, start/stop/restart actions, console/VNC WebSocket sessions, and agent enrollment.
+Planned routes: remote console/VNC WebSocket sessions, host control actions, provider resource actions.
 
 ## Roles & permissions
 
 | Role | Permissions |
 | --- | --- |
 | `owner` | All permissions, including organization management |
-| `admin` | Members, providers, resources, console, audit |
-| `operator` | Resource read/control and console access |
-| `viewer` | Resource and provider read access |
+| `admin` | Members, providers, agents, resources, console, audit |
+| `operator` | Agents read, resource read/control, console access |
+| `viewer` | Agents read, resource and provider read access, console access |
 
-Permissions are enforced server-side on every route; the frontend is not trusted for authorization.
+Agent enrollment token creation and agent removal require `agents.manage` (`owner`/`admin`). All agent management routes are organization-scoped. Permissions are enforced server-side; the frontend is not trusted for authorization.
+
+## Agent protocol
+
+- Enrollment: `POST /api/agent/enroll` with `{ token, name?, hostname, os, arch, agent_version? }`; the one-time token is hashed at rest, marked used, and bound to a new agent row. The response contains `{ agent_id, agent_token, heartbeat_interval_seconds }`.
+- Connection: outbound WebSocket to `/api/agent/connect/{agent_id}` using `x-mangez-agent-token`. Token is stored hashed (SHA-256) server-side; agent config is `0600`.
+- Heartbeats: JSON messages tagged by `type` (`heartbeat`, `connected`, `heartbeat_ack`, `error`), protocol version `1`, default interval 15 seconds (minimum 5).
+- Metrics currently reported: CPU percentage, memory used/total bytes, disk used/total bytes, uptime.
+- Presence: the server tracks live connections in memory (`AgentHub`); duplicate connections replace the previous one and only the current connection can mark an agent offline on disconnect.
 
 ## Security notes
 
 - Passwords hashed with Argon2id; minimum length 12
-- Session tokens are random 32-byte values stored only as SHA-256 hashes; cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
-- Multi-tenant row-level checks via organization memberships
-- Provider credential encryption (`credentials_encrypted`) is modelled in the schema but encryption/decryption is **not implemented yet** — do not store real production credentials until the master-key envelope encryption lands
+- Session and agent tokens are random opaque values stored only as SHA-256 hashes; session cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
+- Enrollment tokens are one-time, expiring, and hashed at rest
+- Multi-tenant row-level checks via organization memberships; audit events for enroll/token creation/deletion
+- Serve the API over HTTPS/TLS in production so agent tokens and sessions are protected in transit
+- Provider credential encryption (`credentials_encrypted`) is modelled in the schema but encryption/decryption is **not implemented yet** — do not store real production credentials until master-key envelope encryption lands
 - CSRF protection, rate limiting, email verification/password reset, and OIDC/SSO are planned
 
 ## Roadmap
 
-1. **Foundation** (current) — workspace, schema, auth/RBAC, provider interfaces, UI shell, compose stack
-2. **Providers** — Proxmox API token support + resource listing + lifecycle, Docker Engine API, standalone agent enrollment and tunnel
-3. **Monitoring** — CPU/RAM/disk polling, per-resource metrics endpoints, live updates
-4. **Control** — start/stop/restart on all providers with audit events
-5. **Console & VNC** — WebSocket proxy, xterm.js shell/serial, noVNC, short-lived session tokens
+1. **Foundation** — workspace, schema, auth/RBAC, agent enrollment + metrics + dashboard, compose stack (current)
+2. **Agent power** — remote shell/console over the agent tunnel, VNC bridging, start/stop/restart and service control, Cockpit-style host pages
+3. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
+4. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
+5. **Proxmox VE** — API token support, resource inventory, lifecycle actions, shell/VNC console
 6. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests
-
-## Open questions
-
-- Standalone connectivity: OpenRPort-style outbound agent only, SSH-only, or both?
-- Proxmox authentication: API tokens preferred, or username/password?
-- Docker connection: local socket via agent, remote TCP/TLS, or both?
-- Console scope at MVP: Proxmox shell/VNC only, or Docker exec and standalone shell too?
-- Auth priority: local accounts only for MVP, or OIDC/SSO now?
 
 ## License
 

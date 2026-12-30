@@ -1,4 +1,5 @@
 use std::env;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -7,6 +8,10 @@ pub struct Config {
     pub session_ttl_days: i64,
     pub cookie_secure: bool,
     pub allowed_origins: Vec<String>,
+    /// Browser/agent-reachable base URL of this server, e.g. https://mangez.example.com.
+    pub public_url: Option<String>,
+    /// Directory containing `mangez-agent-<os>-<arch>` binaries for installs.
+    pub agent_binary_dir: PathBuf,
 }
 
 impl Config {
@@ -29,6 +34,16 @@ impl Config {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
+        let public_url = env::var("PUBLIC_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_owned())
+            .filter(|v| !v.is_empty());
+        let agent_binary_dir = env::var("AGENT_BINARY_DIR")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("agent-bin"));
 
         Ok(Self {
             bind_addr,
@@ -36,6 +51,8 @@ impl Config {
             session_ttl_days,
             cookie_secure,
             allowed_origins,
+            public_url,
+            agent_binary_dir,
         })
     }
 }
