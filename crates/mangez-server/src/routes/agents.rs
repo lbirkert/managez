@@ -69,18 +69,18 @@ fn build_install_command(
 pub async fn list_agents(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(organization_id): Path<Uuid>,
+    Path(project_id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::AgentsRead,
     )
     .await?;
 
     let agents = agent::Entity::find()
-        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
         .order_by_asc(agent::Column::CreatedAt)
         .all(&state.db)
         .await?;
@@ -90,7 +90,7 @@ pub async fn list_agents(
         let online = state.agent_hub.is_online(&a.id).await;
         items.push(json!({
             "id": a.id,
-            "organization_id": a.organization_id,
+            "project_id": a.project_id,
             "name": a.name,
             "hostname": a.hostname,
             "os": a.os,
@@ -124,12 +124,12 @@ pub struct CreateEnrollmentTokenRequest {
 pub async fn create_enrollment_token(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(organization_id): Path<Uuid>,
+    Path(project_id): Path<Uuid>,
     Json(payload): Json<CreateEnrollmentTokenRequest>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::AgentsManage,
     )
@@ -160,7 +160,7 @@ pub async fn create_enrollment_token(
 
     let record = agent_enrollment_token::ActiveModel {
         id: Set(Uuid::new_v4()),
-        organization_id: Set(organization_id),
+        project_id: Set(project_id),
         name: Set(name.clone()),
         token_hash: Set(hash_opaque_token(&token)),
         created_by: Set(Some(auth_session.user.id)),
@@ -173,7 +173,7 @@ pub async fn create_enrollment_token(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         Some(auth_session.user.id),
         "agent.enrollment_token.create",
         Some(record.id.to_string()),
@@ -199,11 +199,11 @@ pub async fn create_enrollment_token(
 pub async fn delete_agent(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<axum::http::StatusCode> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::AgentsManage,
     )
@@ -211,7 +211,7 @@ pub async fn delete_agent(
 
     let agent = agent::Entity::find()
         .filter(agent::Column::Id.eq(agent_id))
-        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -223,7 +223,7 @@ pub async fn delete_agent(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         Some(auth_session.user.id),
         "agent.delete",
         Some(agent.id.to_string()),
@@ -262,7 +262,7 @@ pub async fn enroll(
         ));
     }
 
-    let organization_id = enrollment.organization_id;
+    let project_id = enrollment.project_id;
     let token_name = enrollment.name.clone();
     let mut active: agent_enrollment_token::ActiveModel = enrollment.into();
     active.used_at = Set(Some(now));
@@ -288,7 +288,7 @@ pub async fn enroll(
     let mut attempts = 0;
     loop {
         let existing = agent::Entity::find()
-            .filter(agent::Column::OrganizationId.eq(organization_id))
+            .filter(agent::Column::ProjectId.eq(project_id))
             .filter(agent::Column::Name.eq(&name))
             .one(&txn)
             .await?;
@@ -310,7 +310,7 @@ pub async fn enroll(
     let agent_token = generate_opaque_token();
     let inserted = agent::ActiveModel {
         id: Set(agent_id),
-        organization_id: Set(organization_id),
+        project_id: Set(project_id),
         name: Set(name.clone()),
         hostname: Set(hostname.clone()),
         os: Set(os),
@@ -335,7 +335,7 @@ pub async fn enroll(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         None,
         "agent.enroll",
         Some(agent_id.to_string()),
@@ -510,13 +510,13 @@ enum TerminalClientMessage {
 pub async fn connect_terminal(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ConsoleAccess,
     )
@@ -524,7 +524,7 @@ pub async fn connect_terminal(
 
     agent::Entity::find()
         .filter(agent::Column::Id.eq(agent_id))
-        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;

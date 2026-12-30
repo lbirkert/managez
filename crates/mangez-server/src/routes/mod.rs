@@ -2,12 +2,14 @@ pub mod agents;
 pub mod audit;
 pub mod auth;
 pub mod health;
-pub mod organizations;
+pub mod invitations;
+pub mod projects;
 pub mod providers;
+pub mod util;
 
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::trace::TraceLayer;
 
@@ -19,44 +21,76 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
-        .route("/auth/me", get(auth::me))
-        .route("/organizations", get(organizations::list_organizations))
+        .route("/auth/me", get(auth::me).patch(auth::update_me))
+        .route("/auth/password", post(auth::change_password))
+        .route("/auth/sessions", get(auth::list_sessions))
         .route(
-            "/organizations/{organization_id}/members",
-            get(organizations::list_members),
+            "/auth/sessions/revoke-others",
+            post(auth::revoke_other_sessions),
+        )
+        .route("/auth/sessions/{session_id}", delete(auth::revoke_session))
+        .route("/invitations/{token}", get(invitations::preview_invitation))
+        .route(
+            "/invitations/{token}/accept",
+            post(invitations::accept_invitation),
         )
         .route(
-            "/organizations/{organization_id}/providers",
+            "/invitations/{token}/register",
+            post(invitations::register_with_invitation),
+        )
+        .route(
+            "/projects",
+            get(projects::list_projects).post(projects::create_project),
+        )
+        .route(
+            "/projects/{project_id}",
+            patch(projects::update_project).delete(projects::delete_project),
+        )
+        .route(
+            "/projects/{project_id}/members",
+            get(projects::list_members),
+        )
+        .route(
+            "/projects/{project_id}/members/{user_id}",
+            patch(projects::update_member).delete(projects::remove_member),
+        )
+        .route(
+            "/projects/{project_id}/invitations",
+            get(projects::list_invitations).post(projects::create_invitation),
+        )
+        .route(
+            "/projects/{project_id}/invitations/{invitation_id}",
+            delete(projects::revoke_invitation),
+        )
+        .route(
+            "/projects/{project_id}/providers",
             get(providers::list_providers).post(providers::create_provider),
         )
         .route(
-            "/organizations/{organization_id}/providers/{provider_id}",
+            "/projects/{project_id}/providers/{provider_id}",
             get(providers::get_provider)
                 .patch(providers::update_provider)
                 .delete(providers::delete_provider),
         )
         .route(
-            "/organizations/{organization_id}/providers/{provider_id}/resources",
+            "/projects/{project_id}/providers/{provider_id}/resources",
             get(providers::list_resources),
         )
         .route(
-            "/organizations/{organization_id}/audit",
+            "/projects/{project_id}/audit",
             get(audit::list_audit_events),
         )
+        .route("/projects/{project_id}/agents", get(agents::list_agents))
         .route(
-            "/organizations/{organization_id}/agents",
-            get(agents::list_agents),
-        )
-        .route(
-            "/organizations/{organization_id}/agents/enrollment-tokens",
+            "/projects/{project_id}/agents/enrollment-tokens",
             post(agents::create_enrollment_token),
         )
         .route(
-            "/organizations/{organization_id}/agents/{agent_id}",
+            "/projects/{project_id}/agents/{agent_id}",
             delete(agents::delete_agent),
         )
         .route(
-            "/organizations/{organization_id}/agents/{agent_id}/terminal",
+            "/projects/{project_id}/agents/{agent_id}/terminal",
             get(agents::connect_terminal),
         )
         .route("/agent/enroll", post(agents::enroll))

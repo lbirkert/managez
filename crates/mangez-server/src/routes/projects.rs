@@ -1,0 +1,600 @@
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use chrono::{Duration, Utc};
+use mangez_auth::{generate_opaque_token, hash_opaque_token, is_valid_email, normalize_email};
+use mangez_core::{Permission, Role};
+use mangez_db::{membership, project, project_invitation, user};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::auth::AuthSession;
+use crate::authz::{audit, require_permission};
+use crate::error::{ApiError, ApiResult};
+use crate::routes::util::{slugify, validate_project_name};
+use crate::state::AppState;
+
+fn parse_role(role: &str) -> ApiResult<Role> {
+    role.trim().parse::<Role>().map_err(|_| {
+        ApiError::Validation("role must be one of owner, admin, operator, viewer".to_owned())
+    })
+}
+
+fn membership_role(membership: &membership::Model) -> ApiResult<Role> {
+    membership
+        .role
+        .parse()
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("invalid role stored in database")))
+}
+
+#[derive(Debug, Serialize)]
+struct ProjectSummary {
+    id: Uuid,
+    name: String,
+    slug: String,
+    role: String,
+}
+
+pub async fn list_projects(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+) -> ApiResult<Json<Value>> {
+    let memberships = membership::Entity::find()
+        .filter(membership::Column::UserId.eq(auth_session.user.id))
+        .all(&state.db)
+        .await?;
+
+    let mut projects = Vec::new();
+    for membership in memberships {
+        if let Some(project) = project::Entity::find_by_id(membership.project_id)
+            .one(&state.db)
+            .await?
+        {
+            projects.push(ProjectSummary {
+                id: project.id,
+                name: project.name,
+                slug: project.slug,
+                role: membership.role,
+            });
+        }
+    }
+
+    Ok(Json(json!({ "projects": projects })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProjectRequest {
+    pub name: String,
+}
+
+pub async fn create_project(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Json(payload): Json<CreateProjectRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let name = validate_project_name(&payload.name)?;
+    let base_slug = slugify(&name, "project");
+
+    let now = Utc::now().fixed_offset();
+    let project_id = Uuid::new_v4();
+    let txn = state.db.begin().await?;
+
+    let mut slug = base_slug.clone();
+    for _ in 0..5 {
+        let exists = project::Entity::find()
+            .filter(project::Column::Slug.eq(&slug))
+            .one(&txn)
+            .await?
+            .is_some();
+        if !exists {
+            break;
+        }
+        let suffix = &Uuid::new_v4().simple().to_string()[..8];
+        slug = format!("{base_slug}-{suffix}");
+    }
+
+    project::ActiveModel {
+        id: Set(project_id),
+        name: Set(name.clone()),
+        slug: Set(slug.clone()),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&txn)
+    .await?;
+
+    membership::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        project_id: Set(project_id),
+        user_id: Set(auth_session.user.id),
+        role: Set(Role::Owner.as_str().to_owned()),
+        created_at: Set(now),
+    }
+    .insert(&txn)
+    .await?;
+
+    audit(
+        &txn,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "project.create",
+        Some(project_id.to_string()),
+        json!({ "name": name }),
+    )
+    .await;
+
+    txn.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "project": {
+                "id": project_id,
+                "name": name,
+                "slug": slug,
+                "role": Role::Owner.as_str(),
+            }
+        })),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProjectRequest {
+    pub name: String,
+}
+
+pub async fn update_project(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<UpdateProjectRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ProjectManage,
+    )
+    .await?;
+
+    let name = validate_project_name(&payload.name)?;
+    let project = project::Entity::find_by_id(project_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let mut active: project::ActiveModel = project.into();
+    active.name = Set(name.clone());
+    active.updated_at = Set(Utc::now().fixed_offset());
+    let updated = active.update(&state.db).await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "project.update",
+        Some(project_id.to_string()),
+        json!({ "name": name }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "project": {
+            "id": updated.id,
+            "name": updated.name,
+            "slug": updated.slug,
+        }
+    })))
+}
+
+pub async fn delete_project(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ProjectManage,
+    )
+    .await?;
+
+    let project = project::Entity::find_by_id(project_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    project::Entity::delete_by_id(project_id)
+        .exec(&state.db)
+        .await?;
+
+    // Recorded without a project id: the project cascade already removed
+    // project-scoped audit rows.
+    audit(
+        &state.db,
+        None,
+        Some(auth_session.user.id),
+        "project.delete",
+        Some(project_id.to_string()),
+        json!({ "name": project.name, "slug": project.slug }),
+    )
+    .await;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize)]
+struct MemberResponse {
+    user_id: Uuid,
+    email: String,
+    display_name: String,
+    role: String,
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+}
+
+pub async fn list_members(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersRead,
+    )
+    .await?;
+
+    let memberships = membership::Entity::find()
+        .filter(membership::Column::ProjectId.eq(project_id))
+        .all(&state.db)
+        .await?;
+
+    let mut members = Vec::new();
+    for membership in memberships {
+        if let Some(user) = user::Entity::find_by_id(membership.user_id)
+            .one(&state.db)
+            .await?
+        {
+            members.push(MemberResponse {
+                user_id: user.id,
+                email: user.email,
+                display_name: user.display_name,
+                role: membership.role,
+                created_at: membership.created_at,
+            });
+        }
+    }
+
+    Ok(Json(json!({ "members": members })))
+}
+
+async fn owner_count(db: &impl sea_orm::ConnectionTrait, project_id: Uuid) -> ApiResult<u64> {
+    let owners = membership::Entity::find()
+        .filter(membership::Column::ProjectId.eq(project_id))
+        .filter(membership::Column::Role.eq(Role::Owner.as_str()))
+        .all(db)
+        .await?;
+    Ok(owners.len() as u64)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateMemberRequest {
+    pub role: String,
+}
+
+pub async fn update_member(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, user_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<UpdateMemberRequest>,
+) -> ApiResult<Json<Value>> {
+    let actor_membership = require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersManage,
+    )
+    .await?;
+    let actor_role = membership_role(&actor_membership)?;
+    let new_role = parse_role(&payload.role)?;
+
+    let target = membership::Entity::find()
+        .filter(membership::Column::ProjectId.eq(project_id))
+        .filter(membership::Column::UserId.eq(user_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let target_role = membership_role(&target)?;
+
+    if !actor_role.can_manage_member(target_role) || !actor_role.can_assign(new_role) {
+        return Err(ApiError::Forbidden);
+    }
+
+    if target_role == Role::Owner
+        && new_role != Role::Owner
+        && owner_count(&state.db, project_id).await? <= 1
+    {
+        return Err(ApiError::Validation(
+            "a project must keep at least one owner".to_owned(),
+        ));
+    }
+
+    let mut active: membership::ActiveModel = target.into();
+    active.role = Set(new_role.as_str().to_owned());
+    active.update(&state.db).await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "member.update",
+        Some(user_id.to_string()),
+        json!({ "role": new_role.as_str() }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "member": {
+            "user_id": user_id,
+            "role": new_role.as_str(),
+        }
+    })))
+}
+
+pub async fn remove_member(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, user_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let actor_membership = require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersManage,
+    )
+    .await?;
+    let actor_role = membership_role(&actor_membership)?;
+
+    let target = membership::Entity::find()
+        .filter(membership::Column::ProjectId.eq(project_id))
+        .filter(membership::Column::UserId.eq(user_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let target_role = membership_role(&target)?;
+
+    if !actor_role.can_manage_member(target_role) {
+        return Err(ApiError::Forbidden);
+    }
+    if target_role == Role::Owner && owner_count(&state.db, project_id).await? <= 1 {
+        return Err(ApiError::Validation(
+            "a project must keep at least one owner".to_owned(),
+        ));
+    }
+
+    membership::Entity::delete_by_id(target.id)
+        .exec(&state.db)
+        .await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "member.remove",
+        Some(user_id.to_string()),
+        json!({ "role": target_role.as_str() }),
+    )
+    .await;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Serialize)]
+struct InvitationResponse {
+    id: Uuid,
+    email: String,
+    role: String,
+    expires_at: chrono::DateTime<chrono::FixedOffset>,
+    created_at: chrono::DateTime<chrono::FixedOffset>,
+    expired: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateInvitationRequest {
+    pub email: String,
+    #[serde(default = "default_invitation_role")]
+    pub role: String,
+    pub expires_in_hours: Option<i64>,
+}
+
+fn default_invitation_role() -> String {
+    Role::Viewer.as_str().to_owned()
+}
+
+pub async fn list_invitations(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersRead,
+    )
+    .await?;
+
+    let invitations = project_invitation::Entity::find()
+        .filter(project_invitation::Column::ProjectId.eq(project_id))
+        .filter(project_invitation::Column::AcceptedAt.is_null())
+        .order_by_desc(project_invitation::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let now = Utc::now().fixed_offset();
+    let items: Vec<InvitationResponse> = invitations
+        .into_iter()
+        .map(|i| InvitationResponse {
+            id: i.id,
+            email: i.email,
+            role: i.role,
+            expires_at: i.expires_at,
+            created_at: i.created_at,
+            expired: i.expires_at <= now,
+        })
+        .collect();
+
+    Ok(Json(json!({ "invitations": items })))
+}
+
+pub async fn create_invitation(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+    Json(payload): Json<CreateInvitationRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let actor_membership = require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersManage,
+    )
+    .await?;
+    let actor_role = membership_role(&actor_membership)?;
+
+    let email = normalize_email(&payload.email);
+    if !is_valid_email(&email) {
+        return Err(ApiError::Validation("invalid email address".to_owned()));
+    }
+    let role = parse_role(&payload.role)?;
+    if !actor_role.can_assign(role) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let expires_in_hours = payload.expires_in_hours.unwrap_or(168);
+    if !(1..=720).contains(&expires_in_hours) {
+        return Err(ApiError::Validation(
+            "expires_in_hours must be between 1 and 720".to_owned(),
+        ));
+    }
+
+    // Already a member?
+    if let Some(existing_user) = user::Entity::find()
+        .filter(user::Column::Email.eq(&email))
+        .one(&state.db)
+        .await?
+    {
+        let already_member = membership::Entity::find()
+            .filter(membership::Column::ProjectId.eq(project_id))
+            .filter(membership::Column::UserId.eq(existing_user.id))
+            .one(&state.db)
+            .await?
+            .is_some();
+        if already_member {
+            return Err(ApiError::Conflict(
+                "user is already a member of this project".to_owned(),
+            ));
+        }
+    }
+
+    let now = Utc::now().fixed_offset();
+    let pending = project_invitation::Entity::find()
+        .filter(project_invitation::Column::ProjectId.eq(project_id))
+        .filter(project_invitation::Column::Email.eq(&email))
+        .filter(project_invitation::Column::AcceptedAt.is_null())
+        .filter(project_invitation::Column::ExpiresAt.gt(now))
+        .one(&state.db)
+        .await?;
+    if pending.is_some() {
+        return Err(ApiError::Conflict(
+            "a pending invitation already exists for this email".to_owned(),
+        ));
+    }
+
+    let token = generate_opaque_token();
+    let invitation_id = Uuid::new_v4();
+    let expires_at = (Utc::now() + Duration::hours(expires_in_hours)).fixed_offset();
+
+    project_invitation::ActiveModel {
+        id: Set(invitation_id),
+        project_id: Set(project_id),
+        email: Set(email.clone()),
+        role: Set(role.as_str().to_owned()),
+        token_hash: Set(hash_opaque_token(&token)),
+        invited_by: Set(Some(auth_session.user.id)),
+        expires_at: Set(expires_at),
+        accepted_at: Set(None),
+        accepted_by: Set(None),
+        created_at: Set(now),
+    }
+    .insert(&state.db)
+    .await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "invitation.create",
+        Some(invitation_id.to_string()),
+        json!({ "email": email, "role": role.as_str() }),
+    )
+    .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "invitation": {
+                "id": invitation_id,
+                "email": email,
+                "role": role.as_str(),
+                "expires_at": expires_at,
+                "created_at": now,
+                "expired": false,
+            },
+            "token": token,
+        })),
+    ))
+}
+
+pub async fn revoke_invitation(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, invitation_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::MembersManage,
+    )
+    .await?;
+
+    let invitation = project_invitation::Entity::find()
+        .filter(project_invitation::Column::Id.eq(invitation_id))
+        .filter(project_invitation::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    project_invitation::Entity::delete_by_id(invitation.id)
+        .exec(&state.db)
+        .await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "invitation.revoke",
+        Some(invitation_id.to_string()),
+        json!({ "email": invitation.email, "role": invitation.role }),
+    )
+    .await;
+
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -5,17 +5,17 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 
-/// Require the user to hold a permission in the given organization.
-/// Returns the membership row on success; hides org existence when the user
+/// Require the user to hold a permission in the given project.
+/// Returns the membership row on success; hides project existence when the user
 /// is not a member by answering 404.
 pub async fn require_permission(
     db: &DatabaseConnection,
-    organization_id: Uuid,
+    project_id: Uuid,
     user_id: Uuid,
     permission: Permission,
 ) -> ApiResult<membership::Model> {
     let membership = membership::Entity::find()
-        .filter(membership::Column::OrganizationId.eq(organization_id))
+        .filter(membership::Column::ProjectId.eq(project_id))
         .filter(membership::Column::UserId.eq(user_id))
         .one(db)
         .await?
@@ -37,7 +37,7 @@ pub async fn require_permission(
 /// audit hiccup does not break the primary operation.
 pub async fn audit(
     db: &impl sea_orm::ConnectionTrait,
-    organization_id: Option<Uuid>,
+    project_id: Option<Uuid>,
     actor_user_id: Option<Uuid>,
     action: &str,
     target: Option<String>,
@@ -48,7 +48,7 @@ pub async fn audit(
     let now = chrono::Utc::now().fixed_offset();
     let event = mangez_db::audit_event::ActiveModel {
         id: Set(Uuid::new_v4()),
-        organization_id: Set(organization_id),
+        project_id: Set(project_id),
         actor_user_id: Set(actor_user_id),
         action: Set(action.to_owned()),
         target: Set(target),

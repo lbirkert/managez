@@ -1,13 +1,15 @@
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::header::SET_COOKIE;
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use mangez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
 use mangez_core::Role;
-use mangez_db::{membership, organization, user};
-use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
+use mangez_db::{membership, project, session, user};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -15,6 +17,7 @@ use uuid::Uuid;
 use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
+use crate::routes::util::{client_meta, slugify, validate_display_name};
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
 use crate::state::AppState;
 
@@ -23,7 +26,8 @@ pub struct RegisterRequest {
     pub email: String,
     pub password: String,
     pub display_name: String,
-    pub organization_name: String,
+    #[serde(alias = "organization_name")]
+    pub project_name: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,11 +36,23 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateProfileRequest {
+    pub display_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: Option<String>,
+    pub new_password: String,
+}
+
 #[derive(Debug, Serialize)]
-struct UserResponse {
-    id: Uuid,
-    email: String,
-    display_name: String,
+pub struct UserResponse {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: String,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
 impl From<&user::Model> for UserResponse {
@@ -45,6 +61,7 @@ impl From<&user::Model> for UserResponse {
             id: user.id,
             email: user.email.clone(),
             display_name: user.display_name.clone(),
+            created_at: user.created_at,
         }
     }
 }
@@ -56,7 +73,11 @@ fn auth_error_to_api(err: AuthError) -> ApiError {
     }
 }
 
-fn with_session_cookie(status: StatusCode, body: &impl Serialize, cookie: String) -> Response {
+pub(crate) fn with_session_cookie(
+    status: StatusCode,
+    body: &impl Serialize,
+    cookie: String,
+) -> Response {
     let mut response = (status, Json(body)).into_response();
     if let Ok(value) = HeaderValue::from_str(&cookie) {
         response.headers_mut().append(SET_COOKIE, value);
@@ -64,39 +85,10 @@ fn with_session_cookie(status: StatusCode, body: &impl Serialize, cookie: String
     response
 }
 
-fn slugify(name: &str) -> String {
-    let mut slug = String::new();
-    let mut last_dash = true;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            last_dash = false;
-        } else if !last_dash {
-            slug.push('-');
-            last_dash = true;
-        }
-    }
-    let trimmed = slug.trim_matches('-').to_owned();
-    if trimmed.is_empty() {
-        "org".to_owned()
-    } else {
-        trimmed.chars().take(48).collect()
-    }
-}
-
-fn validate_display_name(name: &str) -> ApiResult<String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() || trimmed.len() > 100 {
-        return Err(ApiError::Validation(
-            "display_name must be between 1 and 100 characters".to_owned(),
-        ));
-    }
-    Ok(trimmed.to_owned())
-}
-
-/// Register a new user, create their first organization and sign them in.
+/// Register a new user, create their first project and sign them in.
 pub async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<RegisterRequest>,
 ) -> ApiResult<Response> {
     let email = normalize_email(&payload.email);
@@ -104,10 +96,10 @@ pub async fn register(
         return Err(ApiError::Validation("invalid email address".to_owned()));
     }
     let display_name = validate_display_name(&payload.display_name)?;
-    let organization_name = payload.organization_name.trim();
-    if organization_name.is_empty() || organization_name.len() > 100 {
+    let project_name = payload.project_name.trim();
+    if project_name.is_empty() || project_name.len() > 100 {
         return Err(ApiError::Validation(
-            "organization_name must be between 1 and 100 characters".to_owned(),
+            "project_name must be between 1 and 100 characters".to_owned(),
         ));
     }
 
@@ -122,16 +114,15 @@ pub async fn register(
     }
 
     let now = Utc::now().fixed_offset();
-    let org_id = Uuid::new_v4();
+    let project_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
     let txn = state.db.begin().await?;
 
-    // Ensure unique organization slug.
-    let base_slug = slugify(organization_name);
+    let base_slug = slugify(project_name, "project");
     let mut slug = base_slug.clone();
-    if organization::Entity::find()
-        .filter(organization::Column::Slug.eq(&slug))
+    if project::Entity::find()
+        .filter(project::Column::Slug.eq(&slug))
         .one(&txn)
         .await?
         .is_some()
@@ -140,9 +131,9 @@ pub async fn register(
         slug = format!("{base_slug}-{suffix}");
     }
 
-    organization::ActiveModel {
-        id: Set(org_id),
-        name: Set(organization_name.to_owned()),
+    project::ActiveModel {
+        id: Set(project_id),
+        name: Set(project_name.to_owned()),
         slug: Set(slug.clone()),
         created_at: Set(now),
         updated_at: Set(now),
@@ -164,7 +155,7 @@ pub async fn register(
 
     membership::ActiveModel {
         id: Set(Uuid::new_v4()),
-        organization_id: Set(org_id),
+        project_id: Set(project_id),
         user_id: Set(user_id),
         role: Set(Role::Owner.as_str().to_owned()),
         created_at: Set(now),
@@ -172,11 +163,13 @@ pub async fn register(
     .insert(&txn)
     .await?;
 
-    let token = create_session(&txn, user_id, state.config.session_ttl_days, None, None).await?;
+    let (ip, user_agent) = client_meta(&headers);
+    let token =
+        create_session(&txn, user_id, state.config.session_ttl_days, ip, user_agent).await?;
 
     audit(
         &txn,
-        Some(org_id),
+        Some(project_id),
         Some(user_id),
         "auth.register",
         Some(user_id.to_string()),
@@ -197,10 +190,11 @@ pub async fn register(
             "id": user_id,
             "email": email,
             "display_name": display_name,
+            "created_at": now,
         },
-        "organization": {
-            "id": org_id,
-            "name": organization_name,
+        "project": {
+            "id": project_id,
+            "name": project_name,
             "slug": slug,
             "role": Role::Owner.as_str(),
         }
@@ -211,6 +205,7 @@ pub async fn register(
 
 pub async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> ApiResult<Response> {
     let email = normalize_email(&payload.email);
@@ -222,15 +217,14 @@ pub async fn login(
 
     // Compare against a dummy hash when the user does not exist to keep
     // response timing roughly constant (basic username enumeration hygiene).
+    let dummy_hash = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$7hV6d0m7b6y1s5oM3xWp3H4p0f7oQ8sG6bKX9m2vJ0Y";
     let Some(user) = user else {
-        let _ = verify_password(
-            &payload.password,
-            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$7hV6d0m7b6y1s5oM3xWp3H4p0f7oQ8sG6bKX9m2vJ0Y",
-        );
+        let _ = verify_password(&payload.password, dummy_hash);
         return Err(ApiError::Unauthorized);
     };
 
     let Some(stored_hash) = user.password_hash.as_deref() else {
+        let _ = verify_password(&payload.password, dummy_hash);
         return Err(ApiError::Unauthorized);
     };
 
@@ -241,12 +235,13 @@ pub async fn login(
         return Err(ApiError::Unauthorized);
     }
 
+    let (ip, user_agent) = client_meta(&headers);
     let token = create_session(
         &state.db,
         user.id,
         state.config.session_ttl_days,
-        None,
-        None,
+        ip,
+        user_agent,
     )
     .await?;
 
@@ -287,10 +282,10 @@ pub async fn logout(
 }
 
 #[derive(Debug, Serialize)]
-struct MembershipResponse {
-    organization_id: Uuid,
-    organization_name: String,
-    organization_slug: String,
+struct ProjectMembershipResponse {
+    project_id: Uuid,
+    project_name: String,
+    project_slug: String,
     role: String,
 }
 
@@ -305,14 +300,14 @@ pub async fn me(
 
     let mut items = Vec::new();
     for membership in memberships {
-        if let Some(org) = organization::Entity::find_by_id(membership.organization_id)
+        if let Some(project) = project::Entity::find_by_id(membership.project_id)
             .one(&state.db)
             .await?
         {
-            items.push(MembershipResponse {
-                organization_id: org.id,
-                organization_name: org.name,
-                organization_slug: org.slug,
+            items.push(ProjectMembershipResponse {
+                project_id: project.id,
+                project_name: project.name,
+                project_slug: project.slug,
                 role: membership.role,
             });
         }
@@ -320,6 +315,197 @@ pub async fn me(
 
     Ok(Json(json!({
         "user": UserResponse::from(&auth_session.user),
-        "memberships": items,
+        "projects": items,
     })))
+}
+
+pub async fn update_me(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Json(payload): Json<UpdateProfileRequest>,
+) -> ApiResult<Json<Value>> {
+    let display_name = validate_display_name(&payload.display_name)?;
+    let mut active: user::ActiveModel = auth_session.user.clone().into();
+    active.display_name = Set(display_name);
+    active.updated_at = Set(Utc::now().fixed_offset());
+    let updated = active.update(&state.db).await?;
+
+    audit(
+        &state.db,
+        None,
+        Some(updated.id),
+        "auth.profile_update",
+        Some(updated.id.to_string()),
+        json!({}),
+    )
+    .await;
+
+    Ok(Json(json!({ "user": UserResponse::from(&updated) })))
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth_session: AuthSession,
+    Json(payload): Json<ChangePasswordRequest>,
+) -> ApiResult<Response> {
+    match auth_session.user.password_hash.as_deref() {
+        Some(stored) => {
+            let current = payload.current_password.as_deref().unwrap_or_default();
+            if verify_password(current, stored).is_err() {
+                return Err(ApiError::Validation(
+                    "current password is incorrect".to_owned(),
+                ));
+            }
+        }
+        None => {
+            if payload
+                .current_password
+                .as_deref()
+                .is_some_and(|v| !v.is_empty())
+            {
+                return Err(ApiError::Validation(
+                    "current password is incorrect".to_owned(),
+                ));
+            }
+        }
+    }
+
+    let new_hash = hash_password(&payload.new_password).map_err(auth_error_to_api)?;
+    let now = Utc::now().fixed_offset();
+
+    let txn = state.db.begin().await?;
+
+    let mut active: user::ActiveModel = auth_session.user.clone().into();
+    active.password_hash = Set(Some(new_hash));
+    active.updated_at = Set(now);
+    active.update(&txn).await?;
+
+    // Invalidate every existing session, then issue a fresh one for this
+    // client so a password change cannot leave old sessions alive.
+    session::Entity::delete_many()
+        .filter(session::Column::UserId.eq(auth_session.user.id))
+        .exec(&txn)
+        .await?;
+
+    let (ip, user_agent) = client_meta(&headers);
+    let token = create_session(
+        &txn,
+        auth_session.user.id,
+        state.config.session_ttl_days,
+        ip,
+        user_agent,
+    )
+    .await?;
+
+    audit(
+        &txn,
+        None,
+        Some(auth_session.user.id),
+        "auth.password_change",
+        Some(auth_session.user.id.to_string()),
+        json!({}),
+    )
+    .await;
+
+    txn.commit().await?;
+
+    let cookie = build_session_cookie(
+        &token,
+        state.config.session_ttl_days * 86_400,
+        state.config.cookie_secure,
+    );
+    Ok(with_session_cookie(
+        StatusCode::OK,
+        &json!({ "ok": true }),
+        cookie,
+    ))
+}
+
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+) -> ApiResult<Json<Value>> {
+    let sessions = session::Entity::find()
+        .filter(session::Column::UserId.eq(auth_session.user.id))
+        .order_by_desc(session::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let now = Utc::now().fixed_offset();
+    let items: Vec<Value> = sessions
+        .into_iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "created_at": s.created_at,
+                "last_used_at": s.last_used_at,
+                "expires_at": s.expires_at,
+                "ip_address": s.ip_address,
+                "user_agent": s.user_agent,
+                "current": s.id == auth_session.session.id,
+                "expired": s.expires_at <= now,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "sessions": items })))
+}
+
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(session_id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let result = session::Entity::delete_many()
+        .filter(session::Column::Id.eq(session_id))
+        .filter(session::Column::UserId.eq(auth_session.user.id))
+        .exec(&state.db)
+        .await?;
+    if result.rows_affected == 0 {
+        return Err(ApiError::NotFound);
+    }
+
+    audit(
+        &state.db,
+        None,
+        Some(auth_session.user.id),
+        "auth.session_revoke",
+        Some(session_id.to_string()),
+        json!({}),
+    )
+    .await;
+
+    if session_id == auth_session.session.id {
+        let cookie = clear_session_cookie(state.config.cookie_secure);
+        return Ok(with_session_cookie(
+            StatusCode::OK,
+            &json!({ "ok": true }),
+            cookie,
+        ));
+    }
+    Ok((StatusCode::OK, Json(json!({ "ok": true }))).into_response())
+}
+
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+) -> ApiResult<Json<Value>> {
+    let result = session::Entity::delete_many()
+        .filter(session::Column::UserId.eq(auth_session.user.id))
+        .filter(session::Column::Id.ne(auth_session.session.id))
+        .exec(&state.db)
+        .await?;
+
+    audit(
+        &state.db,
+        None,
+        Some(auth_session.user.id),
+        "auth.sessions_revoke_others",
+        Some(auth_session.user.id.to_string()),
+        json!({ "revoked": result.rows_affected }),
+    )
+    .await;
+
+    Ok(Json(json!({ "ok": true, "revoked": result.rows_affected })))
 }

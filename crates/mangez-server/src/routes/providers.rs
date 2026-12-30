@@ -18,7 +18,7 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 struct ProviderResponse {
     id: Uuid,
-    organization_id: Uuid,
+    project_id: Uuid,
     name: String,
     kind: String,
     config: Value,
@@ -31,7 +31,7 @@ impl From<&provider_connection::Model> for ProviderResponse {
     fn from(p: &provider_connection::Model) -> Self {
         Self {
             id: p.id,
-            organization_id: p.organization_id,
+            project_id: p.project_id,
             name: p.name.clone(),
             kind: p.kind.clone(),
             config: p.config.clone(),
@@ -78,18 +78,18 @@ fn parse_kind(kind: &str) -> ApiResult<ProviderKind> {
 pub async fn list_providers(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(organization_id): Path<Uuid>,
+    Path(project_id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ProvidersRead,
     )
     .await?;
 
     let providers = provider_connection::Entity::find()
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .all(&state.db)
         .await?;
 
@@ -100,12 +100,12 @@ pub async fn list_providers(
 pub async fn create_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(organization_id): Path<Uuid>,
+    Path(project_id): Path<Uuid>,
     Json(payload): Json<CreateProviderRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ProvidersWrite,
     )
@@ -119,20 +119,20 @@ pub async fn create_provider(
         .map_err(|e| ApiError::Validation(format!("invalid provider config: {e}")))?;
 
     let duplicate = provider_connection::Entity::find()
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .filter(provider_connection::Column::Name.eq(&name))
         .one(&state.db)
         .await?;
     if duplicate.is_some() {
         return Err(ApiError::Conflict(
-            "a provider with this name already exists in the organization".to_owned(),
+            "a provider with this name already exists in the project".to_owned(),
         ));
     }
 
     let now = Utc::now().fixed_offset();
     let provider = provider_connection::ActiveModel {
         id: Set(Uuid::new_v4()),
-        organization_id: Set(organization_id),
+        project_id: Set(project_id),
         name: Set(name.clone()),
         kind: Set(kind.as_str().to_owned()),
         config: Set(payload.config.clone()),
@@ -146,7 +146,7 @@ pub async fn create_provider(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         Some(auth_session.user.id),
         "provider.create",
         Some(provider.id.to_string()),
@@ -163,11 +163,11 @@ pub async fn create_provider(
 pub async fn get_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ProvidersRead,
     )
@@ -175,7 +175,7 @@ pub async fn get_provider(
 
     let provider = provider_connection::Entity::find()
         .filter(provider_connection::Column::Id.eq(provider_id))
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -188,12 +188,12 @@ pub async fn get_provider(
 pub async fn update_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
     Json(payload): Json<UpdateProviderRequest>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ProvidersWrite,
     )
@@ -201,7 +201,7 @@ pub async fn update_provider(
 
     let provider = provider_connection::Entity::find()
         .filter(provider_connection::Column::Id.eq(provider_id))
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -236,7 +236,7 @@ pub async fn update_provider(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         Some(auth_session.user.id),
         "provider.update",
         Some(updated.id.to_string()),
@@ -252,11 +252,11 @@ pub async fn update_provider(
 pub async fn delete_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ProvidersWrite,
     )
@@ -264,7 +264,7 @@ pub async fn delete_provider(
 
     let result = provider_connection::Entity::delete_many()
         .filter(provider_connection::Column::Id.eq(provider_id))
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .exec(&state.db)
         .await?;
 
@@ -274,7 +274,7 @@ pub async fn delete_provider(
 
     audit(
         &state.db,
-        Some(organization_id),
+        Some(project_id),
         Some(auth_session.user.id),
         "provider.delete",
         Some(provider_id.to_string()),
@@ -290,11 +290,11 @@ pub async fn delete_provider(
 pub async fn list_resources(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((organization_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::ResourcesRead,
     )
@@ -302,7 +302,7 @@ pub async fn list_resources(
 
     let provider_row = provider_connection::Entity::find()
         .filter(provider_connection::Column::Id.eq(provider_id))
-        .filter(provider_connection::Column::OrganizationId.eq(organization_id))
+        .filter(provider_connection::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;

@@ -4,13 +4,13 @@
 	import '@xterm/xterm/css/xterm.css';
 
 	type Props = {
-		organizationId: string;
+		projectId: string;
 		agentId: string;
 		agentName: string;
 		onclose: () => void;
 	};
 
-	let { organizationId, agentId, agentName, onclose }: Props = $props();
+	let { projectId, agentId, agentName, onclose }: Props = $props();
 
 	let container: HTMLDivElement;
 	let status = $state('connecting');
@@ -26,7 +26,7 @@
 		const base = PUBLIC_API_URL || window.location.origin;
 		const url = new URL(base, window.location.origin);
 		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-		url.pathname = `/api/organizations/${organizationId}/agents/${agentId}/terminal`;
+		url.pathname = `/api/projects/${projectId}/agents/${agentId}/terminal`;
 		url.search = new URLSearchParams({ cols: String(cols), rows: String(rows) }).toString();
 		return url.toString();
 	}

@@ -3,7 +3,7 @@ use mangez_auth::{generate_session_token, hash_session_token};
 use mangez_db::{session, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
-    Set, TransactionTrait,
+    Set,
 };
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ pub async fn resolve_session(
     raw_token: &str,
 ) -> ApiResult<(session::Model, user::Model)> {
     let token_hash = hash_session_token(raw_token);
-    let session = session::Entity::find()
+    let mut session = session::Entity::find()
         .filter(session::Column::TokenHash.eq(token_hash))
         .one(db)
         .await?
@@ -60,6 +60,12 @@ pub async fn resolve_session(
     if !user.is_active {
         return Err(ApiError::Unauthorized);
     }
+
+    let now = Utc::now().fixed_offset();
+    let mut active: session::ActiveModel = session.clone().into();
+    active.last_used_at = Set(Some(now));
+    active.update(db).await?;
+    session.last_used_at = Some(now);
 
     Ok((session, user))
 }
@@ -93,10 +99,4 @@ pub fn parse_cookie(header: &str, name: &str) -> Option<String> {
         let (key, value) = part.trim().split_once('=')?;
         (key == name).then(|| value.to_owned())
     })
-}
-
-/// Helper used by register: start a transaction if needed later. Exported so
-/// the module stays the single owner of session lifecycle.
-pub async fn begin(db: &DatabaseConnection) -> ApiResult<sea_orm::DatabaseTransaction> {
-    db.begin().await.map_err(ApiError::from)
 }

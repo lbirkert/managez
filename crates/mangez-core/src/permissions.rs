@@ -10,7 +10,7 @@ use crate::CoreError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
-    OrganizationManage,
+    ProjectManage,
     MembersRead,
     MembersManage,
     ProvidersRead,
@@ -25,7 +25,7 @@ pub enum Permission {
 
 impl Permission {
     pub const ALL: &'static [Permission] = &[
-        Permission::OrganizationManage,
+        Permission::ProjectManage,
         Permission::MembersRead,
         Permission::MembersManage,
         Permission::ProvidersRead,
@@ -40,7 +40,7 @@ impl Permission {
 
     pub fn as_str(self) -> &'static str {
         match self {
-            Permission::OrganizationManage => "organization.manage",
+            Permission::ProjectManage => "project.manage",
             Permission::MembersRead => "members.read",
             Permission::MembersManage => "members.manage",
             Permission::ProvidersRead => "providers.read",
@@ -61,7 +61,7 @@ impl fmt::Display for Permission {
     }
 }
 
-/// Built-in organization roles. Stored as a lowercase string in the database.
+/// Built-in project roles. Stored as a lowercase string in the database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -116,6 +116,25 @@ impl Role {
     pub fn has(self, permission: Permission) -> bool {
         self.permissions().contains(&permission)
     }
+
+    /// Whether this role may assign `role` to a project member or invitation.
+    /// Only owners can grant ownership; admins can grant any non-owner role.
+    pub fn can_assign(self, role: Role) -> bool {
+        match self {
+            Role::Owner => true,
+            Role::Admin => role != Role::Owner,
+            Role::Operator | Role::Viewer => false,
+        }
+    }
+
+    /// Whether this role may change or remove a member holding `target`.
+    pub fn can_manage_member(self, target: Role) -> bool {
+        match self {
+            Role::Owner => true,
+            Role::Admin => target != Role::Owner,
+            Role::Operator | Role::Viewer => false,
+        }
+    }
 }
 
 impl fmt::Display for Role {
@@ -158,6 +177,16 @@ mod tests {
         assert!(Role::Viewer.has(Permission::AgentsRead));
         assert!(!Role::Viewer.has(Permission::AgentsManage));
         assert!(!Role::Viewer.has(Permission::ConsoleAccess));
+    }
+
+    #[test]
+    fn owner_cannot_be_managed_by_admin() {
+        assert!(Role::Owner.can_assign(Role::Owner));
+        assert!(Role::Admin.can_assign(Role::Admin));
+        assert!(!Role::Admin.can_assign(Role::Owner));
+        assert!(!Role::Admin.can_manage_member(Role::Owner));
+        assert!(Role::Admin.can_manage_member(Role::Viewer));
+        assert!(!Role::Operator.can_assign(Role::Viewer));
     }
 
     #[test]

@@ -14,18 +14,18 @@ use crate::state::AppState;
 pub async fn list_audit_events(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(organization_id): Path<Uuid>,
+    Path(project_id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
-        organization_id,
+        project_id,
         auth_session.user.id,
         Permission::AuditRead,
     )
     .await?;
 
     let events = audit_event::Entity::find()
-        .filter(audit_event::Column::OrganizationId.eq(organization_id))
+        .filter(audit_event::Column::ProjectId.eq(project_id))
         .order_by_desc(audit_event::Column::CreatedAt)
         .all(&state.db)
         .await?;

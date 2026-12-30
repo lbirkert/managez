@@ -19,7 +19,9 @@ Implemented in the current scaffold:
 - **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch, enrolls it, and installs a systemd service with automatic restart.
 - **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and remove machines. The UI auto-refreshes every 5 seconds.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
-- **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, multi-tenant organizations, RBAC, audit events.
+- **Projects, members, and invitations** — machines belong to projects; owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, remove members, and rename/delete projects. Pending invitations can be listed and revoked.
+- **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. Invitation links support both new-account registration and existing-account sign-in.
+- **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events.
 - **SvelteKit 3 + Svelte 5 frontend** and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
 - **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
@@ -93,7 +95,7 @@ docker compose up --build
 - Web UI: <http://localhost:3000>
 - API: <http://localhost:8080>
 
-1. Register in the UI; this creates a user, personal organization, and `owner` membership.
+1. Register in the UI; this creates a user, a first project, and an `owner` membership.
 2. In **Add a machine**, optionally choose a name and token lifetime, then click **Generate install command**.
 3. Copy the command and run it as root on the target machine. Example:
 
@@ -104,12 +106,24 @@ docker compose up --build
 
 4. The installer downloads `mangez-agent-<os>-<arch>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service (`Restart=always`).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** on an online machine to open a shell from the browser.
+6. Use the **Members** tab to invite people to the project (share the generated invitation link) and manage roles. Use the **Account** tab to update your profile, change your password, and manage active sessions.
 
 For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. Use HTTPS in production; agent traffic carries the agent token.
 
 ## Local development
 
 Prerequisites: Rust 1.100+, Node 22+, PostgreSQL.
+
+With [just](https://github.com/casey/just) installed:
+
+```bash
+cp .env.example .env
+# create the database and set DATABASE_URL
+just dev             # runs API on :8080 and web on :5173 (proxies /api)
+just build           # builds the Rust workspace and the web app
+```
+
+Without `just`:
 
 ```bash
 cp .env.example .env
@@ -147,37 +161,48 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/health` | Liveness check |
-| POST | `/api/auth/register` | Creates user + org + owner membership + session |
+| POST | `/api/auth/register` | Creates user + first project + owner membership + session |
 | POST | `/api/auth/login` | Email/password login, sets `mangez_session` cookie |
 | POST | `/api/auth/logout` | Revokes current session |
-| GET | `/api/auth/me` | Current user and memberships |
-| GET | `/api/organizations` | Organizations for current user |
-| GET | `/api/organizations/{id}/members` | Members and roles |
-| GET/POST | `/api/organizations/{id}/providers` | List/create provider connections |
-| GET/PATCH/DELETE | `/api/organizations/{id}/providers/{pid}` | Manage provider connection |
-| GET | `/api/organizations/{id}/providers/{pid}/resources` | List resources (501 until provider implemented) |
-| GET | `/api/organizations/{id}/agents` | List machines with status + latest metrics |
-| POST | `/api/organizations/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
-| DELETE | `/api/organizations/{id}/agents/{aid}` | Remove a machine and disconnect it |
-| GET | `/api/organizations/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
+| GET/PATCH | `/api/auth/me` | Current user + projects; update display name |
+| POST | `/api/auth/password` | Change password (revokes all sessions, issues a new one) |
+| GET | `/api/auth/sessions` | List active sessions with IP/user-agent/current/expired |
+| POST | `/api/auth/sessions/revoke-others` | Sign out all other sessions |
+| DELETE | `/api/auth/sessions/{session_id}` | Revoke one of your sessions |
+| GET | `/api/invitations/{token}` | Public: preview a project invitation |
+| POST | `/api/invitations/{token}/accept` | Accept invitation as the matching signed-in user |
+| POST | `/api/invitations/{token}/register` | Public: create account for invited email and join project |
+| GET/POST | `/api/projects` | List your projects / create a project |
+| PATCH/DELETE | `/api/projects/{id}` | Rename or delete a project (`owner`) |
+| GET | `/api/projects/{id}/members` | Members and roles |
+| PATCH/DELETE | `/api/projects/{id}/members/{uid}` | Change role / remove member |
+| GET/POST | `/api/projects/{id}/invitations` | List pending invitations / create invitation |
+| DELETE | `/api/projects/{id}/invitations/{iid}` | Revoke an invitation |
+| GET/POST | `/api/projects/{id}/providers` | List/create provider connections |
+| GET/PATCH/DELETE | `/api/projects/{id}/providers/{pid}` | Manage provider connection |
+| GET | `/api/projects/{id}/providers/{pid}/resources` | List resources (501 until provider implemented) |
+| GET | `/api/projects/{id}/agents` | List machines with status + latest metrics |
+| POST | `/api/projects/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
+| DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
+| GET | `/api/projects/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
 | POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script |
 | GET | `/api/agent/download/{target}` | Public: serve `mangez-agent-<os>-<arch>` binary |
-| GET | `/api/organizations/{id}/audit` | Audit events |
+| GET | `/api/projects/{id}/audit` | Audit events |
 
-Planned routes: VNC WebSocket sessions, host control actions, provider resource actions.
+Invitation links are generated by the web UI using the browser's current origin (`/?invite=<token>`). Planned routes: VNC WebSocket sessions, host control actions, provider resource actions.
 
 ## Roles & permissions
 
 | Role | Permissions |
 | --- | --- |
-| `owner` | All permissions, including organization management |
-| `admin` | Members, providers, agents, resources, console, audit |
+| `owner` | All permissions, including project management, owner assignment, and member removal |
+| `admin` | Members (except owners), invitations, providers, agents, resources, console, audit |
 | `operator` | Agents read, resource read/control, console access |
 | `viewer` | Agents read, resource and provider read access (no console access) |
 
-Agent enrollment token creation and agent removal require `agents.manage` (`owner`/`admin`). All agent management routes are organization-scoped. Permissions are enforced server-side; the frontend is not trusted for authorization.
+Agent enrollment token creation and agent removal require `agents.manage` (`owner`/`admin`). All agent management routes are project-scoped. Only owners can rename/delete a project or grant/remove owner role; a project must always retain at least one owner. Invitations use one-time, expiring, hashed tokens and are restricted to the invited email address. Permissions are enforced server-side; the frontend is not trusted for authorization.
 
 ## Agent protocol
 
@@ -194,14 +219,15 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 - Passwords hashed with Argon2id; minimum length 12
 - Session and agent tokens are random opaque values stored only as SHA-256 hashes; session cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
 - Enrollment tokens are one-time, expiring, and hashed at rest
-- Multi-tenant row-level checks via organization memberships; audit events for enroll/token creation/deletion
+- Row-level checks via project memberships; audit events for auth, project, member, invitation, provider, and agent actions
 - Serve the API over HTTPS/TLS in production so agent tokens and sessions are protected in transit
 - Provider credential encryption (`credentials_encrypted`) is modelled in the schema but encryption/decryption is **not implemented yet** — do not store real production credentials until master-key envelope encryption lands
+- Sessions update `last_used_at` on use; password changes revoke all sessions and issue a fresh one
 - CSRF protection, rate limiting, email verification/password reset, and OIDC/SSO are planned
 
 ## Roadmap
 
-1. **Foundation** — workspace, schema, auth/RBAC, agent enrollment + metrics + dashboard, compose stack
+1. **Foundation** — workspace, schema, projects + invitations + account/session management + RBAC, agent enrollment + metrics + dashboard, compose stack
 2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics (current)
 3. **Agent power** — agent-managed virtual display VNC, start/stop/restart and service control, fuller Cockpit-style host pages
 4. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
