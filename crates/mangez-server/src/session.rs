@@ -1,11 +1,11 @@
 use chrono::{Duration, Utc};
 use mangez_auth::{generate_session_token, hash_session_token};
+use mangez_core::next_id;
 use mangez_db::{session, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter,
     Set,
 };
-use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 
@@ -14,7 +14,7 @@ pub const SESSION_COOKIE_NAME: &str = "mangez_session";
 /// Create a new session row and return the raw (unhashed) token for the cookie.
 pub async fn create_session<C: ConnectionTrait>(
     db: &C,
-    user_id: Uuid,
+    user_id: i64,
     ttl_days: i64,
     ip_address: Option<String>,
     user_agent: Option<String>,
@@ -22,7 +22,7 @@ pub async fn create_session<C: ConnectionTrait>(
     let token = generate_session_token();
     let now = Utc::now();
     let session = session::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         user_id: Set(user_id),
         token_hash: Set(hash_session_token(&token)),
         expires_at: Set((now + Duration::days(ttl_days)).fixed_offset()),

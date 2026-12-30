@@ -13,13 +13,13 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(AgentEnrollmentTokens::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
                     .col(
                         ColumnDef::new(AgentEnrollmentTokens::OrganizationId)
-                            .uuid()
+                            .big_integer()
                             .not_null(),
                     )
                     .col(ColumnDef::new(AgentEnrollmentTokens::Name).string().null())
@@ -31,7 +31,7 @@ impl MigrationTrait for Migration {
                     )
                     .col(
                         ColumnDef::new(AgentEnrollmentTokens::CreatedBy)
-                            .uuid()
+                            .big_integer()
                             .null(),
                     )
                     .col(
@@ -88,8 +88,17 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Agents::Table)
                     .if_not_exists()
-                    .col(ColumnDef::new(Agents::Id).uuid().not_null().primary_key())
-                    .col(ColumnDef::new(Agents::OrganizationId).uuid().not_null())
+                    .col(
+                        ColumnDef::new(Agents::Id)
+                            .big_integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .col(
+                        ColumnDef::new(Agents::OrganizationId)
+                            .big_integer()
+                            .not_null(),
+                    )
                     .col(ColumnDef::new(Agents::Name).string().not_null())
                     .col(ColumnDef::new(Agents::Hostname).string().not_null())
                     .col(ColumnDef::new(Agents::Os).string().not_null())

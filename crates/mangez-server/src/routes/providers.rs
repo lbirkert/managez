@@ -2,13 +2,12 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::Utc;
-use mangez_core::{Permission, ProviderKind};
+use mangez_core::{Permission, ProviderKind, next_id};
 use mangez_db::provider_connection;
 use mangez_providers::build_provider;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
@@ -17,12 +16,15 @@ use crate::state::AppState;
 
 #[derive(Debug, Serialize)]
 struct ProviderResponse {
-    id: Uuid,
-    project_id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    id: i64,
+    #[serde(with = "mangez_core::id::as_string")]
+    project_id: i64,
     name: String,
     kind: String,
     config: Value,
-    created_by: Option<Uuid>,
+    #[serde(with = "mangez_core::id::as_optional_string")]
+    created_by: Option<i64>,
     created_at: chrono::DateTime<chrono::FixedOffset>,
     updated_at: chrono::DateTime<chrono::FixedOffset>,
 }
@@ -78,7 +80,7 @@ fn parse_kind(kind: &str) -> ApiResult<ProviderKind> {
 pub async fn list_providers(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
@@ -100,7 +102,7 @@ pub async fn list_providers(
 pub async fn create_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
     Json(payload): Json<CreateProviderRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     require_permission(
@@ -131,7 +133,7 @@ pub async fn create_provider(
 
     let now = Utc::now().fixed_offset();
     let provider = provider_connection::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project_id),
         name: Set(name.clone()),
         kind: Set(kind.as_str().to_owned()),
@@ -163,7 +165,7 @@ pub async fn create_provider(
 pub async fn get_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(i64, i64)>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
@@ -188,7 +190,7 @@ pub async fn get_provider(
 pub async fn update_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateProviderRequest>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
@@ -252,7 +254,7 @@ pub async fn update_provider(
 pub async fn delete_provider(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(i64, i64)>,
 ) -> ApiResult<StatusCode> {
     require_permission(
         &state.db,
@@ -290,7 +292,7 @@ pub async fn delete_provider(
 pub async fn list_resources(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, provider_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, provider_id)): Path<(i64, i64)>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,

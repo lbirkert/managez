@@ -10,7 +10,7 @@ use mangez_auth::{generate_opaque_token, hash_opaque_token};
 use mangez_core::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, Permission,
-    ServerToAgent,
+    ServerToAgent, next_id, short_suffix,
 };
 use mangez_db::{agent, agent_enrollment_token, agent_metric};
 use sea_orm::{
@@ -20,7 +20,6 @@ use sea_orm::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
-use uuid::Uuid;
 
 use crate::agent_hub::{TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
@@ -164,7 +163,7 @@ fn enrollment_token_json(
     let install_command =
         build_install_command(public_url, token, record.name.as_deref(), "unix", "system");
     json!({
-        "id": record.id,
+        "id": record.id.to_string(),
         "token": token,
         "name": record.name,
         "expires_at": record.expires_at,
@@ -206,7 +205,7 @@ fn render_server_url(template: &str, base_url: &str, powershell: bool) -> String
 pub async fn list_agents(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
@@ -226,8 +225,8 @@ pub async fn list_agents(
     for a in agents {
         let online = state.agent_hub.is_online(&a.id).await;
         items.push(json!({
-            "id": a.id,
-            "project_id": a.project_id,
+            "id": a.id.to_string(),
+            "project_id": a.project_id.to_string(),
             "name": a.name,
             "hostname": a.hostname,
             "os": a.os,
@@ -262,7 +261,7 @@ pub struct CreateEnrollmentTokenRequest {
 pub async fn create_enrollment_token(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
     headers: HeaderMap,
     Json(payload): Json<CreateEnrollmentTokenRequest>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
@@ -298,7 +297,7 @@ pub async fn create_enrollment_token(
     let expires_at = (Utc::now() + Duration::minutes(minutes)).fixed_offset();
 
     let record = agent_enrollment_token::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project_id),
         name: Set(name.clone()),
         token_hash: Set(hash_opaque_token(&token)),
@@ -331,7 +330,7 @@ pub async fn create_enrollment_token(
 pub async fn list_enrollment_tokens(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     require_permission(
@@ -363,7 +362,7 @@ pub async fn list_enrollment_tokens(
 pub async fn delete_enrollment_token(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, token_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, token_id)): Path<(i64, i64)>,
 ) -> ApiResult<axum::http::StatusCode> {
     require_permission(
         &state.db,
@@ -400,7 +399,7 @@ pub async fn delete_enrollment_token(
 pub async fn delete_agent(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
 ) -> ApiResult<axum::http::StatusCode> {
     require_permission(
         &state.db,
@@ -502,12 +501,12 @@ pub async fn enroll(
                 "could not allocate a unique agent name; choose a different name".to_owned(),
             ));
         }
-        let suffix = &Uuid::new_v4().simple().to_string()[..4];
+        let suffix = short_suffix(4);
         let prefix: String = base_name.chars().take(59).collect();
         name = format!("{prefix}-{suffix}");
     }
 
-    let agent_id = Uuid::new_v4();
+    let agent_id = next_id();
     let agent_token = generate_opaque_token();
     let inserted = agent::ActiveModel {
         id: Set(agent_id),
@@ -576,7 +575,7 @@ fn extract_agent_token(headers: &HeaderMap) -> Option<String> {
 
 pub async fn connect_agent(
     State(state): State<AppState>,
-    Path(agent_id): Path<Uuid>,
+    Path(agent_id): Path<i64>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -592,7 +591,7 @@ pub async fn connect_agent(
     Ok(ws.on_upgrade(move |socket| handle_agent_socket(state, agent_id, socket)))
 }
 
-async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
+async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<ServerToAgent>(32);
     let connection_id = state.agent_hub.register(agent_id, tx).await;
@@ -751,7 +750,7 @@ enum TerminalClientMessage {
 pub async fn connect_terminal(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
@@ -781,7 +780,7 @@ pub async fn connect_terminal(
 
 async fn handle_terminal_socket(
     state: AppState,
-    agent_id: Uuid,
+    agent_id: i64,
     cols: u16,
     rows: u16,
     socket: WebSocket,
@@ -794,7 +793,7 @@ async fn handle_terminal_socket(
         return;
     };
 
-    let session_id = Uuid::new_v4();
+    let session_id = next_id();
     let (event_tx, mut event_rx) = mpsc::channel::<TerminalEvent>(256);
     state
         .terminal_hub
@@ -905,7 +904,7 @@ async fn handle_terminal_socket(
 pub async fn connect_vnc(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
     require_permission(
@@ -930,7 +929,7 @@ pub async fn connect_vnc(
     Ok(ws.on_upgrade(move |socket| handle_vnc_socket(state, agent_id, socket)))
 }
 
-async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
+async fn handle_vnc_socket(state: AppState, agent_id: i64, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
 
     let Some(connection_id) = state.agent_hub.connection_id(&agent_id).await else {
@@ -938,7 +937,7 @@ async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
         return;
     };
 
-    let session_id = Uuid::new_v4();
+    let session_id = next_id();
     let (event_tx, mut event_rx) = mpsc::channel::<VncEvent>(256);
     state
         .vnc_hub
@@ -1049,7 +1048,7 @@ async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
 
 async fn record_status(
     db: &DatabaseConnection,
-    agent_id: Uuid,
+    agent_id: i64,
     status: &str,
 ) -> Result<(), sea_orm::DbErr> {
     agent::ActiveModel {
@@ -1065,7 +1064,7 @@ async fn record_status(
 
 async fn record_heartbeat(
     db: &DatabaseConnection,
-    agent_id: Uuid,
+    agent_id: i64,
     uptime_seconds: u64,
     metrics: AgentMetrics,
 ) -> Result<(), sea_orm::DbErr> {
@@ -1096,7 +1095,7 @@ async fn record_heartbeat(
     .await?;
 
     agent_metric::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         agent_id: Set(agent_id),
         recorded_at: Set(now),
         cpu_percent: Set(cpu_percent),
@@ -1119,7 +1118,7 @@ pub struct AgentMetricsQuery {
 pub async fn get_agent_metrics(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
     Query(query): Query<AgentMetricsQuery>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
@@ -1161,7 +1160,7 @@ pub async fn get_agent_metrics(
         .collect();
 
     Ok(Json(json!({
-        "agent_id": agent_id,
+        "agent_id": agent_id.to_string(),
         "minutes": minutes,
         "samples": items,
     })))
@@ -1175,7 +1174,7 @@ pub struct AgentActionRequest {
 pub async fn agent_action(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
     Json(payload): Json<AgentActionRequest>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     require_permission(

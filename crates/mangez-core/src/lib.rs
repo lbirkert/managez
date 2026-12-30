@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod auth;
 pub mod error;
+pub mod id;
 pub mod permissions;
 pub mod provider;
 
@@ -15,6 +16,7 @@ pub use agent::{
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, ServerToAgent,
 };
 pub use error::CoreError;
+pub use id::{Snowflake, next_id, short_suffix};
 pub use permissions::{Permission, Role};
 pub use provider::{
     ConsoleKind, ConsoleSession, Provider, ProviderCapabilities, ProviderError, ProviderKind,

@@ -5,14 +5,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use mangez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
-use mangez_core::Role;
+use mangez_core::{Role, next_id, short_suffix};
 use mangez_db::{membership, project, session, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::auth::AuthSession;
 use crate::authz::audit;
@@ -51,7 +50,8 @@ pub struct ChangePasswordRequest {
 
 #[derive(Debug, Serialize)]
 pub struct UserResponse {
-    pub id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    pub id: i64,
     pub email: String,
     pub display_name: String,
     pub avatar_url: String,
@@ -122,8 +122,8 @@ pub async fn register(
     }
 
     let now = Utc::now().fixed_offset();
-    let project_id = Uuid::new_v4();
-    let user_id = Uuid::new_v4();
+    let project_id = next_id();
+    let user_id = next_id();
 
     let txn = state.db.begin().await?;
 
@@ -135,7 +135,7 @@ pub async fn register(
         .await?
         .is_some()
     {
-        let suffix = &Uuid::new_v4().simple().to_string()[..8];
+        let suffix = short_suffix(8);
         slug = format!("{base_slug}-{suffix}");
     }
 
@@ -162,7 +162,7 @@ pub async fn register(
     .await?;
 
     membership::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project_id),
         user_id: Set(user_id),
         role: Set(Role::Owner.as_str().to_owned()),
@@ -195,14 +195,14 @@ pub async fn register(
 
     let body = json!({
         "user": {
-            "id": user_id,
+            "id": user_id.to_string(),
             "email": email,
             "display_name": display_name,
             "avatar_url": gravatar_url(&email),
             "created_at": now,
         },
         "project": {
-            "id": project_id,
+            "id": project_id.to_string(),
             "name": project_name,
             "slug": slug,
             "icon_url": project_icon_url(project_id),
@@ -293,7 +293,8 @@ pub async fn logout(
 
 #[derive(Debug, Serialize)]
 struct ProjectMembershipResponse {
-    project_id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    project_id: i64,
     project_name: String,
     project_slug: String,
     icon_url: String,
@@ -449,7 +450,7 @@ pub async fn list_sessions(
         .into_iter()
         .map(|s| {
             json!({
-                "id": s.id,
+                "id": s.id.to_string(),
                 "created_at": s.created_at,
                 "last_used_at": s.last_used_at,
                 "expires_at": s.expires_at,
@@ -467,7 +468,7 @@ pub async fn list_sessions(
 pub async fn revoke_session(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(session_id): Path<Uuid>,
+    Path(session_id): Path<i64>,
 ) -> ApiResult<Response> {
     let result = session::Entity::delete_many()
         .filter(session::Column::Id.eq(session_id))

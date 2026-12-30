@@ -12,10 +12,8 @@ sea-orm = { version = "2.0", features = [
     "runtime-tokio-rustls",
     "sqlx-postgres",
     "macros",
-    "with-uuid",
     "with-chrono",
     "with-json",
 ] }
 serde.workspace = true
 serde_json.workspace = true
-uuid.workspace = true

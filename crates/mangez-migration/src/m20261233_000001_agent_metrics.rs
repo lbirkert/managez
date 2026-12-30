@@ -13,11 +13,15 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(AgentMetrics::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
-                    .col(ColumnDef::new(AgentMetrics::AgentId).uuid().not_null())
+                    .col(
+                        ColumnDef::new(AgentMetrics::AgentId)
+                            .big_integer()
+                            .not_null(),
+                    )
                     .col(
                         ColumnDef::new(AgentMetrics::RecordedAt)
                             .timestamp_with_time_zone()

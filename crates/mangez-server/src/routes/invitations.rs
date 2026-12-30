@@ -4,13 +4,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::Utc;
 use mangez_auth::{AuthError, hash_opaque_token, hash_password, is_valid_email, normalize_email};
+use mangez_core::next_id;
 use mangez_db::{membership, project, project_invitation, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::auth::AuthSession;
 use crate::authz::audit;
@@ -48,7 +48,7 @@ pub async fn preview_invitation(
 
     Ok(Json(json!({
         "invitation": {
-            "project_id": project.id,
+            "project_id": project.id.to_string(),
             "project_name": project.name,
             "project_slug": project.slug,
             "icon_url": project_icon_url(project.id),
@@ -89,7 +89,7 @@ pub async fn accept_invitation(
         .ok_or(ApiError::NotFound)?;
 
     membership::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(invitation.project_id),
         user_id: Set(auth_session.user.id),
         role: Set(invitation.role.clone()),
@@ -119,7 +119,7 @@ pub async fn accept_invitation(
 
     Ok(Json(json!({
         "project": {
-            "id": project.id,
+            "id": project.id.to_string(),
             "name": project.name,
             "slug": project.slug,
             "role": role_str,
@@ -166,7 +166,7 @@ pub async fn register_with_invitation(
     }
 
     let now = Utc::now().fixed_offset();
-    let user_id = Uuid::new_v4();
+    let user_id = next_id();
     let role_str = invitation.role.clone();
 
     let txn = state.db.begin().await?;
@@ -195,7 +195,7 @@ pub async fn register_with_invitation(
     .await?;
 
     membership::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project.id),
         user_id: Set(user_id),
         role: Set(role_str.clone()),
@@ -220,7 +220,7 @@ pub async fn register_with_invitation(
         Some(user_id),
         "auth.register_invitation",
         Some(user_id.to_string()),
-        json!({ "email": email, "project_id": project.id }),
+        json!({ "email": email, "project_id": project.id.to_string() }),
     )
     .await;
     audit(
@@ -243,13 +243,13 @@ pub async fn register_with_invitation(
 
     let body = json!({
         "user": {
-            "id": user_id,
+            "id": user_id.to_string(),
             "email": email,
             "display_name": display_name,
             "created_at": now,
         },
         "project": {
-            "id": project.id,
+            "id": project.id.to_string(),
             "name": project.name,
             "slug": project.slug,
             "role": role_str,

@@ -4,7 +4,8 @@
 //! standalone hosts do not need inbound firewall rules or a public SSH port.
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+
+use crate::id::Snowflake;
 
 pub const AGENT_PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 15;
@@ -28,7 +29,7 @@ pub struct EnrollmentRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnrollmentResponse {
-    pub agent_id: Uuid,
+    pub agent_id: Snowflake,
     /// Long-lived credential for the agent; only returned at enrollment.
     pub agent_token: String,
     pub heartbeat_interval_seconds: u64,
@@ -76,15 +77,15 @@ pub enum AgentToServer {
         metrics: AgentMetrics,
     },
     /// Base64-encoded bytes produced by an interactive terminal session.
-    TerminalOutput { session_id: Uuid, data: String },
+    TerminalOutput { session_id: Snowflake, data: String },
     TerminalClosed {
-        session_id: Uuid,
+        session_id: Snowflake,
         reason: Option<String>,
     },
     /// Base64-encoded RFB bytes read from the local VNC target.
-    VncOutput { session_id: Uuid, data: String },
+    VncOutput { session_id: Snowflake, data: String },
     VncClosed {
-        session_id: Uuid,
+        session_id: Snowflake,
         reason: Option<String>,
     },
     /// Result of a host power action requested by the server.
@@ -105,33 +106,33 @@ pub enum ServerToAgent {
     },
     HeartbeatAck,
     TerminalOpen {
-        session_id: Uuid,
+        session_id: Snowflake,
         cols: u16,
         rows: u16,
     },
     /// Raw UTF-8 terminal input to write to the PTY.
     TerminalInput {
-        session_id: Uuid,
+        session_id: Snowflake,
         data: String,
     },
     TerminalResize {
-        session_id: Uuid,
+        session_id: Snowflake,
         cols: u16,
         rows: u16,
     },
     TerminalClose {
-        session_id: Uuid,
+        session_id: Snowflake,
     },
     VncOpen {
-        session_id: Uuid,
+        session_id: Snowflake,
     },
     /// Base64-encoded RFB bytes from the browser to write to the VNC socket.
     VncInput {
-        session_id: Uuid,
+        session_id: Snowflake,
         data: String,
     },
     VncClose {
-        session_id: Uuid,
+        session_id: Snowflake,
     },
     /// Ask the agent to shut down or reboot its host.
     Action {

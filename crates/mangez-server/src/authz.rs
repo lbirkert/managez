@@ -1,7 +1,6 @@
-use mangez_core::{Permission, Role};
+use mangez_core::{Permission, Role, next_id};
 use mangez_db::membership;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 
@@ -10,8 +9,8 @@ use crate::error::{ApiError, ApiResult};
 /// is not a member by answering 404.
 pub async fn require_permission(
     db: &DatabaseConnection,
-    project_id: Uuid,
-    user_id: Uuid,
+    project_id: i64,
+    user_id: i64,
     permission: Permission,
 ) -> ApiResult<membership::Model> {
     let membership = membership::Entity::find()
@@ -37,8 +36,8 @@ pub async fn require_permission(
 /// audit hiccup does not break the primary operation.
 pub async fn audit(
     db: &impl sea_orm::ConnectionTrait,
-    project_id: Option<Uuid>,
-    actor_user_id: Option<Uuid>,
+    project_id: Option<i64>,
+    actor_user_id: Option<i64>,
     action: &str,
     target: Option<String>,
     metadata: serde_json::Value,
@@ -47,7 +46,7 @@ pub async fn audit(
     use sea_orm::Set;
     let now = chrono::Utc::now().fixed_offset();
     let event = mangez_db::audit_event::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project_id),
         actor_user_id: Set(actor_user_id),
         action: Set(action.to_owned()),

@@ -7,7 +7,6 @@ use base64::Engine;
 use mangez_core::AgentToServer;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::mpsc::UnboundedSender;
-use uuid::Uuid;
 
 struct TerminalSession {
     master: Box<dyn MasterPty + Send>,
@@ -16,7 +15,7 @@ struct TerminalSession {
 }
 
 pub struct TerminalManager {
-    sessions: HashMap<Uuid, TerminalSession>,
+    sessions: HashMap<i64, TerminalSession>,
     outbound: UnboundedSender<AgentToServer>,
 }
 
@@ -28,7 +27,7 @@ impl TerminalManager {
         }
     }
 
-    pub fn open(&mut self, session_id: Uuid, cols: u16, rows: u16) -> Result<()> {
+    pub fn open(&mut self, session_id: i64, cols: u16, rows: u16) -> Result<()> {
         if self.sessions.contains_key(&session_id) {
             return Err(anyhow!("terminal session already exists"));
         }
@@ -101,7 +100,7 @@ impl TerminalManager {
         Ok(())
     }
 
-    pub fn input(&mut self, session_id: Uuid, data: &str) {
+    pub fn input(&mut self, session_id: i64, data: &str) {
         let Some(session) = self.sessions.get_mut(&session_id) else {
             return;
         };
@@ -114,7 +113,7 @@ impl TerminalManager {
         }
     }
 
-    pub fn resize(&mut self, session_id: Uuid, cols: u16, rows: u16) {
+    pub fn resize(&mut self, session_id: i64, cols: u16, rows: u16) {
         let Some(session) = self.sessions.get(&session_id) else {
             return;
         };
@@ -129,7 +128,7 @@ impl TerminalManager {
         }
     }
 
-    pub fn close(&mut self, session_id: &Uuid) {
+    pub fn close(&mut self, session_id: &i64) {
         if let Some(session) = self.sessions.remove(session_id) {
             let TerminalSession {
                 master,
@@ -150,7 +149,7 @@ impl TerminalManager {
 
 impl Drop for TerminalManager {
     fn drop(&mut self) {
-        let sessions: Vec<Uuid> = self.sessions.keys().copied().collect();
+        let sessions: Vec<i64> = self.sessions.keys().copied().collect();
         for session_id in sessions {
             self.close(&session_id);
         }
@@ -190,7 +189,7 @@ mod tests {
     async fn pty_roundtrips_shell_output() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut manager = TerminalManager::new(tx);
-        let session_id = Uuid::new_v4();
+        let session_id = mangez_core::next_id();
         manager.open(session_id, 80, 24).expect("open pty");
         manager.input(session_id, "printf 'mangez-terminal-ok\\n'\n");
 

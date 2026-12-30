@@ -5,14 +5,14 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "agent_enrollment_tokens")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub project_id: Uuid,
+    pub id: i64,
+    pub project_id: i64,
     pub name: Option<String>,
     #[serde(skip_serializing)]
     pub token_hash: String,
     #[serde(skip_serializing)]
     pub token: Option<String>,
-    pub created_by: Option<Uuid>,
+    pub created_by: Option<i64>,
     pub expires_at: DateTimeWithTimeZone,
     pub used_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

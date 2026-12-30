@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "agent_metrics")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub agent_id: Uuid,
+    pub id: i64,
+    pub agent_id: i64,
     pub recorded_at: DateTimeWithTimeZone,
     pub cpu_percent: f64,
     pub memory_used_bytes: i64,

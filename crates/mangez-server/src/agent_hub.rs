@@ -1,25 +1,24 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangez_core::ServerToAgent;
+use mangez_core::{ServerToAgent, next_id};
 use tokio::sync::{Mutex, mpsc};
-use uuid::Uuid;
 
 /// Tracks currently connected agents so API routes can report live status and
 /// send console/action requests over the same outbound connection.
 #[derive(Clone, Default)]
 pub struct AgentHub {
-    inner: Arc<Mutex<HashMap<Uuid, ActiveConnection>>>,
+    inner: Arc<Mutex<HashMap<i64, ActiveConnection>>>,
 }
 
 struct ActiveConnection {
-    connection_id: Uuid,
+    connection_id: i64,
     tx: mpsc::Sender<ServerToAgent>,
 }
 
 impl AgentHub {
-    pub async fn register(&self, agent_id: Uuid, tx: mpsc::Sender<ServerToAgent>) -> Uuid {
-        let connection_id = Uuid::new_v4();
+    pub async fn register(&self, agent_id: i64, tx: mpsc::Sender<ServerToAgent>) -> i64 {
+        let connection_id = next_id();
         self.inner
             .lock()
             .await
@@ -28,7 +27,7 @@ impl AgentHub {
     }
 
     /// Remove a connection only if it is still the active one for this agent.
-    pub async fn unregister(&self, agent_id: &Uuid, connection_id: Uuid) -> bool {
+    pub async fn unregister(&self, agent_id: &i64, connection_id: i64) -> bool {
         let mut inner = self.inner.lock().await;
         if inner
             .get(agent_id)
@@ -41,7 +40,7 @@ impl AgentHub {
         }
     }
 
-    pub async fn disconnect(&self, agent_id: &Uuid) {
+    pub async fn disconnect(&self, agent_id: &i64) {
         if let Some(connection) = self.inner.lock().await.remove(agent_id) {
             let _ = connection
                 .tx
@@ -52,11 +51,11 @@ impl AgentHub {
         }
     }
 
-    pub async fn is_online(&self, agent_id: &Uuid) -> bool {
+    pub async fn is_online(&self, agent_id: &i64) -> bool {
         self.inner.lock().await.contains_key(agent_id)
     }
 
-    pub async fn connection_id(&self, agent_id: &Uuid) -> Option<Uuid> {
+    pub async fn connection_id(&self, agent_id: &i64) -> Option<i64> {
         self.inner
             .lock()
             .await
@@ -65,7 +64,7 @@ impl AgentHub {
     }
 
     #[allow(dead_code)]
-    pub async fn send(&self, agent_id: &Uuid, message: &ServerToAgent) -> bool {
+    pub async fn send(&self, agent_id: &i64, message: &ServerToAgent) -> bool {
         let tx = self.inner.lock().await.get(agent_id).map(|c| c.tx.clone());
         match tx {
             Some(tx) => tx.send(message.clone()).await.is_ok(),
@@ -76,8 +75,8 @@ impl AgentHub {
     /// Send a message only if the agent is still on the expected connection.
     pub async fn send_on_connection(
         &self,
-        agent_id: &Uuid,
-        connection_id: Uuid,
+        agent_id: &i64,
+        connection_id: i64,
         message: &ServerToAgent,
     ) -> bool {
         let tx = {
@@ -102,8 +101,8 @@ pub enum TerminalEvent {
 }
 
 struct ActiveTerminal {
-    agent_id: Uuid,
-    connection_id: Uuid,
+    agent_id: i64,
+    connection_id: i64,
     tx: mpsc::Sender<TerminalEvent>,
 }
 
@@ -111,15 +110,15 @@ struct ActiveTerminal {
 /// terminal WebSockets.
 #[derive(Clone, Default)]
 pub struct TerminalHub {
-    inner: Arc<Mutex<HashMap<Uuid, ActiveTerminal>>>,
+    inner: Arc<Mutex<HashMap<i64, ActiveTerminal>>>,
 }
 
 impl TerminalHub {
     pub async fn register(
         &self,
-        session_id: Uuid,
-        agent_id: Uuid,
-        connection_id: Uuid,
+        session_id: i64,
+        agent_id: i64,
+        connection_id: i64,
         tx: mpsc::Sender<TerminalEvent>,
     ) {
         self.inner.lock().await.insert(
@@ -132,11 +131,11 @@ impl TerminalHub {
         );
     }
 
-    pub async fn unregister(&self, session_id: Uuid) {
+    pub async fn unregister(&self, session_id: i64) {
         self.inner.lock().await.remove(&session_id);
     }
 
-    pub async fn publish(&self, session_id: Uuid, event: TerminalEvent) -> bool {
+    pub async fn publish(&self, session_id: i64, event: TerminalEvent) -> bool {
         let tx = self
             .inner
             .lock()
@@ -151,15 +150,10 @@ impl TerminalHub {
 
     /// Notify and forget all terminal sessions belonging to an agent
     /// connection, e.g. because the agent disconnected or reconnected.
-    pub async fn close_connection_sessions(
-        &self,
-        agent_id: Uuid,
-        connection_id: Uuid,
-        reason: &str,
-    ) {
+    pub async fn close_connection_sessions(&self, agent_id: i64, connection_id: i64, reason: &str) {
         let senders: Vec<mpsc::Sender<TerminalEvent>> = {
             let mut inner = self.inner.lock().await;
-            let ids: Vec<Uuid> = inner
+            let ids: Vec<i64> = inner
                 .iter()
                 .filter(|(_, terminal)| {
                     terminal.agent_id == agent_id && terminal.connection_id == connection_id
@@ -186,8 +180,8 @@ pub enum VncEvent {
 }
 
 struct ActiveVnc {
-    agent_id: Uuid,
-    connection_id: Uuid,
+    agent_id: i64,
+    connection_id: i64,
     tx: mpsc::Sender<VncEvent>,
 }
 
@@ -195,15 +189,15 @@ struct ActiveVnc {
 /// WebSockets.
 #[derive(Clone, Default)]
 pub struct VncHub {
-    inner: Arc<Mutex<HashMap<Uuid, ActiveVnc>>>,
+    inner: Arc<Mutex<HashMap<i64, ActiveVnc>>>,
 }
 
 impl VncHub {
     pub async fn register(
         &self,
-        session_id: Uuid,
-        agent_id: Uuid,
-        connection_id: Uuid,
+        session_id: i64,
+        agent_id: i64,
+        connection_id: i64,
         tx: mpsc::Sender<VncEvent>,
     ) {
         self.inner.lock().await.insert(
@@ -216,11 +210,11 @@ impl VncHub {
         );
     }
 
-    pub async fn unregister(&self, session_id: Uuid) {
+    pub async fn unregister(&self, session_id: i64) {
         self.inner.lock().await.remove(&session_id);
     }
 
-    pub async fn publish(&self, session_id: Uuid, event: VncEvent) -> bool {
+    pub async fn publish(&self, session_id: i64, event: VncEvent) -> bool {
         let tx = self
             .inner
             .lock()
@@ -233,15 +227,10 @@ impl VncHub {
         }
     }
 
-    pub async fn close_connection_sessions(
-        &self,
-        agent_id: Uuid,
-        connection_id: Uuid,
-        reason: &str,
-    ) {
+    pub async fn close_connection_sessions(&self, agent_id: i64, connection_id: i64, reason: &str) {
         let senders: Vec<mpsc::Sender<VncEvent>> = {
             let mut inner = self.inner.lock().await;
-            let ids: Vec<Uuid> = inner
+            let ids: Vec<i64> = inner
                 .iter()
                 .filter(|(_, vnc)| vnc.agent_id == agent_id && vnc.connection_id == connection_id)
                 .map(|(id, _)| *id)

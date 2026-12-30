@@ -3,14 +3,13 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
 use mangez_auth::{generate_opaque_token, hash_opaque_token, is_valid_email, normalize_email};
-use mangez_core::{Permission, Role};
+use mangez_core::{Permission, Role, next_id, short_suffix};
 use mangez_db::{membership, project, project_invitation, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
@@ -33,7 +32,8 @@ fn membership_role(membership: &membership::Model) -> ApiResult<Role> {
 
 #[derive(Debug, Serialize)]
 struct ProjectSummary {
-    id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    id: i64,
     name: String,
     slug: String,
     icon_url: String,
@@ -82,7 +82,7 @@ pub async fn create_project(
     let base_slug = slugify(&name, "project");
 
     let now = Utc::now().fixed_offset();
-    let project_id = Uuid::new_v4();
+    let project_id = next_id();
     let txn = state.db.begin().await?;
 
     let mut slug = base_slug.clone();
@@ -95,7 +95,7 @@ pub async fn create_project(
         if !exists {
             break;
         }
-        let suffix = &Uuid::new_v4().simple().to_string()[..8];
+        let suffix = short_suffix(8);
         slug = format!("{base_slug}-{suffix}");
     }
 
@@ -110,7 +110,7 @@ pub async fn create_project(
     .await?;
 
     membership::ActiveModel {
-        id: Set(Uuid::new_v4()),
+        id: Set(next_id()),
         project_id: Set(project_id),
         user_id: Set(auth_session.user.id),
         role: Set(Role::Owner.as_str().to_owned()),
@@ -135,7 +135,7 @@ pub async fn create_project(
         StatusCode::CREATED,
         Json(json!({
             "project": {
-                "id": project_id,
+                "id": project_id.to_string(),
                 "name": name,
                 "slug": slug,
                 "icon_url": project_icon_url(project_id),
@@ -153,7 +153,7 @@ pub struct UpdateProjectRequest {
 pub async fn update_project(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
     Json(payload): Json<UpdateProjectRequest>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
@@ -187,7 +187,7 @@ pub async fn update_project(
 
     Ok(Json(json!({
         "project": {
-            "id": updated.id,
+            "id": updated.id.to_string(),
             "name": updated.name,
             "slug": updated.slug,
             "icon_url": project_icon_url(updated.id),
@@ -198,7 +198,7 @@ pub async fn update_project(
 pub async fn delete_project(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<StatusCode> {
     require_permission(
         &state.db,
@@ -234,7 +234,8 @@ pub async fn delete_project(
 
 #[derive(Debug, Serialize)]
 struct MemberResponse {
-    user_id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    user_id: i64,
     email: String,
     display_name: String,
     avatar_url: String,
@@ -245,7 +246,7 @@ struct MemberResponse {
 pub async fn list_members(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
@@ -280,7 +281,7 @@ pub async fn list_members(
     Ok(Json(json!({ "members": members })))
 }
 
-async fn owner_count(db: &impl sea_orm::ConnectionTrait, project_id: Uuid) -> ApiResult<u64> {
+async fn owner_count(db: &impl sea_orm::ConnectionTrait, project_id: i64) -> ApiResult<u64> {
     let owners = membership::Entity::find()
         .filter(membership::Column::ProjectId.eq(project_id))
         .filter(membership::Column::Role.eq(Role::Owner.as_str()))
@@ -297,7 +298,7 @@ pub struct UpdateMemberRequest {
 pub async fn update_member(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, user_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, user_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateMemberRequest>,
 ) -> ApiResult<Json<Value>> {
     let actor_membership = require_permission(
@@ -347,7 +348,7 @@ pub async fn update_member(
 
     Ok(Json(json!({
         "member": {
-            "user_id": user_id,
+            "user_id": user_id.to_string(),
             "role": new_role.as_str(),
         }
     })))
@@ -356,7 +357,7 @@ pub async fn update_member(
 pub async fn remove_member(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, user_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, user_id)): Path<(i64, i64)>,
 ) -> ApiResult<StatusCode> {
     let actor_membership = require_permission(
         &state.db,
@@ -403,7 +404,8 @@ pub async fn remove_member(
 
 #[derive(Debug, Serialize)]
 struct InvitationResponse {
-    id: Uuid,
+    #[serde(with = "mangez_core::id::as_string")]
+    id: i64,
     email: String,
     role: String,
     expires_at: chrono::DateTime<chrono::FixedOffset>,
@@ -426,7 +428,7 @@ fn default_invitation_role() -> String {
 pub async fn list_invitations(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
@@ -462,7 +464,7 @@ pub async fn list_invitations(
 pub async fn create_invitation(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<Uuid>,
+    Path(project_id): Path<i64>,
     Json(payload): Json<CreateInvitationRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let actor_membership = require_permission(
@@ -524,7 +526,7 @@ pub async fn create_invitation(
     }
 
     let token = generate_opaque_token();
-    let invitation_id = Uuid::new_v4();
+    let invitation_id = next_id();
     let expires_at = (Utc::now() + Duration::hours(expires_in_hours)).fixed_offset();
 
     project_invitation::ActiveModel {
@@ -556,7 +558,7 @@ pub async fn create_invitation(
         StatusCode::CREATED,
         Json(json!({
             "invitation": {
-                "id": invitation_id,
+                "id": invitation_id.to_string(),
                 "email": email,
                 "role": role.as_str(),
                 "expires_at": expires_at,
@@ -571,7 +573,7 @@ pub async fn create_invitation(
 pub async fn revoke_invitation(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, invitation_id)): Path<(Uuid, Uuid)>,
+    Path((project_id, invitation_id)): Path<(i64, i64)>,
 ) -> ApiResult<StatusCode> {
     require_permission(
         &state.db,

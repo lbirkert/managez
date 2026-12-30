@@ -4,7 +4,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use mangez_core::DEFAULT_HEARTBEAT_INTERVAL_SECS;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 fn default_heartbeat_interval() -> u64 {
     DEFAULT_HEARTBEAT_INTERVAL_SECS
@@ -21,7 +20,7 @@ fn default_vnc_auto() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
     pub server_url: String,
-    pub agent_id: Uuid,
+    pub agent_id: i64,
     pub agent_token: String,
     #[serde(default = "default_heartbeat_interval")]
     pub heartbeat_interval_seconds: u64,

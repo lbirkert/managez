@@ -9,7 +9,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{self, UnboundedSender};
-use uuid::Uuid;
 
 use crate::vnc_provision::{VncEndpoint, VncProvisioner};
 
@@ -21,7 +20,7 @@ enum VncCommand {
 /// Tunnels raw RFB traffic between the server and a local TCP VNC endpoint.
 pub struct VncManager {
     default_target: String,
-    sessions: HashMap<Uuid, UnboundedSender<VncCommand>>,
+    sessions: HashMap<i64, UnboundedSender<VncCommand>>,
     outbound: UnboundedSender<AgentToServer>,
     auto_provision: bool,
     vnc_password: Option<String>,
@@ -45,7 +44,7 @@ impl VncManager {
         }
     }
 
-    pub fn open(&mut self, session_id: Uuid) -> Result<()> {
+    pub fn open(&mut self, session_id: i64) -> Result<()> {
         if self.sessions.contains_key(&session_id) {
             return Err(anyhow!("VNC session already exists"));
         }
@@ -119,7 +118,7 @@ impl VncManager {
         Ok(())
     }
 
-    pub fn input(&mut self, session_id: Uuid, data: &str) {
+    pub fn input(&mut self, session_id: i64, data: &str) {
         let Some(sender) = self.sessions.get(&session_id) else {
             return;
         };
@@ -133,7 +132,7 @@ impl VncManager {
         }
     }
 
-    pub fn close(&mut self, session_id: &Uuid) {
+    pub fn close(&mut self, session_id: &i64) {
         if let Some(sender) = self.sessions.remove(session_id) {
             let _ = sender.send(VncCommand::Close);
         }
@@ -235,7 +234,7 @@ mod tests {
 
         let (tx, mut rx) = mpsc::unbounded_channel();
         let mut manager = VncManager::new(tx, target, false, None);
-        let session_id = Uuid::new_v4();
+        let session_id = mangez_core::next_id();
         manager.open(session_id).expect("open vnc");
 
         let banner = tokio::time::timeout(Duration::from_secs(5), async {

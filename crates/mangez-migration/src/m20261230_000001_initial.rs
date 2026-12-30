@@ -13,7 +13,7 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(Organizations::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
@@ -43,7 +43,12 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Users::Table)
                     .if_not_exists()
-                    .col(ColumnDef::new(Users::Id).uuid().not_null().primary_key())
+                    .col(
+                        ColumnDef::new(Users::Id)
+                            .big_integer()
+                            .not_null()
+                            .primary_key(),
+                    )
                     .col(
                         ColumnDef::new(Users::Email)
                             .string()
@@ -80,11 +85,15 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(UserIdentities::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
-                    .col(ColumnDef::new(UserIdentities::UserId).uuid().not_null())
+                    .col(
+                        ColumnDef::new(UserIdentities::UserId)
+                            .big_integer()
+                            .not_null(),
+                    )
                     .col(ColumnDef::new(UserIdentities::Provider).string().not_null())
                     .col(ColumnDef::new(UserIdentities::Subject).string().not_null())
                     .col(
@@ -122,16 +131,16 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(Memberships::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
                     .col(
                         ColumnDef::new(Memberships::OrganizationId)
-                            .uuid()
+                            .big_integer()
                             .not_null(),
                     )
-                    .col(ColumnDef::new(Memberships::UserId).uuid().not_null())
+                    .col(ColumnDef::new(Memberships::UserId).big_integer().not_null())
                     .col(ColumnDef::new(Memberships::Role).string().not_null())
                     .col(
                         ColumnDef::new(Memberships::CreatedAt)
@@ -173,8 +182,13 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(Sessions::Table)
                     .if_not_exists()
-                    .col(ColumnDef::new(Sessions::Id).uuid().not_null().primary_key())
-                    .col(ColumnDef::new(Sessions::UserId).uuid().not_null())
+                    .col(
+                        ColumnDef::new(Sessions::Id)
+                            .big_integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(Sessions::UserId).big_integer().not_null())
                     .col(
                         ColumnDef::new(Sessions::TokenHash)
                             .string()
@@ -226,13 +240,13 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(ProviderConnections::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
                     .col(
                         ColumnDef::new(ProviderConnections::OrganizationId)
-                            .uuid()
+                            .big_integer()
                             .not_null(),
                     )
                     .col(
@@ -256,7 +270,11 @@ impl MigrationTrait for Migration {
                             .text()
                             .null(),
                     )
-                    .col(ColumnDef::new(ProviderConnections::CreatedBy).uuid().null())
+                    .col(
+                        ColumnDef::new(ProviderConnections::CreatedBy)
+                            .big_integer()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(ProviderConnections::CreatedAt)
                             .timestamp_with_time_zone()
@@ -307,12 +325,20 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(AuditEvents::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
-                    .col(ColumnDef::new(AuditEvents::OrganizationId).uuid().null())
-                    .col(ColumnDef::new(AuditEvents::ActorUserId).uuid().null())
+                    .col(
+                        ColumnDef::new(AuditEvents::OrganizationId)
+                            .big_integer()
+                            .null(),
+                    )
+                    .col(
+                        ColumnDef::new(AuditEvents::ActorUserId)
+                            .big_integer()
+                            .null(),
+                    )
                     .col(ColumnDef::new(AuditEvents::Action).string().not_null())
                     .col(ColumnDef::new(AuditEvents::Target).string().null())
                     .col(

@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 #[sea_orm(table_name = "audit_events")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
-    pub id: Uuid,
-    pub project_id: Option<Uuid>,
-    pub actor_user_id: Option<Uuid>,
+    pub id: i64,
+    pub project_id: Option<i64>,
+    pub actor_user_id: Option<i64>,
     pub action: String,
     pub target: Option<String>,
     pub metadata: Json,

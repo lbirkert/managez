@@ -71,13 +71,13 @@ impl MigrationTrait for Migration {
                     .if_not_exists()
                     .col(
                         ColumnDef::new(ProjectInvitations::Id)
-                            .uuid()
+                            .big_integer()
                             .not_null()
                             .primary_key(),
                     )
                     .col(
                         ColumnDef::new(ProjectInvitations::ProjectId)
-                            .uuid()
+                            .big_integer()
                             .not_null(),
                     )
                     .col(
@@ -92,7 +92,11 @@ impl MigrationTrait for Migration {
                             .not_null()
                             .unique_key(),
                     )
-                    .col(ColumnDef::new(ProjectInvitations::InvitedBy).uuid().null())
+                    .col(
+                        ColumnDef::new(ProjectInvitations::InvitedBy)
+                            .big_integer()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(ProjectInvitations::ExpiresAt)
                             .timestamp_with_time_zone()
@@ -103,7 +107,11 @@ impl MigrationTrait for Migration {
                             .timestamp_with_time_zone()
                             .null(),
                     )
-                    .col(ColumnDef::new(ProjectInvitations::AcceptedBy).uuid().null())
+                    .col(
+                        ColumnDef::new(ProjectInvitations::AcceptedBy)
+                            .big_integer()
+                            .null(),
+                    )
                     .col(
                         ColumnDef::new(ProjectInvitations::CreatedAt)
                             .timestamp_with_time_zone()

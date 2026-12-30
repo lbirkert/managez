@@ -1,6 +1,5 @@
 use axum::http::HeaderMap;
 use md5::{Digest, Md5};
-use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 
@@ -15,7 +14,7 @@ pub fn identicon_url(seed: &str) -> String {
 }
 
 /// Generated default icon for a project, stable across renames.
-pub fn project_icon_url(project_id: Uuid) -> String {
+pub fn project_icon_url(project_id: i64) -> String {
     identicon_url(&format!("mangez-project:{project_id}"))
 }
 
