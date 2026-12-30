@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { ChevronRight, Server, Settings, Users } from '@lucide/svelte';
 	import Logo from '#lib/Logo.svelte';
 	import {
 		createProject,
@@ -20,7 +21,7 @@
 
 	let { me, activeProjectId, agents = [], agentsLoading = false, children }: Props = $props();
 
-	let machinesExpanded = $state(false);
+	let machinesExpanded = $state(true);
 	let newProjectOpen = $state(false);
 	let newProjectName = $state('');
 	let newProjectBusy = $state(false);
@@ -165,50 +166,15 @@
 					class={path === `${projectBase}/settings` ? 'sidebar-item active' : 'sidebar-item'}
 					href={`${projectBase}/settings`}
 				>
-					<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-						<circle cx="8" cy="8" r="2.25" stroke="currentColor" stroke-width="1.2" />
-						<path
-							d="M8 1.75v2M8 12.25v2M1.75 8h2M12.25 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"
-							stroke="currentColor"
-							stroke-width="1.2"
-							stroke-linecap="round"
-						/>
-					</svg>
+					<Settings class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
 					<span>Project settings</span>
 				</a>
 
-				<div class="sidebar-tree-row">
-					<a
-						class={path === `${projectBase}/machines` || machineId
-							? 'sidebar-item active'
-							: 'sidebar-item'}
-						href={`${projectBase}/machines`}
-					>
-						<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-							<rect
-								x="2"
-								y="2.5"
-								width="12"
-								height="4.5"
-								rx="1"
-								stroke="currentColor"
-								stroke-width="1.2"
-							/>
-							<rect
-								x="2"
-								y="9"
-								width="12"
-								height="4.5"
-								rx="1"
-								stroke="currentColor"
-								stroke-width="1.2"
-							/>
-							<circle cx="4.5" cy="4.75" r="0.8" fill="currentColor" />
-							<circle cx="4.5" cy="11.25" r="0.8" fill="currentColor" />
-						</svg>
-						<span>Machines</span>
-						<span class="nav-count">{agents.length}</span>
-					</a>
+				<div
+					class={path === `${projectBase}/machines` || machineId
+						? 'sidebar-tree-row active'
+						: 'sidebar-tree-row'}
+				>
 					<button
 						type="button"
 						class="tree-toggle"
@@ -217,21 +183,23 @@
 						title={machinesExpanded ? 'Collapse machines' : 'Expand machines'}
 						onclick={() => (machinesExpanded = !machinesExpanded)}
 					>
-						<svg
+						<ChevronRight
 							class={machinesExpanded ? 'tree-chevron expanded' : 'tree-chevron'}
-							viewBox="0 0 12 12"
-							fill="none"
+							size={14}
+							strokeWidth={1.8}
 							aria-hidden="true"
-						>
-							<path
-								d="M4 2.5 7.5 6 4 9.5"
-								stroke="currentColor"
-								stroke-width="1.4"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							/>
-						</svg>
+						/>
 					</button>
+					<a
+						class={path === `${projectBase}/machines` || machineId
+							? 'sidebar-item active'
+							: 'sidebar-item'}
+						href={`${projectBase}/machines`}
+					>
+						<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+						<span>Machines</span>
+						<span class="nav-count">{agents.length}</span>
+					</a>
 				</div>
 				{#if machinesExpanded}
 					<div class="sidebar-tree-children" aria-label="Project machines">
@@ -263,21 +231,7 @@
 					class={path === `${projectBase}/members` ? 'sidebar-item active' : 'sidebar-item'}
 					href={`${projectBase}/members`}
 				>
-					<svg class="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-						<circle cx="6" cy="5" r="2.25" stroke="currentColor" stroke-width="1.2" />
-						<path
-							d="M2 13c0-2 1.8-3.5 4-3.5s4 1.5 4 3.5"
-							stroke="currentColor"
-							stroke-width="1.2"
-							stroke-linecap="round"
-						/>
-						<path
-							d="M11 3.4a2.1 2.1 0 0 1 0 4.1M11.5 9.8c1.5.2 2.5 1.4 2.5 3.2"
-							stroke="currentColor"
-							stroke-width="1.2"
-							stroke-linecap="round"
-						/>
-					</svg>
+					<Users class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
 					<span>Members</span>
 				</a>
 			</nav>
