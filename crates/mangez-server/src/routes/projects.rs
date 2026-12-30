@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
-use crate::routes::util::{slugify, validate_project_name};
+use crate::routes::util::{project_icon_url, slugify, validate_project_name};
 use crate::state::AppState;
 
 fn parse_role(role: &str) -> ApiResult<Role> {
@@ -36,6 +36,7 @@ struct ProjectSummary {
     id: Uuid,
     name: String,
     slug: String,
+    icon_url: String,
     role: String,
 }
 
@@ -58,6 +59,7 @@ pub async fn list_projects(
                 id: project.id,
                 name: project.name,
                 slug: project.slug,
+                icon_url: project_icon_url(project.id),
                 role: membership.role,
             });
         }
@@ -136,6 +138,7 @@ pub async fn create_project(
                 "id": project_id,
                 "name": name,
                 "slug": slug,
+                "icon_url": project_icon_url(project_id),
                 "role": Role::Owner.as_str(),
             }
         })),
@@ -187,6 +190,7 @@ pub async fn update_project(
             "id": updated.id,
             "name": updated.name,
             "slug": updated.slug,
+            "icon_url": project_icon_url(updated.id),
         }
     })))
 }

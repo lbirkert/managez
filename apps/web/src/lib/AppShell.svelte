@@ -1,14 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Server, Settings, Users } from '@lucide/svelte';
+	import { ChevronDown, Plus, Server, Settings, Users } from '@lucide/svelte';
 	import Logo from '#lib/Logo.svelte';
-	import {
-		createProject,
-		roleLabel,
-		type Agent,
-		type Me
-	} from '#lib/state.svelte.js';
+	import ProjectIcon from '#lib/ProjectIcon.svelte';
+	import { roleLabel, type Agent, type Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
 	const SIDEBAR_DEFAULT_WIDTH = 248;
@@ -28,10 +24,8 @@
 
 	let { me, activeProjectId, agents = [], agentsLoading = false, children }: Props = $props();
 
-	let newProjectOpen = $state(false);
-	let newProjectName = $state('');
-	let newProjectBusy = $state(false);
-	let newProjectError = $state('');
+	let projectMenuOpen = $state(false);
+	let projectMenuEl: HTMLDivElement | undefined;
 	let avatarFailed = $state(false);
 	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	let resizingSidebar = $state(false);
@@ -63,7 +57,20 @@
 		Boolean(projectBase) && (path === `${projectBase}/machines` || Boolean(machineId))
 	);
 
-	onMount(() => {
+		onMount(() => {
+		function handleProjectMenuPointer(event: PointerEvent) {
+			if (!projectMenuOpen) return;
+			if (projectMenuEl && !projectMenuEl.contains(event.target as Node)) {
+				projectMenuOpen = false;
+			}
+		}
+
+		function handleProjectMenuKey(event: KeyboardEvent) {
+			if (event.key === 'Escape') projectMenuOpen = false;
+		}
+
+		window.addEventListener('pointerdown', handleProjectMenuPointer);
+		window.addEventListener('keydown', handleProjectMenuKey);
 		const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
 		if (Number.isFinite(stored) && stored >= SIDEBAR_COLLAPSED_WIDTH && stored <= SIDEBAR_MAX_WIDTH) {
 			sidebarWidth = stored;
@@ -95,6 +102,8 @@
 			window.removeEventListener('pointermove', handlePointerMove);
 			window.removeEventListener('pointerup', finishResize);
 			window.removeEventListener('pointercancel', finishResize);
+			window.removeEventListener('pointerdown', handleProjectMenuPointer);
+			window.removeEventListener('keydown', handleProjectMenuKey);
 			document.body.classList.remove('resizing-sidebar');
 		};
 	});
@@ -115,25 +124,16 @@
 		localStorage.setItem(SIDEBAR_STORAGE_KEY, String(sidebarWidth));
 	}
 
-	async function submitNewProject(event: SubmitEvent) {
-		event.preventDefault();
-		if (!newProjectName.trim()) return;
-		newProjectBusy = true;
-		newProjectError = '';
-		const result = await createProject(newProjectName.trim());
-		newProjectBusy = false;
-		if ('error' in result) {
-			newProjectError = result.error;
-			return;
+	async function selectProject(projectId: string) {
+		projectMenuOpen = false;
+		if (projectId !== activeProjectId) {
+			await goto(`/projects/${projectId}/machines`);
 		}
-		newProjectName = '';
-		newProjectOpen = false;
-		await goto(`/projects/${result.project.id}/machines`);
 	}
 
-	function switchProject(event: Event) {
-		const id = (event.currentTarget as HTMLSelectElement).value;
-		if (id) void goto(`/projects/${id}/machines`);
+	async function openNewProject() {
+		projectMenuOpen = false;
+		await goto('/projects/new');
 	}
 </script>
 
@@ -147,80 +147,58 @@
 			<h1>mangez</h1>
 		</a>
 
-		<div class="sidebar-panel">
-			<span class="sidebar-heading">Project</span>
-			{#if me.projects.length > 0}
-				<select
-					value={activeProjectId || me.projects[0].project_id}
-					onchange={switchProject}
-					aria-label="Select project"
-				>
-					{#each me.projects as item (item.project_id)}
-						<option value={item.project_id}>
-							{item.project_name} ({item.role})
-						</option>
-					{/each}
-				</select>
-				<div class="sidebar-project-meta">
-					{#if project}
-						<span class="badge">{roleLabel(project.role)}</span>
-					{/if}
-					<button
-						class="secondary small-btn"
-						onclick={() => {
-							newProjectOpen = !newProjectOpen;
-							newProjectError = '';
-						}}
-					>
-						{newProjectOpen ? 'Cancel' : 'New project'}
-					</button>
-				</div>
-			{:else}
-				<p class="muted small">No projects yet.</p>
-				{#if !newProjectOpen}
-					<button
-						class="small-btn"
-						onclick={() => {
-							newProjectOpen = true;
-							newProjectError = '';
-						}}
-					>
-						Create project
-					</button>
+		<div class="sidebar-project" bind:this={projectMenuEl}>
+			<button
+				type="button"
+				class="project-switcher"
+				aria-haspopup="menu"
+				aria-expanded={projectMenuOpen}
+				onclick={() => (projectMenuOpen = !projectMenuOpen)}
+			>
+				{#if project}
+					<ProjectIcon name={project.project_name} iconUrl={project.icon_url} size={20} />
+					<span class="project-switcher-name">{project.project_name}</span>
+				{:else}
+					<span class="project-switcher-name muted">No project</span>
 				{/if}
-			{/if}
+				<ChevronDown
+					class="project-switcher-chevron"
+					size={14}
+					strokeWidth={1.8}
+					aria-hidden="true"
+				/>
+			</button>
 
-			{#if newProjectOpen}
-				<form class="sidebar-project-form" onsubmit={submitNewProject}>
-					<label>
-						Project name
-						<input
-							type="text"
-							required
-							maxlength="100"
-							placeholder="e.g. Production"
-							bind:value={newProjectName}
-						/>
-					</label>
-					{#if newProjectError}
-						<p class="error">{newProjectError}</p>
-					{/if}
-					<div class="inline-actions">
-						<button type="submit" disabled={newProjectBusy}>
-							{newProjectBusy ? 'Creating…' : 'Create'}
-						</button>
+			{#if projectMenuOpen}
+				<div class="project-menu" role="menu">
+					{#each me.projects as item (item.project_id)}
 						<button
 							type="button"
-							class="secondary"
-							onclick={() => {
-								newProjectOpen = false;
-								newProjectError = '';
-							}}
+							role="menuitemradio"
+							aria-checked={item.project_id === activeProjectId}
+							class={`project-menu-item${item.project_id === activeProjectId ? ' active' : ''}`}
+							onclick={() => selectProject(item.project_id)}
 						>
-							Cancel
+							<ProjectIcon name={item.project_name} iconUrl={item.icon_url} size={18} />
+							<span class="project-menu-name">{item.project_name}</span>
+							<span class="project-menu-role">{roleLabel(item.role)}</span>
 						</button>
-					</div>
-				</form>
+					{/each}
+					{#if me.projects.length > 0}
+						<div class="project-menu-sep" role="separator"></div>
+					{/if}
+					<button
+						type="button"
+						role="menuitem"
+						class="project-menu-item project-menu-create"
+						onclick={openNewProject}
+					>
+						<span class="project-create-icon">
+							<Plus size={14} strokeWidth={2} aria-hidden="true" />
+						</span>
+						<span class="project-menu-name">Create project</span>
+					</button>
+				</div>
 			{/if}
 		</div>
 

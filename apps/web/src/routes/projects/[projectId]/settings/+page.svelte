@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import ProjectIcon from '#lib/ProjectIcon.svelte';
 	import {
 		api,
 		defaultProjectHref,
@@ -94,7 +95,10 @@
 {:else}
 	<section class="section-head">
 		<div>
-			<h2>Project settings</h2>
+			<div class="machine-title">
+				<ProjectIcon name={project.project_name} iconUrl={project.icon_url} size={28} />
+				<h2>Project settings</h2>
+			</div>
 			<p class="muted">Manage {project.project_name} and its access.</p>
 		</div>
 	</section>

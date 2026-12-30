@@ -7,7 +7,6 @@ use chrono::Utc;
 use mangez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
 use mangez_core::Role;
 use mangez_db::{membership, project, session, user};
-use md5::{Digest, Md5};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
@@ -18,7 +17,9 @@ use uuid::Uuid;
 use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
-use crate::routes::util::{client_meta, slugify, validate_display_name};
+use crate::routes::util::{
+    client_meta, identicon_url, project_icon_url, slugify, validate_display_name,
+};
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
 use crate::state::AppState;
 
@@ -58,12 +59,7 @@ pub struct UserResponse {
 }
 
 fn gravatar_url(email: &str) -> String {
-    let digest = Md5::digest(normalize_email(email).as_bytes());
-    let hash = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    format!("https://www.gravatar.com/avatar/{hash}?d=identicon&s=160")
+    identicon_url(&normalize_email(email))
 }
 
 impl From<&user::Model> for UserResponse {
@@ -209,6 +205,7 @@ pub async fn register(
             "id": project_id,
             "name": project_name,
             "slug": slug,
+            "icon_url": project_icon_url(project_id),
             "role": Role::Owner.as_str(),
         }
     });
@@ -299,6 +296,7 @@ struct ProjectMembershipResponse {
     project_id: Uuid,
     project_name: String,
     project_slug: String,
+    icon_url: String,
     role: String,
 }
 
@@ -321,6 +319,7 @@ pub async fn me(
                 project_id: project.id,
                 project_name: project.name,
                 project_slug: project.slug,
+                icon_url: project_icon_url(project.id),
                 role: membership.role,
             });
         }

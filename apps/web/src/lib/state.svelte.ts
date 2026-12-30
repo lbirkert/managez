@@ -6,6 +6,7 @@ export type ProjectMembership = {
 	project_id: string;
 	project_name: string;
 	project_slug: string;
+	icon_url?: string;
 	role: string;
 };
 

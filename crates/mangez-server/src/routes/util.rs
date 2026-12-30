@@ -1,6 +1,23 @@
 use axum::http::HeaderMap;
+use md5::{Digest, Md5};
+use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
+
+/// Deterministic Gravatar identicon URL for a seed string.
+pub fn identicon_url(seed: &str) -> String {
+    let digest = Md5::digest(seed.as_bytes());
+    let hash = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("https://www.gravatar.com/avatar/{hash}?d=identicon&s=160")
+}
+
+/// Generated default icon for a project, stable across renames.
+pub fn project_icon_url(project_id: Uuid) -> String {
+    identicon_url(&format!("mangez-project:{project_id}"))
+}
 
 pub fn slugify(name: &str, fallback: &str) -> String {
     let mut slug = String::new();
