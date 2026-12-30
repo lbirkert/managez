@@ -168,6 +168,12 @@ async fn connect_stream(
     password: Option<&str>,
     provisioner: Arc<Mutex<VncProvisioner>>,
 ) -> Result<TcpStream, String> {
+    {
+        let mut guard = provisioner.lock().await;
+        if let Err(err) = guard.prepare(target, auto_provision).await {
+            tracing::debug!(error = %err, "could not prepare VNC server before connecting");
+        }
+    }
     let first_error =
         match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(target)).await {
             Ok(Ok(stream)) => return Ok(stream),

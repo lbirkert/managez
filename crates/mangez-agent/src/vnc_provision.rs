@@ -43,6 +43,8 @@ impl VncEndpoint {
 pub struct VncProvisioner {
     children: Vec<Child>,
     last_error: Option<(Instant, String)>,
+    #[cfg(target_os = "macos")]
+    macos_prepared: bool,
 }
 
 impl VncProvisioner {
@@ -50,6 +52,39 @@ impl VncProvisioner {
         Self {
             children: Vec::new(),
             last_error: None,
+            #[cfg(target_os = "macos")]
+            macos_prepared: false,
+        }
+    }
+
+    /// Called before the first connection attempt. On macOS, Screen Sharing is
+    /// socket-activated and must be spawned by launchd in viewer context;
+    /// force-starting it with `launchctl kickstart` spawns ScreenCaptureKit
+    /// without a shareable display, yielding a black frame. Reset any such
+    /// force-started daemon once per agent process and let launchd spawn the
+    /// daemon on demand when the viewer connects.
+    pub async fn prepare(&mut self, target: &str, auto_provision: bool) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            if !auto_provision || self.macos_prepared {
+                return Ok(());
+            }
+            let Some(endpoint) = VncEndpoint::parse(target) else {
+                return Ok(());
+            };
+            if !endpoint.is_loopback() || endpoint.port != 5900 {
+                return Ok(());
+            }
+            self.macos_prepared = true;
+            if !is_root().await {
+                return Ok(());
+            }
+            normalize_macos_screen_sharing().await
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (target, auto_provision);
+            Ok(())
         }
     }
 
@@ -172,28 +207,10 @@ impl VncProvisioner {
         if !is_root().await {
             return Err("macOS Screen Sharing requires root (system/transient-root)".to_owned());
         }
-        let _ = run_command(
-            "launchctl",
-            &["enable", "system/com.apple.screensharing"],
-            20,
-        )
-        .await;
-        let plist = "/System/Library/LaunchDaemons/com.apple.screensharing.plist";
-        if !Path::new(plist).exists() {
-            return Err("macOS Screen Sharing service not found".to_owned());
+        if !self.macos_prepared {
+            self.macos_prepared = true;
+            normalize_macos_screen_sharing().await?;
         }
-        if run_command("launchctl", &["bootstrap", "system", plist], 20)
-            .await
-            .is_err()
-        {
-            let _ = run_command("launchctl", &["load", "-w", plist], 20).await;
-        }
-        let _ = run_command(
-            "launchctl",
-            &["kickstart", "-k", "system/com.apple.screensharing"],
-            20,
-        )
-        .await;
         if let Some(password) = password.filter(|value| !value.is_empty()) {
             let kickstart = "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart";
             if Path::new(kickstart).exists() {
@@ -266,6 +283,54 @@ async fn port_open(target: &str) -> bool {
         tokio::time::timeout(Duration::from_millis(700), TcpStream::connect(target)).await,
         Ok(Ok(_))
     )
+}
+
+/// Reset macOS Screen Sharing to socket activation. Do not call
+/// `launchctl kickstart -k system/com.apple.screensharing`: that spawns the
+/// sharing agent outside a viewer connection, where ScreenCaptureKit returns
+/// no shareable content and the client shows a black screen. `launchctl
+/// bootstrap` registers the socket, and launchd starts the daemon in the
+/// correct context when a viewer connects.
+#[cfg(target_os = "macos")]
+async fn normalize_macos_screen_sharing() -> Result<(), String> {
+    let plist = "/System/Library/LaunchDaemons/com.apple.screensharing.plist";
+    if !Path::new(plist).exists() {
+        return Err("macOS Screen Sharing service not found".to_owned());
+    }
+    let _ = run_command(
+        "launchctl",
+        &["enable", "system/com.apple.screensharing"],
+        20,
+    )
+    .await;
+    // Drop any previously force-started instance together with its stale job.
+    let _ = run_command(
+        "launchctl",
+        &["bootout", "system/com.apple.screensharing"],
+        20,
+    )
+    .await;
+    if let Err(err) = run_command("launchctl", &["bootstrap", "system", plist], 20).await {
+        if let Err(load_err) = run_command("launchctl", &["load", "-w", plist], 20).await {
+            tracing::warn!(error = %err, load_error = %load_err, "failed to bootstrap macOS Screen Sharing");
+        }
+    }
+    // A legacy VNC viewer (like noVNC) connects without a username, so without
+    // this Screen Sharing would open a fresh login-window session instead of
+    // streaming the logged-in console.
+    let _ = run_command(
+        "defaults",
+        &[
+            "write",
+            "/Library/Preferences/com.apple.RemoteManagement",
+            "VNCAlwaysStartOnConsole",
+            "-bool",
+            "true",
+        ],
+        20,
+    )
+    .await;
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", windows))]
