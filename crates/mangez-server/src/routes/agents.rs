@@ -53,17 +53,15 @@ fn build_install_command(
     public_url: Option<&str>,
     token: &str,
     name: Option<&str>,
-    target: Option<&str>,
+    target: &str,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let qbase = shell_single_quote(base);
     let qtoken = shell_single_quote(token);
+    let qtarget = shell_single_quote(target);
     let mut command = format!(
-        "curl -fsSL {qbase}/api/agent/install.sh | sudo sh -s -- --server {qbase} --token {qtoken}"
+        "curl -fsSL {qbase}/api/agent/install.sh | sudo sh -s -- --server {qbase} --token {qtoken} --target {qtarget}"
     );
-    if let Some(target) = target {
-        command.push_str(&format!(" --target {}", shell_single_quote(target)));
-    }
     if let Some(name) = name {
         command.push_str(&format!(" --name {}", shell_single_quote(name)));
     }
@@ -78,19 +76,19 @@ const AGENT_TARGETS: [(&str, &str); 5] = [
     ("macos-x86_64", "macOS · Intel"),
 ];
 
-async fn available_agent_targets(dir: &std::path::Path) -> Vec<(&'static str, &'static str)> {
-    let mut available = Vec::new();
+async fn agent_targets_with_availability(
+    dir: &std::path::Path,
+) -> Vec<(&'static str, &'static str, bool)> {
+    let mut targets = Vec::with_capacity(AGENT_TARGETS.len());
     for (target, label) in AGENT_TARGETS {
         let path = dir.join(format!("mangez-agent-{target}"));
-        if tokio::fs::metadata(&path)
+        let available = tokio::fs::metadata(&path)
             .await
             .map(|meta| meta.is_file())
-            .unwrap_or(false)
-        {
-            available.push((target, label));
-        }
+            .unwrap_or(false);
+        targets.push((target, label, available));
     }
-    available
+    targets
 }
 
 pub async fn list_agents(
@@ -208,28 +206,35 @@ pub async fn create_enrollment_token(
     )
     .await;
 
-    let install_command = build_install_command(
-        state.config.public_url.as_deref(),
-        &token,
-        name.as_deref(),
-        None,
-    );
-    let available_targets = available_agent_targets(&state.config.agent_binary_dir).await;
-    let install_commands: Vec<Value> = available_targets
+    let target_entries = agent_targets_with_availability(&state.config.agent_binary_dir).await;
+    let install_commands: Vec<Value> = target_entries
         .iter()
-        .map(|(target, label)| {
+        .map(|(target, label, available)| {
             json!({
                 "target": target,
                 "label": label,
+                "available": available,
                 "command": build_install_command(
                     state.config.public_url.as_deref(),
                     &token,
                     name.as_deref(),
-                    Some(target),
+                    target,
                 ),
             })
         })
         .collect();
+    let default_target = target_entries
+        .iter()
+        .find(|(_, _, available)| *available)
+        .or_else(|| target_entries.first());
+    let install_command = default_target.and_then(|(target, _, _)| {
+        build_install_command(
+            state.config.public_url.as_deref(),
+            &token,
+            name.as_deref(),
+            target,
+        )
+    });
 
     Ok((
         axum::http::StatusCode::CREATED,

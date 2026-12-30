@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { PUBLIC_API_URL } from '$app/env/public';
 	import Logo from '#lib/Logo.svelte';
 	import Terminal from '#lib/Terminal.svelte';
@@ -47,6 +47,7 @@
 	type InstallTarget = {
 		target: string;
 		label: string;
+		available: boolean;
 		command: string | null;
 	};
 
@@ -190,6 +191,7 @@
 	let tokenBusy = $state(false);
 	let issuedToken = $state<IssuedToken | null>(null);
 	let selectedInstallTarget = $state('');
+	let selectedAgentId = $state('');
 	let tokenError = $state('');
 	let copyStatus = $state('');
 	let terminalAgent = $state<Agent | null>(null);
@@ -231,20 +233,18 @@
 	const installTargets = $derived(issuedToken?.install_commands ?? []);
 	const activeInstallTarget = $derived(
 		installTargets.find((target) => target.target === selectedInstallTarget) ??
+			installTargets.find((target) => target.available) ??
 			installTargets[0] ??
 			null
 	);
 	const installCommand = $derived.by(() => {
-		if (!issuedToken) return '';
-		if (activeInstallTarget?.command) return activeInstallTarget.command;
+		if (!issuedToken || !activeInstallTarget) return '';
+		if (activeInstallTarget.command) return activeInstallTarget.command;
 		const base = (
 			apiBase || (typeof window !== 'undefined' ? window.location.origin : '')
 		).replace(/\/$/, '');
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | sudo sh -s -- --server ${quote(base)} --token ${quote(issuedToken.token)}`;
-		if (activeInstallTarget?.target) {
-			command += ` --target ${quote(activeInstallTarget.target)}`;
-		}
+		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | sudo sh -s -- --server ${quote(base)} --token ${quote(issuedToken.token)} --target ${quote(activeInstallTarget.target)}`;
 		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
 		return command;
 	});
@@ -420,6 +420,7 @@
 		}
 		me = null;
 		selectedProjectId = '';
+		selectedAgentId = '';
 		agents = [];
 		members = [];
 		invitations = [];
@@ -433,6 +434,7 @@
 
 	function selectProject(event: Event) {
 		selectedProjectId = (event.currentTarget as HTMLSelectElement).value;
+		selectedAgentId = '';
 		issuedToken = null;
 		tokenError = '';
 		copyStatus = '';
@@ -560,13 +562,23 @@
 			}
 			issuedToken = (await res.json()) as IssuedToken;
 			const targets = issuedToken.install_commands ?? [];
-			selectedInstallTarget = targets[0]?.target ?? '';
+			selectedInstallTarget =
+				(targets.find((target) => target.available) ?? targets[0])?.target ?? '';
 			enrollName = '';
 		} catch {
 			tokenError = 'API unreachable';
 		} finally {
 			tokenBusy = false;
 		}
+	}
+
+	async function focusAgent(agent: Agent) {
+		activeTab = 'machines';
+		selectedAgentId = agent.id;
+		await tick();
+		document
+			.getElementById(`agent-${agent.id}`)
+			?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 	}
 
 	async function deleteAgent(agent: Agent) {
@@ -1186,6 +1198,34 @@
 					</button>
 				</nav>
 
+				<div class="sidebar-machines" aria-label="Project machines">
+					<span class="sidebar-heading">Project machines</span>
+					{#if agents.length === 0}
+						<p class="sidebar-empty muted small">
+							{agentsLoading ? 'Loading…' : 'No machines yet.'}
+						</p>
+					{:else}
+						<div class="sidebar-machine-list">
+							{#each agents as agent (agent.id)}
+								<button
+									type="button"
+									class={`sidebar-machine${selectedAgentId === agent.id && activeTab === 'machines' ? ' active' : ''}`}
+									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
+									onclick={() => focusAgent(agent)}
+								>
+									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+									<span class="sidebar-machine-name">{agent.name}</span>
+									{#if agent.online && agent.cpu_percent != null}
+										<span class="sidebar-machine-meta">
+											{Math.round(agent.cpu_percent)}%
+										</span>
+									{/if}
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+
 				<div class="sidebar-footer">
 					<div class="sidebar-status">
 						<span class={onlineAgents.length > 0 ? 'status-dot active' : 'status-dot'}></span>
@@ -1265,7 +1305,10 @@
 				{:else}
 					<div class="agents-grid">
 						{#each agents as agent (agent.id)}
-							<article class="agent-card {agent.online ? '' : 'offline'}">
+							<article
+								id={`agent-${agent.id}`}
+								class={`agent-card${agent.online ? '' : ' offline'}${selectedAgentId === agent.id ? ' selected' : ''}`}
+							>
 								<div class="agent-head">
 									<div>
 										<h3>{agent.name}</h3>
@@ -1406,34 +1449,39 @@
 										Expires {formatRelative(issuedToken.expires_at)}
 									</span>
 								</div>
-								{#if !issuedToken.install_command}
+								{#if installTargets.length > 0 && installTargets.every((target) => !target.command)}
 									<p class="hint">
 										PUBLIC_URL is not configured on the API server, so the command is using the
 										current origin. Set PUBLIC_URL to your public API URL for a ready-to-share
 										command.
 									</p>
 								{/if}
-								{#if installTargets.length === 0}
-									<p class="hint">
-										No agent binaries are staged on the server yet. Run <code>just stage-agent</code>
-										(or let <code>just dev</code> run it), then generate a new command.
-									</p>
-								{:else if installTargets.length > 1}
-									<div class="segmented" role="group" aria-label="Target platform">
-										{#each installTargets as target (target.target)}
-											<button
-												type="button"
-												class={selectedInstallTarget === target.target
-													? 'segment active'
-													: 'segment'}
-												onclick={() => (selectedInstallTarget = target.target)}
-											>
-												{target.label}
-											</button>
-										{/each}
+								{#if installTargets.length > 0}
+									<div class="target-picker">
+										<span class="target-picker-label">Target machine</span>
+										<div class="segmented" role="group" aria-label="Target machine">
+											{#each installTargets as target (target.target)}
+												<button
+													type="button"
+													class={`segment${selectedInstallTarget === target.target ? ' active' : ''}${target.available ? '' : ' unavailable'}`}
+													aria-pressed={selectedInstallTarget === target.target}
+													title={target.available
+														? `Install on ${target.label}`
+														: `No ${target.target} agent binary is staged on the server yet`}
+													onclick={() => (selectedInstallTarget = target.target)}
+												>
+													{target.label}
+												</button>
+											{/each}
+										</div>
 									</div>
-								{:else if activeInstallTarget}
-									<p class="muted small target-label">{activeInstallTarget.label}</p>
+									{#if activeInstallTarget && !activeInstallTarget.available}
+										<p class="hint">
+											No <code>{activeInstallTarget.target}</code> agent binary is staged on the server
+											yet. Build or copy it to
+											<code>agent-bin/mangez-agent-{activeInstallTarget.target}</code>.
+										</p>
+									{/if}
 								{/if}
 								<pre class="command">{installCommand}</pre>
 								<div class="install-actions">

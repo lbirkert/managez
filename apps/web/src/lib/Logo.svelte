@@ -11,12 +11,19 @@
 	role="img"
 	aria-label="mangez"
 >
-	<rect x="1.5" y="1.5" width="61" height="61" rx="4" fill="var(--inverse-bg)" />
+	<rect x="1" y="1" width="62" height="62" rx="4" fill="var(--inverse-bg)" />
+	<circle cx="32" cy="32" r="12.5" fill="none" stroke="var(--text-inverse)" stroke-width="3" />
+	<circle cx="32" cy="32" r="6" fill="none" stroke="var(--text-inverse)" stroke-width="2" />
 	<path
-		d="M11 48V16h9l12 14.5L44 16h9v32h-8V29.5L32 44 19 29.5V48h-8Z"
+		d="M7 10H9.2V24H10.9V10H13.1V24H14.8V10H17V26L14.8 29V54H9.2V29L7 26Z"
 		fill="var(--text-inverse)"
 	/>
-	<rect x="29" y="7" width="6" height="5" fill="var(--text-inverse)" />
+	<path
+		d="M48 54V34L46 30V12L52 8L56 12V28L54 32V54H48Z"
+		fill="var(--text-inverse)"
+	/>
+	<circle cx="39" cy="20" r="4" fill="var(--inverse-bg)" />
+	<circle cx="44" cy="24" r="3.2" fill="var(--inverse-bg)" />
 </svg>
 
 <style>

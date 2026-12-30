@@ -3,10 +3,10 @@
 #
 # Usage:
 #   curl -fsSL "$SERVER/api/agent/install.sh" | sudo sh -s -- \
-#     --server "$SERVER" --token "$ENROLLMENT_TOKEN" [--name "my-box"]
+#     --server "$SERVER" --token "$ENROLLMENT_TOKEN" --target linux-x86_64 [--name "my-box"]
 #
 # Optional flags:
-#   --target OS-ARCH                 Explicit download target (e.g. linux-x86_64)
+#   --name NAME                      Friendly name for this machine
 #   --binary /path/to/mangez-agent   Use an already available local binary
 #   --binary-url URL                 Download the binary from a custom URL
 set -eu
@@ -25,8 +25,9 @@ Install and enroll the mangez agent.
 Options:
   --server URL        Base URL of the mangez server (required)
   --token TOKEN       One-time enrollment token (required)
+  --target OS-ARCH    Destination machine target (required: linux-x86_64,
+                      linux-aarch64, linux-armv7, macos-aarch64, macos-x86_64)
   --name NAME         Optional friendly name for this machine
-  --target OS-ARCH    Download a specific target (default: detect this host)
   --binary PATH       Use a local mangez-agent binary instead of downloading
   --binary-url URL    Download the binary from a custom URL
   -h, --help          Show this help
@@ -77,8 +78,8 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-if [ -z "$SERVER" ] || [ -z "$TOKEN" ]; then
-	echo "error: --server and --token are required" >&2
+if [ -z "$SERVER" ] || [ -z "$TOKEN" ] || [ -z "$TARGET" ]; then
+	echo "error: --server, --token and --target are required" >&2
 	usage >&2
 	exit 2
 fi
@@ -100,26 +101,35 @@ case "$OS_RAW" in
 		;;
 esac
 
-if [ -z "$TARGET" ]; then
-	ARCH_RAW="$(uname -m)"
-	case "$ARCH_RAW" in
-		x86_64|amd64) ARCH="x86_64" ;;
-		aarch64|arm64) ARCH="aarch64" ;;
-		armv7l|armv7) ARCH="armv7" ;;
-		*)
-			echo "error: unsupported architecture: $ARCH_RAW" >&2
-			exit 1
-			;;
-	esac
-	TARGET="${HOST_OS}-${ARCH}"
-else
-	case "$TARGET" in
-		linux-*|macos-*) ;;
-		*)
-			echo "error: invalid --target: $TARGET" >&2
-			exit 2
-			;;
-	esac
+case "$TARGET" in
+	linux-x86_64|linux-aarch64|linux-armv7|macos-aarch64|macos-x86_64) ;;
+	*)
+		echo "error: invalid --target: $TARGET" >&2
+		echo "expected linux-x86_64, linux-aarch64, linux-armv7, macos-aarch64 or macos-x86_64" >&2
+		exit 2
+		;;
+esac
+
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+	x86_64|amd64) ARCH="x86_64" ;;
+	aarch64|arm64) ARCH="aarch64" ;;
+	armv7l|armv7) ARCH="armv7" ;;
+	*)
+		echo "error: unsupported architecture: $ARCH_RAW" >&2
+		exit 1
+		;;
+esac
+
+TARGET_OS="${TARGET%%-*}"
+TARGET_ARCH="${TARGET#*-}"
+if [ "$TARGET_OS" != "$HOST_OS" ]; then
+	echo "error: target $TARGET does not match this machine's OS ($HOST_OS)" >&2
+	exit 1
+fi
+if [ "$TARGET_ARCH" != "$ARCH" ]; then
+	echo "error: target $TARGET does not match this machine's architecture ($ARCH)" >&2
+	exit 1
 fi
 
 TMP_BIN="$(mktemp "${TMPDIR:-/tmp}/mangez-agent.XXXXXX")"

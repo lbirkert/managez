@@ -565,6 +565,17 @@ textarea:disabled {
 	color: var(--bg);
 }
 
+.segment.unavailable {
+	color: var(--text-muted);
+	text-decoration: line-through;
+	text-decoration-color: var(--border-strong);
+}
+
+.segment.unavailable.active {
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
 .empty {
 	padding: 2.75rem 1.5rem;
 	text-align: center;

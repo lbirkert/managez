@@ -18,7 +18,7 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux/macOS (x86_64/aarch64/armv7 targets) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions.
-- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch (Linux and macOS), enrolls it, and installs a systemd service or launchd daemon with automatic restart. The UI offers per-platform install commands for the agent binaries staged on the server (`just stage-agent`).
+- **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the explicitly selected target platform (Linux and macOS), enrolls the machine, and installs a systemd service or launchd daemon with automatic restart. The UI lets you pick the target machine platform for every install command and marks binaries staged on the server (`just stage-agent`).
 - **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and remove machines. The UI auto-refreshes every 5 seconds.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, remove members, and rename/delete projects. Pending invitations can be listed and revoked.
@@ -99,14 +99,15 @@ docker compose up --build
 
 1. Register in the UI; this creates a user, a first project, and an `owner` membership.
 2. In **Add a machine**, optionally choose a name and token lifetime, then click **Generate install command**.
-3. Copy the command and run it as root on the target machine. Example:
+3. Pick the **target machine** platform (for example `Linux · x86_64` or `macOS · Apple Silicon`), copy the command, and run it as root on that machine. The target is explicit and is never inferred from the browser. Example:
 
    ```bash
    curl -fsSL 'http://localhost:8080/api/agent/install.sh' | sudo sh -s -- \
-     --server 'http://localhost:8080' --token '<one-time-token>' --name 'web-1'
+     --server 'http://localhost:8080' --token '<one-time-token>' \
+     --target linux-x86_64 --name 'web-1'
    ```
 
-4. The installer downloads `mangez-agent-<os>-<arch>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service (`Restart=always`).
+4. The installer downloads `mangez-agent-<target>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service on Linux or a launchd daemon on macOS (`Restart=always` / `KeepAlive`).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** on an online machine to open a shell from the browser.
 6. Use the **Members** tab to invite people to the project (share the generated invitation link) and manage roles. Use the **Account** tab to update your profile, change your password, and manage active sessions.
 
@@ -145,7 +146,8 @@ To test the agent locally without Docker:
 cargo build -p mangez-agent
 # serve it through the installer using a local binary:
 curl -fsSL http://localhost:8080/api/agent/install.sh | sudo sh -s -- \
-  --server http://localhost:8080 --token '<token>' --binary target/debug/mangez-agent
+  --server http://localhost:8080 --token '<token>' \
+  --target linux-x86_64 --binary target/debug/mangez-agent
 ```
 
 Or copy/rename `target/release/mangez-agent` to `agent-bin/mangez-agent-linux-x86_64` so `/api/agent/download/...` can serve it.
