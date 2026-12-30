@@ -97,13 +97,28 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{project_id}/agents/{agent_id}/vnc",
             get(agents::connect_vnc),
         )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/metrics",
+            get(agents::get_agent_metrics),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/actions",
+            post(agents::agent_action),
+        )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))
         .route("/agent/install.sh", get(agents::install_script))
+        .route("/agent/uninstall.sh", get(agents::uninstall_script))
+        .route("/agent/install.ps1", get(agents::install_script_windows))
+        .route(
+            "/agent/uninstall.ps1",
+            get(agents::uninstall_script_windows),
+        )
         .route(
             "/agent/download/{target}",
             get(agents::download_agent_binary),
         )
+        .route("/agent/version/{target}", get(agents::agent_binary_version))
         .with_state(state.clone());
 
     let mut router = Router::new()

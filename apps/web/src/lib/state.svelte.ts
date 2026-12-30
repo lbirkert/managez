@@ -1,0 +1,224 @@
+import { PUBLIC_API_URL } from '$app/env/public';
+
+export const apiBase = (PUBLIC_API_URL ?? '').replace(/\/$/, '');
+
+export type ProjectMembership = {
+	project_id: string;
+	project_name: string;
+	project_slug: string;
+	role: string;
+};
+
+export type User = {
+	id: string;
+	email: string;
+	display_name: string;
+	avatar_url?: string;
+	created_at: string;
+};
+
+export type Me = {
+	user: User;
+	projects: ProjectMembership[];
+};
+
+export type Agent = {
+	id: string;
+	project_id: string;
+	name: string;
+	hostname: string;
+	os: string;
+	arch: string;
+	agent_version: string | null;
+	status: string;
+	online: boolean;
+	last_seen_at: string | null;
+	uptime_seconds: number | null;
+	cpu_percent: number | null;
+	memory_used_bytes: number | null;
+	memory_total_bytes: number | null;
+	disk_used_bytes: number | null;
+	disk_total_bytes: number | null;
+	created_at: string;
+	updated_at: string;
+};
+
+export type MetricSample = {
+	recorded_at: string;
+	cpu_percent: number;
+	memory_used_bytes: number;
+	memory_total_bytes: number;
+	disk_used_bytes: number;
+	disk_total_bytes: number;
+};
+
+export const session = $state<{
+	me: Me | null;
+	loading: boolean;
+	error: string;
+}>({
+	me: null,
+	loading: true,
+	error: ''
+});
+
+export const projectState = $state<{
+	agents: Agent[];
+	loading: boolean;
+	error: string;
+	loadedProjectId: string;
+}>({
+	agents: [],
+	loading: false,
+	error: '',
+	loadedProjectId: ''
+});
+
+export async function api(path: string, init: RequestInit = {}) {
+	return fetch(`${apiBase}${path}`, {
+		credentials: 'include',
+		headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+		...init
+	});
+}
+
+export async function responseError(res: Response, fallback: string) {
+	const payload = await res.json().catch(() => null);
+	return payload?.error?.message ?? `${fallback} (${res.status})`;
+}
+
+export async function loadMe(silent = false) {
+	if (!silent) session.loading = true;
+	session.error = '';
+	try {
+		const res = await fetch(`${apiBase}/api/auth/me`, { credentials: 'include' });
+		if (res.ok) {
+			session.me = (await res.json()) as Me;
+		} else if (res.status === 401) {
+			session.me = null;
+		} else if (!silent) {
+			session.error = `Failed to load session (${res.status})`;
+		}
+	} catch {
+		if (!silent) session.error = 'API unreachable';
+	} finally {
+		if (!silent) session.loading = false;
+	}
+}
+
+export async function logout() {
+	try {
+		await api('/api/auth/logout', { method: 'POST' });
+	} catch {
+		// still clear local state
+	}
+	session.me = null;
+	projectState.agents = [];
+	projectState.loadedProjectId = '';
+	projectState.error = '';
+}
+
+let latestAgentsRequest = 0;
+
+export async function loadAgents(projectId: string, silent = false) {
+	if (!projectId) return;
+	const requestId = ++latestAgentsRequest;
+	if (!silent) {
+		projectState.loading = true;
+		projectState.error = '';
+	}
+	try {
+		const res = await api(`/api/projects/${projectId}/agents`);
+		if (requestId !== latestAgentsRequest) return;
+		if (!res.ok) {
+			if (!silent) projectState.error = await responseError(res, 'Failed to load machines');
+			return;
+		}
+		const payload = (await res.json()) as { agents: Agent[] };
+		if (requestId !== latestAgentsRequest) return;
+		projectState.agents = payload.agents;
+		projectState.loadedProjectId = projectId;
+	} catch {
+		if (!silent && requestId === latestAgentsRequest) projectState.error = 'API unreachable';
+	} finally {
+		if (!silent && requestId === latestAgentsRequest) projectState.loading = false;
+	}
+}
+
+export async function createProject(name: string): Promise<{ project: { id: string } } | { error: string }> {
+	try {
+		const res = await api('/api/projects', {
+			method: 'POST',
+			body: JSON.stringify({ name })
+		});
+		if (!res.ok) return { error: await responseError(res, 'Could not create project') };
+		const payload = (await res.json()) as { project: { id: string } };
+		await loadMe(true);
+		return payload;
+	} catch {
+		return { error: 'API unreachable' };
+	}
+}
+
+export function defaultProjectHref(me: Me | null) {
+	if (!me || me.projects.length === 0) return '/projects/new';
+	return `/projects/${me.projects[0].project_id}/machines`;
+}
+
+export function projectHref(me: Me | null, projectId: string) {
+	const project = me?.projects.find((item) => item.project_id === projectId);
+	return project ? `/projects/${project.project_id}/machines` : '/projects/new';
+}
+
+export function roleLabel(role: string) {
+	return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+export function roleAtLeast(role: string | null | undefined, allowed: string[]) {
+	return role != null && allowed.includes(role);
+}
+
+export function formatBytes(value: number | null | undefined) {
+	if (value == null) return '—';
+	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+	let size = value;
+	let unit = 0;
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit += 1;
+	}
+	return `${size.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function usagePercent(used: number | null | undefined, total: number | null | undefined) {
+	if (used == null || !total) return 0;
+	return Math.min(100, Math.max(0, (used / total) * 100));
+}
+
+export function formatDuration(seconds: number | null | undefined) {
+	if (seconds == null) return '—';
+	const days = Math.floor(seconds / 86400);
+	const hours = Math.floor((seconds % 86400) / 3600);
+	const minutes = Math.floor((seconds % 3600) / 60);
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${minutes}m`;
+	return `${minutes}m`;
+}
+
+export function formatRelative(iso: string | null | undefined) {
+	if (!iso) return 'never';
+	const timestamp = new Date(iso).getTime();
+	if (Number.isNaN(timestamp)) return 'unknown';
+	const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+	if (seconds < 60) return `${seconds}s ago`;
+	if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+	if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+	return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+export function formatDateTime(iso: string | null | undefined) {
+	if (!iso) return '—';
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return 'unknown';
+	return date.toLocaleString();
+}

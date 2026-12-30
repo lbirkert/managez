@@ -158,6 +158,15 @@ impl Drop for TerminalManager {
 }
 
 fn resolve_shell() -> String {
+    if cfg!(target_os = "windows") {
+        if let Ok(comspec) = std::env::var("COMSPEC") {
+            let comspec = comspec.trim();
+            if !comspec.is_empty() {
+                return comspec.to_owned();
+            }
+        }
+        return "powershell.exe".to_owned();
+    }
     if let Ok(shell) = std::env::var("SHELL") {
         let shell = shell.trim();
         if !shell.is_empty() && Path::new(shell).exists() {

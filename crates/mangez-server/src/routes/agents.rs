@@ -1,5 +1,5 @@
 use axum::Json;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
@@ -8,10 +8,11 @@ use chrono::{Duration, Utc};
 use futures_util::{SinkExt, StreamExt};
 use mangez_auth::{generate_opaque_token, hash_opaque_token};
 use mangez_core::{
-    AGENT_PROTOCOL_VERSION, AgentMetrics, AgentToServer, DEFAULT_HEARTBEAT_INTERVAL_SECS,
-    EnrollmentRequest, EnrollmentResponse, Permission, ServerToAgent,
+    AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
+    DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, Permission,
+    ServerToAgent,
 };
-use mangez_db::{agent, agent_enrollment_token};
+use mangez_db::{agent, agent_enrollment_token, agent_metric};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
     TransactionTrait,
@@ -52,6 +53,10 @@ fn shell_single_quote(value: &str) -> String {
 
 const INSTALL_MODES: [&str; 3] = ["system", "user", "foreground"];
 
+fn powershell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
 fn build_install_command(
     public_url: Option<&str>,
     token: &str,
@@ -60,40 +65,65 @@ fn build_install_command(
     mode: &str,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
-    let qbase = shell_single_quote(base);
-    let qtoken = shell_single_quote(token);
-    let qtarget = shell_single_quote(target);
-    let shell = if mode == "system" { "sudo sh" } else { "sh" };
-    let mut command = format!(
-        "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --server {qbase} --token {qtoken} --target {qtarget} --mode {mode}"
-    );
-    if let Some(name) = name {
-        command.push_str(&format!(" --name {}", shell_single_quote(name)));
-    }
-    Some(command)
+    let mut command = if target == "windows" {
+        let qbase = powershell_single_quote(base);
+        let qtoken = powershell_single_quote(token);
+        let qtarget = powershell_single_quote(target);
+        let qmode = powershell_single_quote(mode);
+        let mut command = format!(
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -Server {qbase} -Token {qtoken} -Target {qtarget} -Mode {qmode}\""
+        );
+        if let Some(name) = name {
+            // Insert before the closing quote of -Command.
+            let suffix = format!(" -Name {}", powershell_single_quote(name));
+            command.truncate(command.len() - 1);
+            command.push_str(&suffix);
+            command.push('"');
+        }
+        command
+    } else {
+        let qbase = shell_single_quote(base);
+        let qtoken = shell_single_quote(token);
+        let qtarget = shell_single_quote(target);
+        let shell = if mode == "system" { "sudo sh" } else { "sh" };
+        let mut command = format!(
+            "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --server {qbase} --token {qtoken} --target {qtarget} --mode {mode}"
+        );
+        if let Some(name) = name {
+            command.push_str(&format!(" --name {}", shell_single_quote(name)));
+        }
+        command
+    };
+    Some(std::mem::take(&mut command))
 }
 
-const AGENT_TARGETS: [(&str, &str); 5] = [
+/// Target operating systems shown in the UI. The installer script detects the
+/// machine architecture itself and selects the matching binary target.
+const INSTALL_TARGETS: [(&str, &str); 4] = [
+    ("linux", "Linux"),
+    ("macos", "macOS"),
+    ("windows", "Windows"),
+    ("bsd", "BSD"),
+];
+
+/// Binary asset target identifiers accepted by the download/version endpoints.
+const AGENT_TARGETS: [(&str, &str); 9] = [
     ("linux-x86_64", "Linux · x86_64"),
     ("linux-aarch64", "Linux · arm64"),
     ("linux-armv7", "Linux · armv7"),
     ("macos-aarch64", "macOS · Apple Silicon"),
     ("macos-x86_64", "macOS · Intel"),
+    ("windows-x86_64", "Windows · x86_64"),
+    ("windows-aarch64", "Windows · arm64"),
+    ("bsd-x86_64", "BSD · x86_64"),
+    ("bsd-aarch64", "BSD · arm64"),
 ];
 
-async fn agent_targets_with_availability(
-    dir: &std::path::Path,
-) -> Vec<(&'static str, &'static str, bool)> {
-    let mut targets = Vec::with_capacity(AGENT_TARGETS.len());
-    for (target, label) in AGENT_TARGETS {
-        let path = dir.join(format!("mangez-agent-{target}"));
-        let available = tokio::fs::metadata(&path)
-            .await
-            .map(|meta| meta.is_file())
-            .unwrap_or(false);
-        targets.push((target, label, available));
-    }
-    targets
+fn install_target_entries() -> Vec<(&'static str, &'static str, bool)> {
+    INSTALL_TARGETS
+        .iter()
+        .map(|(target, label)| (*target, *label, true))
+        .collect()
 }
 
 pub async fn list_agents(
@@ -211,7 +241,7 @@ pub async fn create_enrollment_token(
     )
     .await;
 
-    let target_entries = agent_targets_with_availability(&state.config.agent_binary_dir).await;
+    let target_entries = install_target_entries();
     let install_commands: Vec<Value> = target_entries
         .iter()
         .map(|(target, label, available)| {
@@ -235,10 +265,7 @@ pub async fn create_enrollment_token(
             })
         })
         .collect();
-    let default_target = target_entries
-        .iter()
-        .find(|(_, _, available)| *available)
-        .or_else(|| target_entries.first());
+    let default_target = target_entries.first();
     let install_command = default_target.and_then(|(target, _, _)| {
         build_install_command(
             state.config.public_url.as_deref(),
@@ -529,6 +556,13 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
                                     .publish(session_id, VncEvent::Closed(reason))
                                     .await;
                             }
+                            Ok(AgentToServer::ActionResult { action, success, message }) => {
+                                if success {
+                                    tracing::info!(%agent_id, action = action.as_str(), "agent action accepted");
+                                } else {
+                                    tracing::warn!(%agent_id, action = action.as_str(), %message, "agent action failed");
+                                }
+                            }
                             Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
                         }
                     }
@@ -798,6 +832,7 @@ async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
     }
 
     tracing::info!(%agent_id, %session_id, "VNC session opened");
+    let mut close_reason: Option<String> = None;
 
     loop {
         tokio::select! {
@@ -814,9 +849,10 @@ async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
                         }
                     }
                     VncEvent::Closed(reason) => {
-                        if let Some(reason) = reason {
+                        if let Some(reason) = reason.as_deref() {
                             tracing::info!(%agent_id, %session_id, %reason, "VNC session closed by agent");
                         }
+                        close_reason = reason;
                         break;
                     }
                 }
@@ -866,7 +902,23 @@ async fn handle_vnc_socket(state: AppState, agent_id: Uuid, socket: WebSocket) {
             &ServerToAgent::VncClose { session_id },
         )
         .await;
-    let _ = sink.close().await;
+    if let Some(reason) = close_reason {
+        // WebSocket close reasons are limited to 123 UTF-8 bytes. Keeping the
+        // reason lets the browser show why the VNC connection failed (for
+        // example because no VNC server is listening on the agent host).
+        let mut reason = reason;
+        while reason.len() > 120 {
+            reason.pop();
+        }
+        let _ = sink
+            .send(Message::Close(Some(CloseFrame {
+                code: 1011,
+                reason: reason.into(),
+            })))
+            .await;
+    } else {
+        let _ = sink.send(Message::Close(None)).await;
+    }
     tracing::info!(%agent_id, %session_id, "VNC session closed");
 }
 
@@ -898,22 +950,153 @@ async fn record_heartbeat(
     } else {
         0.0
     };
+    let memory_used = clamp_i64(metrics.memory_used_bytes);
+    let memory_total = clamp_i64(metrics.memory_total_bytes);
+    let disk_used = clamp_i64(metrics.disk_used_bytes);
+    let disk_total = clamp_i64(metrics.disk_total_bytes);
     agent::ActiveModel {
         id: Set(agent_id),
         status: Set("online".to_owned()),
         last_seen_at: Set(Some(now)),
         uptime_seconds: Set(Some(clamp_i64(uptime_seconds))),
         cpu_percent: Set(Some(cpu_percent)),
-        memory_used_bytes: Set(Some(clamp_i64(metrics.memory_used_bytes))),
-        memory_total_bytes: Set(Some(clamp_i64(metrics.memory_total_bytes))),
-        disk_used_bytes: Set(Some(clamp_i64(metrics.disk_used_bytes))),
-        disk_total_bytes: Set(Some(clamp_i64(metrics.disk_total_bytes))),
+        memory_used_bytes: Set(Some(memory_used)),
+        memory_total_bytes: Set(Some(memory_total)),
+        disk_used_bytes: Set(Some(disk_used)),
+        disk_total_bytes: Set(Some(disk_total)),
         updated_at: Set(now),
         ..Default::default()
     }
     .update(db)
-    .await
-    .map(|_| ())
+    .await?;
+
+    agent_metric::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        agent_id: Set(agent_id),
+        recorded_at: Set(now),
+        cpu_percent: Set(cpu_percent),
+        memory_used_bytes: Set(memory_used),
+        memory_total_bytes: Set(memory_total),
+        disk_used_bytes: Set(disk_used),
+        disk_total_bytes: Set(disk_total),
+    }
+    .insert(db)
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AgentMetricsQuery {
+    #[serde(default)]
+    pub minutes: Option<i64>,
+}
+
+pub async fn get_agent_metrics(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<AgentMetricsQuery>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsRead,
+    )
+    .await?;
+
+    agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let minutes = query.minutes.unwrap_or(60).clamp(5, 24 * 60);
+    let cutoff = (Utc::now() - Duration::minutes(minutes)).fixed_offset();
+    let samples = agent_metric::Entity::find()
+        .filter(agent_metric::Column::AgentId.eq(agent_id))
+        .filter(agent_metric::Column::RecordedAt.gte(cutoff))
+        .order_by_asc(agent_metric::Column::RecordedAt)
+        .all(&state.db)
+        .await?;
+
+    let items: Vec<Value> = samples
+        .into_iter()
+        .map(|sample| {
+            json!({
+                "recorded_at": sample.recorded_at,
+                "cpu_percent": sample.cpu_percent,
+                "memory_used_bytes": sample.memory_used_bytes,
+                "memory_total_bytes": sample.memory_total_bytes,
+                "disk_used_bytes": sample.disk_used_bytes,
+                "disk_total_bytes": sample.disk_total_bytes,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "agent_id": agent_id,
+        "minutes": minutes,
+        "samples": items,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AgentActionRequest {
+    pub action: String,
+}
+
+pub async fn agent_action(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(Uuid, Uuid)>,
+    Json(payload): Json<AgentActionRequest>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesControl,
+    )
+    .await?;
+
+    let agent = agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let action = AgentAction::parse(payload.action.trim()).ok_or_else(|| {
+        ApiError::Validation("action must be one of: shutdown, reboot".to_owned())
+    })?;
+
+    if !state.agent_hub.is_online(&agent_id).await {
+        return Err(ApiError::Conflict("agent is offline".to_owned()));
+    }
+    if !state
+        .agent_hub
+        .send(&agent_id, &ServerToAgent::Action { action })
+        .await
+    {
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "agent.action",
+        Some(agent.id.to_string()),
+        json!({ "name": agent.name, "action": action.as_str() }),
+    )
+    .await;
+
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "action": action.as_str() })),
+    ))
 }
 
 pub async fn install_script() -> Response {
@@ -924,9 +1107,60 @@ pub async fn install_script() -> Response {
         .into_response()
 }
 
+pub async fn uninstall_script() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")],
+        include_str!("../../../../scripts/uninstall-agent.sh"),
+    )
+        .into_response()
+}
+
+pub async fn install_script_windows() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        include_str!("../../../../scripts/install-agent.ps1"),
+    )
+        .into_response()
+}
+
+pub async fn uninstall_script_windows() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        include_str!("../../../../scripts/uninstall-agent.ps1"),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AgentDownloadQuery {
+    pub version: Option<String>,
+}
+
+fn agent_target_filename(target: &str) -> Option<String> {
+    AGENT_TARGETS
+        .iter()
+        .any(|(known, _)| *known == target)
+        .then(|| format!("mangez-agent-{target}"))
+}
+
+/// Returns the agent version matching the server for a binary target.
+/// Launchers call this on every start so they can download or build the
+/// matching agent binary whenever the server is updated. The server does not
+/// need to ship prebuilt binaries for this endpoint to answer.
+pub async fn agent_binary_version(Path(target): Path<String>) -> ApiResult<Response> {
+    agent_target_filename(&target).ok_or(ApiError::NotFound)?;
+
+    Ok((
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        env!("CARGO_PKG_VERSION"),
+    )
+        .into_response())
+}
+
 pub async fn download_agent_binary(
     State(state): State<AppState>,
     Path(target): Path<String>,
+    Query(query): Query<AgentDownloadQuery>,
 ) -> ApiResult<Response> {
     let valid = !target.is_empty()
         && target.len() <= 100
@@ -936,6 +1170,12 @@ pub async fn download_agent_binary(
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !valid {
         return Err(ApiError::NotFound);
+    }
+
+    if let Some(version) = query.version.as_deref() {
+        if version != env!("CARGO_PKG_VERSION") {
+            return Err(ApiError::NotFound);
+        }
     }
 
     let path = state.config.agent_binary_dir.join(&target);
@@ -952,5 +1192,10 @@ pub async fn download_agent_binary(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/octet-stream"),
     );
+    if let Ok(version) = header::HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
+        response
+            .headers_mut()
+            .insert("x-mangez-agent-version", version);
+    }
     Ok(response)
 }

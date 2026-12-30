@@ -31,6 +31,30 @@ pub struct EnrollmentResponse {
     pub heartbeat_interval_seconds: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAction {
+    Shutdown,
+    Reboot,
+}
+
+impl AgentAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Shutdown => "shutdown",
+            Self::Reboot => "reboot",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "shutdown" => Some(Self::Shutdown),
+            "reboot" => Some(Self::Reboot),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentMetrics {
     pub cpu_percent: f32,
@@ -59,6 +83,12 @@ pub enum AgentToServer {
     VncClosed {
         session_id: Uuid,
         reason: Option<String>,
+    },
+    /// Result of a host power action requested by the server.
+    ActionResult {
+        action: AgentAction,
+        success: bool,
+        message: String,
     },
 }
 
@@ -99,6 +129,10 @@ pub enum ServerToAgent {
     },
     VncClose {
         session_id: Uuid,
+    },
+    /// Ask the agent to shut down or reboot its host.
+    Action {
+        action: AgentAction,
     },
     Error {
         message: String,

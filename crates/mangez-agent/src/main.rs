@@ -1,5 +1,6 @@
 mod config;
 mod metrics;
+mod power;
 mod terminal;
 mod vnc;
 
@@ -168,21 +169,33 @@ async fn enroll(
     Ok(())
 }
 
+#[derive(Debug)]
+struct RestartForUpdate(String);
+
+impl std::fmt::Display for RestartForUpdate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for RestartForUpdate {}
+
 async fn run_agent(config_path: &Path) -> Result<()> {
     let config = AgentConfig::load(config_path)?;
     tracing::info!(
         server = %config.server_url,
         agent_id = %config.agent_id,
+        version = env!("CARGO_PKG_VERSION"),
         "starting mangez-agent"
     );
 
     tokio::select! {
-        _ = run_loop(&config) => {}
+        result = run_loop(&config) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
+            Ok(())
         }
     }
-    Ok(())
 }
 
 async fn run_loop(config: &AgentConfig) -> Result<()> {
@@ -194,6 +207,9 @@ async fn run_loop(config: &AgentConfig) -> Result<()> {
                 true
             }
             Err(err) => {
+                if err.downcast_ref::<RestartForUpdate>().is_some() {
+                    return Err(err);
+                }
                 tracing::warn!(error = %err, "connection failed");
                 false
             }
@@ -272,8 +288,19 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                             Ok(ServerToAgent::Connected {
                                 protocol_version,
                                 heartbeat_interval_seconds,
-                                ..
+                                server_version,
                             }) => {
+                                let own_version = env!("CARGO_PKG_VERSION");
+                                if !server_version.is_empty() && server_version != own_version {
+                                    tracing::info!(
+                                        %server_version,
+                                        own_version,
+                                        "server version differs; restarting to update agent"
+                                    );
+                                    return Err(anyhow::Error::new(RestartForUpdate(format!(
+                                        "agent version {own_version} does not match server version {server_version}; restart the service to download the matching agent"
+                                    ))));
+                                }
                                 tracing::debug!(
                                     protocol_version,
                                     heartbeat_interval_seconds,
@@ -323,6 +350,18 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                             }
                             Ok(ServerToAgent::VncClose { session_id }) => {
                                 vnc.close(&session_id);
+                            }
+                            Ok(ServerToAgent::Action { action }) => {
+                                let result = power::request(action);
+                                let message = match result {
+                                    Ok(()) => format!("{} requested", action.as_str()),
+                                    Err(err) => err,
+                                };
+                                let _ = event_tx.send(AgentToServer::ActionResult {
+                                    action,
+                                    success: message.ends_with("requested"),
+                                    message,
+                                });
                             }
                             Ok(ServerToAgent::Error { message }) => {
                                 bail!("server reported error: {message}");

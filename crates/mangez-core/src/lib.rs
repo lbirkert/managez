@@ -11,8 +11,8 @@ pub mod permissions;
 pub mod provider;
 
 pub use agent::{
-    AGENT_PROTOCOL_VERSION, AgentMetrics, AgentToServer, DEFAULT_HEARTBEAT_INTERVAL_SECS,
-    EnrollmentRequest, EnrollmentResponse, ServerToAgent,
+    AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
+    DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, ServerToAgent,
 };
 pub use error::CoreError;
 pub use permissions::{Permission, Role};

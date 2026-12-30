@@ -19,6 +19,7 @@
 	let password = $state('');
 
 	let rfb: RFB | undefined;
+	let socket: WebSocket | undefined;
 	let disposed = false;
 
 	function vncUrl() {
@@ -44,7 +45,10 @@
 				const { default: RFBClient } = await import('@novnc/novnc');
 				if (disposed) return;
 
-				const client = new RFBClient(container, vncUrl());
+				const ws = new WebSocket(vncUrl());
+				ws.binaryType = 'arraybuffer';
+				socket = ws;
+				const client = new RFBClient(container, ws);
 				rfb = client;
 				client.background = '#000000';
 				client.scaleViewport = true;
@@ -74,10 +78,19 @@
 						: 'VNC authentication failed';
 				});
 
+				ws.addEventListener('close', (event) => {
+					if (disposed) return;
+					if (!error) {
+						const reason = event.reason ? `: ${event.reason}` : '';
+						error = `Connection closed (code ${event.code}${reason})`;
+						status = event.code === 1000 ? 'disconnected' : 'error';
+					}
+				});
+
 				client.addEventListener('disconnect', (event) => {
 					if (disposed) return;
 					const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean;
-					status = clean ? 'disconnected' : 'connection lost';
+					if (!error) status = clean ? 'disconnected' : 'connection lost';
 				});
 			} catch (err) {
 				if (disposed) return;
@@ -90,6 +103,8 @@
 			disposed = true;
 			rfb?.disconnect();
 			rfb = undefined;
+			socket?.close();
+			socket = undefined;
 		};
 	});
 </script>

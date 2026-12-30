@@ -1,0 +1,354 @@
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import MetricChart from '#lib/MetricChart.svelte';
+	import Terminal from '#lib/Terminal.svelte';
+	import Vnc from '#lib/Vnc.svelte';
+	import {
+		api,
+		formatBytes,
+		formatDateTime,
+		formatDuration,
+		formatRelative,
+		loadAgents,
+		projectState,
+		responseError,
+		session,
+		usagePercent,
+		type MetricSample
+	} from '#lib/state.svelte.js';
+
+	const projectId = $derived(page.params.projectId ?? '');
+	const agentId = $derived(page.params.agentId ?? '');
+	const project = $derived(
+		session.me?.projects.find((item) => item.project_id === projectId) ?? null
+	);
+	const agents = $derived(
+		projectState.loadedProjectId === projectId ? projectState.agents : []
+	);
+	const agent = $derived(agents.find((item) => item.id === agentId) ?? null);
+	const loaded = $derived(projectState.loadedProjectId === projectId);
+
+	const canOpenConsole = $derived(
+		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
+	);
+	const canControl = $derived(
+		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
+	);
+	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
+
+	let samples = $state<MetricSample[]>([]);
+	let metricsLoading = $state(false);
+	let metricsError = $state('');
+	let lastMetricsAt = $state('');
+	let activeAction = $state<'shutdown' | 'reboot' | null>(null);
+	let actionMessage = $state('');
+	let actionError = $state('');
+	let removeBusy = $state(false);
+	let terminalOpen = $state(false);
+	let vncOpen = $state(false);
+	let metricsTimer: ReturnType<typeof setInterval> | undefined;
+	let loadedKey = '';
+
+	const cpuSeries = $derived(
+		samples.map((sample) => ({ timestamp: sample.recorded_at, value: sample.cpu_percent }))
+	);
+	const memorySeries = $derived(
+		samples.map((sample) => ({
+			timestamp: sample.recorded_at,
+			value: usagePercent(sample.memory_used_bytes, sample.memory_total_bytes)
+		}))
+	);
+	const diskSeries = $derived(
+		samples.map((sample) => ({
+			timestamp: sample.recorded_at,
+			value: usagePercent(sample.disk_used_bytes, sample.disk_total_bytes)
+		}))
+	);
+
+	$effect(() => {
+		const key = `${projectId}/${agentId}`;
+		if (!projectId || !agentId || loadedKey === key) return;
+		loadedKey = key;
+		samples = [];
+		metricsError = '';
+		actionMessage = '';
+		actionError = '';
+		if (projectState.loadedProjectId !== projectId) {
+			void loadAgents(projectId);
+		}
+		void loadMetrics();
+		if (metricsTimer) clearInterval(metricsTimer);
+		metricsTimer = setInterval(() => {
+			if (document.visibilityState === 'visible') void loadMetrics(true);
+		}, 10000);
+	});
+
+	onDestroy(() => {
+		if (metricsTimer) clearInterval(metricsTimer);
+	});
+
+	async function loadMetrics(silent = false) {
+		if (!projectId || !agentId) return;
+		if (!silent) metricsLoading = true;
+		metricsError = '';
+		const requestedKey = `${projectId}/${agentId}`;
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agentId}/metrics?minutes=60`
+			);
+			if (requestedKey !== loadedKey) return;
+			if (!res.ok) {
+				metricsError = await responseError(res, 'Failed to load metrics');
+				return;
+			}
+			const payload = (await res.json()) as { samples: MetricSample[] };
+			if (requestedKey !== loadedKey) return;
+			samples = payload.samples;
+			lastMetricsAt = new Date().toISOString();
+		} catch {
+			if (requestedKey === loadedKey) metricsError = 'API unreachable';
+		} finally {
+			if (!silent && requestedKey === loadedKey) metricsLoading = false;
+		}
+	}
+
+	async function runAction(action: 'shutdown' | 'reboot') {
+		if (!agent || !agent.online) return;
+		const label = action === 'shutdown' ? 'shut down' : 'reboot';
+		if (!window.confirm(`${label[0].toUpperCase()}${label.slice(1)} "${agent.name}"?`)) return;
+		activeAction = action;
+		actionMessage = '';
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/${agentId}/actions`, {
+				method: 'POST',
+				body: JSON.stringify({ action })
+			});
+			if (!res.ok) {
+				actionError = await responseError(res, `Could not ${label} machine`);
+				return;
+			}
+			actionMessage = `${action === 'shutdown' ? 'Shutdown' : 'Reboot'} requested.`;
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			activeAction = null;
+		}
+	}
+
+	async function removeAgent() {
+		if (!agent) return;
+		if (!window.confirm(`Remove machine "${agent.name}" from mangez?`)) return;
+		removeBusy = true;
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/${agentId}`, {
+				method: 'DELETE'
+			});
+			if (!res.ok && res.status !== 204) {
+				actionError = await responseError(res, 'Delete failed');
+				return;
+			}
+			await loadAgents(projectId, true);
+			await goto(`/projects/${projectId}/machines`, { replaceState: true });
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			removeBusy = false;
+		}
+	}
+</script>
+
+{#if !project}
+	<div class="card empty">
+		<h3>Project unavailable</h3>
+		<p class="muted">Create a project first.</p>
+		<a class="btn" href="/projects/new">Create project</a>
+	</div>
+{:else if !loaded && !agent}
+	<div class="card"><p class="muted">Loading machine…</p></div>
+{:else if !agent}
+	<div class="card empty">
+		<h3>Machine not found</h3>
+		<p class="muted">This machine does not exist in the project or was removed.</p>
+		<a class="btn" href={`/projects/${projectId}/machines`}>Back to machines</a>
+	</div>
+{:else}
+	<section class="section-head">
+		<div class="machine-title">
+			<div>
+				<h2>{agent.name}</h2>
+				<p class="muted small">
+					{agent.hostname} · {agent.os}/{agent.arch}
+					{#if agent.agent_version}· v{agent.agent_version}{/if}
+				</p>
+			</div>
+			<span class="badge {agent.online ? 'badge-online' : ''}">
+				{agent.online ? 'online' : 'offline'}
+			</span>
+		</div>
+		<a class="btn secondary small-btn" href={`/projects/${projectId}/machines`}>
+			All machines
+		</a>
+	</section>
+
+	{#if actionError}
+		<p class="error">{actionError}</p>
+	{/if}
+	{#if actionMessage}
+		<p class="ok">{actionMessage}</p>
+	{/if}
+
+	<div class="machine-toolbar">
+		{#if canOpenConsole}
+			<button
+				class="secondary"
+				disabled={!agent.online}
+				title={agent.online ? 'Open web terminal' : 'Agent is offline'}
+				onclick={() => (terminalOpen = true)}
+			>
+				Open console
+			</button>
+			<button
+				class="secondary"
+				disabled={!agent.online}
+				title={agent.online ? 'Open VNC console' : 'Agent is offline'}
+				onclick={() => (vncOpen = true)}
+			>
+				Open VNC
+			</button>
+		{/if}
+		{#if canControl}
+			<button
+				class="secondary"
+				disabled={!agent.online || activeAction != null}
+				title={agent.online ? 'Reboot machine' : 'Agent is offline'}
+				onclick={() => runAction('reboot')}
+			>
+				{activeAction === 'reboot' ? 'Requesting…' : 'Reboot'}
+			</button>
+			<button
+				class="danger"
+				disabled={!agent.online || activeAction != null}
+				title={agent.online ? 'Shut down machine' : 'Agent is offline'}
+				onclick={() => runAction('shutdown')}
+			>
+				{activeAction === 'shutdown' ? 'Requesting…' : 'Shutdown'}
+			</button>
+		{/if}
+		{#if canManageAgents}
+			<button class="danger secondary" disabled={removeBusy} onclick={removeAgent}>
+				{removeBusy ? 'Removing…' : 'Remove machine'}
+			</button>
+		{/if}
+	</div>
+
+	<div class="overview-grid" aria-label="Current machine metrics">
+		<div class="stat-card">
+			<span class="stat-label">CPU</span>
+			<strong>{agent.cpu_percent != null ? `${agent.cpu_percent.toFixed(1)}%` : '—'}</strong>
+		</div>
+		<div class="stat-card">
+			<span class="stat-label">Memory</span>
+			<strong>
+				{formatBytes(agent.memory_used_bytes)} / {formatBytes(agent.memory_total_bytes)}
+			</strong>
+		</div>
+		<div class="stat-card">
+			<span class="stat-label">Disk</span>
+			<strong>
+				{formatBytes(agent.disk_used_bytes)} / {formatBytes(agent.disk_total_bytes)}
+			</strong>
+		</div>
+		<div class="stat-card">
+			<span class="stat-label">Uptime</span>
+			<strong>{formatDuration(agent.uptime_seconds)}</strong>
+		</div>
+	</div>
+
+	<section class="section-head">
+		<div>
+			<h2>Resource history</h2>
+			<p class="muted small">
+				Last seen {formatRelative(agent.last_seen_at)}{#if lastMetricsAt}· updated {formatRelative(
+						lastMetricsAt
+					)}{/if}
+			</p>
+		</div>
+		<button class="secondary small-btn" onclick={() => loadMetrics()} disabled={metricsLoading}>
+			{metricsLoading ? 'Refreshing…' : 'Refresh'}
+		</button>
+	</section>
+
+	{#if metricsError}
+		<p class="error">{metricsError}</p>
+	{/if}
+
+	<div class="histogram-grid">
+		<MetricChart title="CPU usage" subtitle="Last 60 minutes" samples={cpuSeries} unit="%" max={100} />
+		<MetricChart
+			title="Memory usage"
+			subtitle="Used of total"
+			samples={memorySeries}
+			unit="%"
+			max={100}
+		/>
+		<MetricChart
+			title="Disk usage"
+			subtitle="Used of total"
+			samples={diskSeries}
+			unit="%"
+			max={100}
+		/>
+	</div>
+
+	<div class="card">
+		<h3>Machine details</h3>
+		<div class="meta-grid">
+			<div>
+				<span class="meta-label">Machine ID</span>
+				<code>{agent.id}</code>
+			</div>
+			<div>
+				<span class="meta-label">Hostname</span>
+				<code>{agent.hostname}</code>
+			</div>
+			<div>
+				<span class="meta-label">Platform</span>
+				<code>{agent.os}/{agent.arch}</code>
+			</div>
+			<div>
+				<span class="meta-label">Agent version</span>
+				<code>{agent.agent_version ?? 'unknown'}</code>
+			</div>
+			<div>
+				<span class="meta-label">Last seen</span>
+				<span>{formatDateTime(agent.last_seen_at)}</span>
+			</div>
+			<div>
+				<span class="meta-label">Enrolled</span>
+				<span>{formatDateTime(agent.created_at)}</span>
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#if agent && terminalOpen}
+	<Terminal
+		projectId={projectId}
+		agentId={agent.id}
+		agentName={agent.name}
+		onclose={() => (terminalOpen = false)}
+	/>
+{/if}
+
+{#if agent && vncOpen}
+	<Vnc
+		projectId={projectId}
+		agentId={agent.id}
+		agentName={agent.name}
+		onclose={() => (vncOpen = false)}
+	/>
+{/if}
