@@ -17,7 +17,7 @@
 		type Agent
 	} from '#lib/state.svelte.js';
 
-	type InstallMode = 'system' | 'user' | 'foreground';
+	type InstallMode = 'system' | 'user' | 'transient';
 
 	type InstallTarget = {
 		target: string;
@@ -134,9 +134,9 @@
 			hint: 'No root; installs a user systemd/launchd service.'
 		},
 		{
-			value: 'foreground',
-			label: 'Foreground',
-			hint: 'No root or service; prints the command to run it.'
+			value: 'transient',
+			label: 'Transient',
+			hint: 'Test mode: no install or config; removed from the dashboard when stopped.'
 		}
 	];
 
@@ -278,8 +278,13 @@
 								{#if agent.agent_version}· v{agent.agent_version}{/if}
 							</p>
 						</div>
-						<span class="badge {agent.online ? 'badge-online' : ''}">
-							{agent.online ? 'online' : 'offline'}
+						<span class="badge-line">
+							<span class="badge {agent.online ? 'badge-online' : ''}">
+								{agent.online ? 'online' : 'offline'}
+							</span>
+							{#if agent.transient}
+								<span class="badge">transient</span>
+							{/if}
 						</span>
 					</div>
 
@@ -471,17 +476,18 @@
 						</button>
 						<span class="muted small">Token: {issuedToken.token}</span>
 					</div>
-					<details class="uninstall-details">
-						<summary>Uninstall command</summary>
-						<p class="muted small">
-							Remove the launcher, cached binaries, configuration, and service for the selected
-							run mode.
-						</p>
-						<pre class="command">{uninstallCommand}</pre>
-						<button type="button" class="secondary small-btn" onclick={() => copyText(uninstallCommand, 'Uninstall command')}>
-							Copy uninstall command
-						</button>
-					</details>
+					{#if selectedInstallMode !== 'transient'}
+						<details class="uninstall-details">
+							<summary>Uninstall command</summary>
+							<p class="muted small">
+								Remove the launcher, configuration, and service for the selected run mode.
+							</p>
+							<pre class="command">{uninstallCommand}</pre>
+							<button type="button" class="secondary small-btn" onclick={() => copyText(uninstallCommand, 'Uninstall command')}>
+								Copy uninstall command
+							</button>
+						</details>
+					{/if}
 				</div>
 			{/if}
 		</div>

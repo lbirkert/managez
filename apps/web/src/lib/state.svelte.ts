@@ -32,6 +32,7 @@ export type Agent = {
 	agent_version: string | null;
 	status: string;
 	online: boolean;
+	transient: boolean;
 	last_seen_at: string | null;
 	uptime_seconds: number | null;
 	cpu_percent: number | null;

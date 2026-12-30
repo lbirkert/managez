@@ -5,7 +5,7 @@
 #   # Remove a system install (run as root):
 #   curl -fsSL "$SERVER/api/agent/uninstall.sh" | sudo sh
 #
-#   # Remove a user/foreground install:
+#   # Remove a user install:
 #   curl -fsSL "$SERVER/api/agent/uninstall.sh" | sh
 #
 # Options:
@@ -17,12 +17,12 @@ MODE="auto"
 
 usage() {
 	cat <<'EOF'
-Stop and remove a mangez-agent installation (launcher, cached agents, config, and service).
+Stop and remove a mangez-agent installation (launcher, config, and service).
 
 Options:
   --mode MODE   Which installation to remove:
                   system  root service (systemd system unit or launchd daemon)
-                  user    non-root service or foreground install
+                  user    non-root service install
                   auto    system when run as root, otherwise user (default)
   -h, --help    Show this help
 
@@ -134,7 +134,7 @@ case "$OS_RAW" in
 esac
 
 # Stop any process that was started outside the service manager (for example
-# a foreground install in another terminal).
+# a user install in another terminal).
 pkill -x mangez-agent >/dev/null 2>&1 || true
 
 rm -f "$BIN_PATH"

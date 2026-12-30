@@ -3,14 +3,14 @@
 # Usage (from PowerShell or cmd):
 #   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://mangez.example.com/api/agent/install.ps1'))) -Server 'https://mangez.example.com' -Token 'TOKEN' -Target 'windows' -Mode 'system'"
 #
-# The installer tries to download a prebuilt agent binary first (server cache
-# or GitHub release). If none is available it builds the agent locally with
+# The installer tries to download a prebuilt agent binary first (server binary
+# endpoint or GitHub release). If none is available it builds the agent locally with
 # Rust (the binary is never uploaded to the server).
 param(
     [string]$Server = '',
     [string]$Token = '',
     [string]$Target = 'windows',
-    [ValidateSet('system', 'user', 'foreground')]
+    [ValidateSet('system', 'user', 'transient')]
     [string]$Mode = 'system',
     [string]$Name = '',
     [string]$VncTarget = '',
@@ -28,7 +28,8 @@ Options:
   -Token TOKEN       One-time enrollment token (required)
   -Target OS         Destination machine OS (windows); architecture is detected automatically
   -Mode MODE         system (default, Administrator, startup task),
-                     user (non-admin, logon task) or foreground
+                     user (non-admin, logon task) or transient (test run;
+                     no install or config, removed from dashboard on stop)
   -Name NAME         Optional friendly name for this machine
   -VncTarget ADDR    Local VNC server address (default: 127.0.0.1:5900)
   -Binary PATH       Use a local mangez-agent.exe instead of downloading/building
@@ -87,7 +88,6 @@ if ($Mode -eq 'system') {
     $configDir = Join-Path $env:APPDATA 'mangez'
 }
 $binDir = Join-Path $installRoot 'bin'
-$cacheDir = Join-Path $installRoot 'cache'
 $launcherCmd = Join-Path $binDir 'mangez-agent.cmd'
 $launcherPs1 = Join-Path $binDir 'mangez-launcher.ps1'
 $configPath = Join-Path $configDir 'agent.json'
@@ -179,10 +179,18 @@ try {
         }
     }
 
+    if ($Mode -eq 'transient') {
+        Write-Host 'Starting transient mangez-agent (no config or files are kept)...'
+        $transientArgs = @('transient', '--server', $Server, '--token', $Token)
+        if ($Name) { $transientArgs += @('--name', $Name) }
+        if ($VncTarget) { $transientArgs += @('--vnc-target', $VncTarget) }
+        & $tmpBin @transientArgs
+        $transientExit = $LASTEXITCODE
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $workDir
+        exit $transientExit
+    }
+
     New-Item -ItemType Directory -Force -Path $configDir | Out-Null
-    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
-    $cacheBin = Join-Path $cacheDir "mangez-agent-$fullTarget-$version.exe"
-    Copy-Item -Force $tmpBin $cacheBin
 
     Write-Host "Enrolling agent with $Server..."
     $enrollArgs = @('enroll', '--server', $Server, '--token', $Token, '--config', $configPath)
@@ -201,7 +209,6 @@ $ErrorActionPreference = 'Stop'
 $ServerUrl = __SERVER__
 $Target = __TARGET__
 $ConfigPath = __CONFIG__
-$CacheDir = __CACHE__
 $ReleaseBase = __RELEASE__
 $RepoUrl = __REPO__
 
@@ -210,9 +217,8 @@ if ($agentArgs.Count -eq 0) {
     $agentArgs = @('run', '--config', $ConfigPath)
 }
 
-if (-not (Test-Path $CacheDir)) {
-    New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
-}
+$CacheDir = Join-Path ([IO.Path]::GetTempPath()) ('mangez-agent-run-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 
 function Try-Download([string]$Url, [string]$Destination) {
     Remove-Item -Force -ErrorAction SilentlyContinue $Destination
@@ -301,18 +307,13 @@ if ($version) {
     }
     if (Test-Path $bin) {
         & $bin @agentArgs
-        exit $LASTEXITCODE
+        $code = $LASTEXITCODE
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $CacheDir
+        exit $code
     }
 }
 
-$cached = Get-ChildItem -Path $CacheDir -Filter "mangez-agent-$Target-*.exe" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($cached) {
-    Write-Warning "mangez-agent: using cached $($cached.Name) (could not fetch version $version)"
-    & $cached.FullName @agentArgs
-    exit $LASTEXITCODE
-}
-
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $CacheDir
 Write-Error "mangez-agent: failed to obtain agent $version for $Target from $ServerUrl"
 exit 1
 '@
@@ -321,7 +322,6 @@ $launcherContent = $launcherTemplate.
     Replace('__SERVER__', (PsQuote $Server)).
     Replace('__TARGET__', (PsQuote $fullTarget)).
     Replace('__CONFIG__', (PsQuote $configPath)).
-    Replace('__CACHE__', (PsQuote $cacheDir)).
     Replace('__RELEASE__', (PsQuote $releaseBase)).
     Replace('__REPO__', (PsQuote $repoUrl))
 
@@ -331,13 +331,6 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 $cmdContent = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0mangez-launcher.ps1`" %*`r`n"
 [IO.File]::WriteAllText($launcherCmd, $cmdContent, (New-Object System.Text.ASCIIEncoding))
-
-if ($Mode -eq 'foreground') {
-    Write-Host 'mangez-agent is installed and enrolled (foreground mode).'
-    Write-Host 'Starting mangez-agent; press Ctrl-C to stop.'
-    & $launcherPs1 run
-    exit $LASTEXITCODE
-}
 
 $taskCommand = "`"$launcherCmd`" run"
 if ($Mode -eq 'system') {

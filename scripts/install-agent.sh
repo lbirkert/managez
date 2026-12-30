@@ -10,18 +10,19 @@
 # installer detects the architecture itself. Windows machines use
 # /api/agent/install.ps1 instead.
 #
-# The installer tries to download a prebuilt agent binary first (server cache
-# or GitHub release). If none is available it builds the agent locally with
+# The installer tries to download a prebuilt agent binary first (server binary
+# endpoint or GitHub release). If none is available it builds the agent locally with
 # Rust (the binary is never uploaded to the server).
 #
 # Modes:
-#   system      Runs as root; installs a systemd service (Linux) or launchd daemon (macOS).
-#   user        Runs without root; installs a user systemd service or launchd agent.
-#   foreground  Runs without root or a service; starts the agent in the foreground.
+#   system     Runs as root; installs a systemd service (Linux) or launchd daemon (macOS).
+#   user       Runs without root; installs a user systemd service or launchd agent.
+#   transient  Runs without root or a service; keeps no config or files and is
+#              removed from the dashboard when stopped.
 #
 # The installed `mangez-agent` command is a small launcher script. On every
 # start it asks the server for the current agent version, downloads or builds
-# that matching binary (cached locally by version), and runs it.
+# that matching binary, and runs it. No build cache is kept.
 set -eu
 
 SERVER=""
@@ -48,7 +49,7 @@ Options:
   --mode MODE         How the agent runs:
                         system      root system service (systemd/launchd), default
                         user        non-root user service (systemd --user/LaunchAgent)
-                        foreground  non-root, no service; runs in the foreground
+                        transient   test run; no install/config, removed on stop
   --name NAME         Optional friendly name for this machine
   --vnc-target ADDR   Local VNC server address (default: 127.0.0.1:5900)
   --binary PATH       Use a local mangez-agent binary instead of downloading/building
@@ -118,9 +119,9 @@ if [ -z "$SERVER" ] || [ -z "$TOKEN" ] || [ -z "$TARGET" ]; then
 fi
 
 case "$MODE" in
-	system|user|foreground) ;;
+	system|user|transient) ;;
 	*)
-		echo "error: invalid --mode: $MODE (expected system, user or foreground)" >&2
+		echo "error: invalid --mode: $MODE (expected system, user or transient)" >&2
 		exit 2
 		;;
 esac
@@ -178,16 +179,18 @@ case "$MODE" in
 		fi
 		BIN_PATH="/usr/local/bin/mangez-agent"
 		CONFIG_PATH="/etc/mangez/agent.json"
-		CACHE_DIR="/var/cache/mangez-agent"
 		;;
-	user|foreground)
+	user)
 		if [ -z "${HOME:-}" ]; then
 			echo "error: HOME must be set for --mode $MODE" >&2
 			exit 1
 		fi
 		BIN_PATH="$HOME/.local/bin/mangez-agent"
 		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/mangez/agent.json"
-		CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mangez-agent"
+		;;
+	transient)
+		BIN_PATH=""
+		CONFIG_PATH=""
 		;;
 esac
 
@@ -199,7 +202,9 @@ cleanup() {
 		rm -f "$LAUNCHER_TMP"
 	fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 TMP_BIN="$WORK_DIR/mangez-agent"
 
@@ -286,18 +291,17 @@ fi
 
 chmod 0755 "$TMP_BIN"
 
-# Keep a copy in the versioned cache so the launcher can start immediately and
-# so offline restarts still have a binary available.
-if ! mkdir -p "$CACHE_DIR" 2>/dev/null; then
-	CACHE_DIR="${TMPDIR:-/tmp}/mangez-agent-$(id -u)"
-	mkdir -p "$CACHE_DIR"
-fi
-CACHE_BIN="$CACHE_DIR/mangez-agent-$FULL_TARGET-$VERSION"
-CACHE_TMP="$CACHE_DIR/.mangez-agent-$FULL_TARGET-$VERSION.$$"
-if cp "$TMP_BIN" "$CACHE_TMP" && chmod 0755 "$CACHE_TMP" && mv -f "$CACHE_TMP" "$CACHE_BIN"; then
-	:
-else
-	rm -f "$CACHE_TMP"
+if [ "$MODE" = "transient" ]; then
+	echo "Starting transient mangez-agent (no config or files are kept)..."
+	set -- transient --server "$SERVER" --token "$TOKEN"
+	if [ -n "$NAME" ]; then
+		set -- "$@" --name "$NAME"
+	fi
+	if [ -n "$VNC_TARGET" ]; then
+		set -- "$@" --vnc-target "$VNC_TARGET"
+	fi
+	"$TMP_BIN" "$@"
+	exit $?
 fi
 
 echo "Enrolling agent with ${SERVER}..."
@@ -317,19 +321,17 @@ sh_quote() {
 SERVER_Q=$(sh_quote "$SERVER")
 TARGET_Q=$(sh_quote "$FULL_TARGET")
 CONFIG_Q=$(sh_quote "$CONFIG_PATH")
-CACHE_Q=$(sh_quote "$CACHE_DIR")
 RELEASE_Q=$(sh_quote "$RELEASE_BASE_URL")
 REPO_Q=$(sh_quote "$REPO_URL")
 LAUNCHER_TMP="$(mktemp "${TMPDIR:-/tmp}/mangez-agent-launcher.XXXXXX")"
 cat >"$LAUNCHER_TMP" <<EOF
 #!/bin/sh
-# mangez-agent launcher: fetches/builds the server-matching agent on every start.
+# mangez-agent launcher: fetches/builds the server-matching agent on every start (no cache).
 set -eu
 
 SERVER_URL=$SERVER_Q
 TARGET=$TARGET_Q
 CONFIG_PATH=$CONFIG_Q
-CACHE_DIR=$CACHE_Q
 RELEASE_BASE_URL=$RELEASE_Q
 REPO_URL=$REPO_Q
 
@@ -337,10 +339,13 @@ if [ "\$#" -eq 0 ]; then
 	set -- run --config "\$CONFIG_PATH"
 fi
 
-if ! mkdir -p "\$CACHE_DIR" 2>/dev/null; then
-	CACHE_DIR="\${TMPDIR:-/tmp}/mangez-agent-\$(id -u)"
-	mkdir -p "\$CACHE_DIR"
-fi
+WORK_DIR="\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-agent-run.XXXXXX")"
+cleanup() {
+	rm -rf "\$WORK_DIR"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 http_text() {
 	if command -v curl >/dev/null 2>&1; then
@@ -364,59 +369,34 @@ http_file() {
 
 VERSION="\$(http_text "\$SERVER_URL/api/agent/version/\$TARGET" || true)"
 case "\$VERSION" in
-	''|*[!0-9A-Za-z._+-]*) VERSION="" ;;
+	''|*[!0-9A-Za-z._+-]*)
+		echo "mangez-agent: could not determine agent version from \$SERVER_URL" >&2
+		exit 1
+		;;
 esac
 
-if [ -n "\$VERSION" ]; then
-	BIN="\$CACHE_DIR/mangez-agent-\$TARGET-\$VERSION"
-	if [ ! -x "\$BIN" ]; then
-		TMP="\$CACHE_DIR/.mangez-agent-\$TARGET-\$VERSION.\$\$"
-		DOWNLOADED=0
-		if rm -f "\$TMP" && http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$TMP" && [ -s "\$TMP" ]; then
-			DOWNLOADED=1
-		elif rm -f "\$TMP" && [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$TMP" && [ -s "\$TMP" ]; then
-			DOWNLOADED=1
-		elif command -v cargo >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
-			SRC="\$CACHE_DIR/.src-\$TARGET-\$VERSION.\$\$"
-			rm -rf "\$SRC"
-			if GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch "v\$VERSION" "\$REPO_URL" "\$SRC" >/dev/null 2>&1 || {
-				rm -rf "\$SRC"
-				GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "\$REPO_URL" "\$SRC" >/dev/null 2>&1
-			}; then
-				if CARGO_TARGET_DIR="\$SRC/target" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent >/dev/null 2>&1; then
-					if [ -f "\$SRC/target/release/mangez-agent" ]; then
-						cp "\$SRC/target/release/mangez-agent" "\$TMP"
-						DOWNLOADED=1
-					fi
-				fi
-			fi
-			rm -rf "\$SRC"
+BIN="\$WORK_DIR/mangez-agent"
+if http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
+	:
+elif rm -f "\$BIN" && [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
+	:
+elif rm -f "\$BIN" && command -v cargo >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+	SRC="\$WORK_DIR/src"
+	if GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch "v\$VERSION" "\$REPO_URL" "\$SRC" >/dev/null 2>&1 || {
+		rm -rf "\$SRC"
+		GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "\$REPO_URL" "\$SRC" >/dev/null 2>&1
+	}; then
+		if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent >/dev/null 2>&1 && [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
+			cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
 		fi
-		if [ "\$DOWNLOADED" -eq 1 ]; then
-			chmod 0755 "\$TMP" 2>/dev/null || true
-			if ! mv -f "\$TMP" "\$BIN" 2>/dev/null; then
-				rm -f "\$TMP"
-			fi
-		else
-			rm -f "\$TMP"
-		fi
-	fi
-	if [ -x "\$BIN" ]; then
-		exec "\$BIN" "\$@"
 	fi
 fi
-
-# If the server is unreachable or the matching binary could not be fetched,
-# run a cached binary so the agent can keep retrying its connection.
-for candidate in "\$CACHE_DIR"/mangez-agent-"\$TARGET"-*; do
-	if [ -x "\$candidate" ]; then
-		echo "mangez-agent: using cached \$(basename "\$candidate") (could not fetch version \$VERSION)" >&2
-		exec "\$candidate" "\$@"
-	fi
-done
-
-echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET from \$SERVER_URL" >&2
-exit 1
+if [ ! -s "\$BIN" ]; then
+	echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
+	exit 1
+fi
+chmod 0755 "\$BIN"
+"\$BIN" "\$@"
 EOF
 mkdir -p "$(dirname "$BIN_PATH")"
 if command -v install >/dev/null 2>&1; then
@@ -427,14 +407,6 @@ else
 fi
 rm -f "$LAUNCHER_TMP"
 LAUNCHER_TMP=""
-
-if [ "$MODE" = "foreground" ]; then
-	cleanup
-	trap - EXIT INT TERM
-	echo "mangez-agent is installed and enrolled (foreground mode)."
-	echo "Starting mangez-agent; press Ctrl-C to stop."
-	exec "$BIN_PATH" run --config "$CONFIG_PATH"
-fi
 
 if [ "$HOST_OS" = "macos" ]; then
 	if [ "$MODE" = "system" ]; then

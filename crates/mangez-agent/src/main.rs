@@ -57,6 +57,21 @@ enum Command {
     },
     /// Connect to the server and send metrics heartbeats.
     Run,
+    /// Enroll without writing config and run transiently; removed when stopped.
+    Transient {
+        /// Base URL of the mangez server, e.g. https://mangez.example.com
+        #[arg(long)]
+        server: String,
+        /// One-time enrollment token from the mangez UI/API.
+        #[arg(long)]
+        token: String,
+        /// Optional friendly display name for this machine.
+        #[arg(long)]
+        name: Option<String>,
+        /// Local VNC server address used for browser VNC sessions.
+        #[arg(long, default_value = "127.0.0.1:5900")]
+        vnc_target: String,
+    },
     /// Show the local agent configuration summary.
     Status,
 }
@@ -74,6 +89,12 @@ async fn main() -> Result<()> {
             vnc_target,
         } => enroll(&server, &token, name.as_deref(), &vnc_target, &cli.config).await,
         Command::Run => run_agent(&cli.config).await,
+        Command::Transient {
+            server,
+            token,
+            name,
+            vnc_target,
+        } => run_transient(&server, &token, name.as_deref(), &vnc_target).await,
         Command::Status => {
             let config = AgentConfig::load(&cli.config)?;
             println!("config: {}", cli.config.display());
@@ -107,13 +128,13 @@ fn normalize_server_url(raw: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-async fn enroll(
+async fn enroll_remote(
     server: &str,
     token: &str,
     name: Option<&str>,
     vnc_target: &str,
-    config_path: &Path,
-) -> Result<()> {
+    transient: bool,
+) -> Result<(AgentConfig, String)> {
     let server_url = normalize_server_url(server)?;
     let token = token.trim();
     if token.is_empty() {
@@ -134,6 +155,7 @@ async fn enroll(
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
         agent_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        transient,
     };
 
     let client = reqwest::Client::builder()
@@ -162,11 +184,36 @@ async fn enroll(
         heartbeat_interval_seconds: enrolled.heartbeat_interval_seconds,
         vnc_target: vnc_target.trim().to_owned(),
     };
+    Ok((config, hostname))
+}
+
+async fn enroll(
+    server: &str,
+    token: &str,
+    name: Option<&str>,
+    vnc_target: &str,
+    config_path: &Path,
+) -> Result<()> {
+    let (config, hostname) = enroll_remote(server, token, name, vnc_target, false).await?;
     config.save(config_path)?;
 
-    println!("Enrolled {} as agent {}", hostname, enrolled.agent_id);
+    println!("Enrolled {} as agent {}", hostname, config.agent_id);
     println!("Config written to {}", config_path.display());
     Ok(())
+}
+
+async fn run_transient(
+    server: &str,
+    token: &str,
+    name: Option<&str>,
+    vnc_target: &str,
+) -> Result<()> {
+    let (config, hostname) = enroll_remote(server, token, name, vnc_target, true).await?;
+    println!(
+        "Enrolled {} transiently as agent {} (no configuration written)",
+        hostname, config.agent_id
+    );
+    run_agent_config(&config).await
 }
 
 #[derive(Debug)]
@@ -182,6 +229,10 @@ impl std::error::Error for RestartForUpdate {}
 
 async fn run_agent(config_path: &Path) -> Result<()> {
     let config = AgentConfig::load(config_path)?;
+    run_agent_config(&config).await
+}
+
+async fn run_agent_config(config: &AgentConfig) -> Result<()> {
     tracing::info!(
         server = %config.server_url,
         agent_id = %config.agent_id,
@@ -190,7 +241,7 @@ async fn run_agent(config_path: &Path) -> Result<()> {
     );
 
     tokio::select! {
-        result = run_loop(&config) => result,
+        result = run_loop(config) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
             Ok(())

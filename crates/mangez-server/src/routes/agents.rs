@@ -43,6 +43,14 @@ fn sanitize_field(raw: &str, fallback: &str, max_len: usize) -> String {
     }
 }
 
+fn is_transient_agent(agent: &agent::Model) -> bool {
+    agent
+        .metadata
+        .get("transient")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 fn clamp_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -51,7 +59,7 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-const INSTALL_MODES: [&str; 3] = ["system", "user", "foreground"];
+const INSTALL_MODES: [&str; 3] = ["system", "user", "transient"];
 
 fn powershell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -156,6 +164,7 @@ pub async fn list_agents(
             "os": a.os,
             "arch": a.arch,
             "agent_version": a.agent_version,
+            "transient": is_transient_agent(&a),
             "status": if online { "online" } else { "offline" },
             "online": online,
             "last_seen_at": a.last_seen_at,
@@ -418,7 +427,10 @@ pub async fn enroll(
         memory_total_bytes: Set(None),
         disk_used_bytes: Set(None),
         disk_total_bytes: Set(None),
-        metadata: Set(json!({ "protocol_version": AGENT_PROTOCOL_VERSION })),
+        metadata: Set(json!({
+            "protocol_version": AGENT_PROTOCOL_VERSION,
+            "transient": payload.transient,
+        })),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -592,10 +604,24 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
         .close_connection_sessions(agent_id, connection_id, "agent disconnected")
         .await;
     if was_current {
-        if let Err(err) = record_status(&state.db, agent_id, "offline").await {
-            tracing::warn!(%agent_id, error = %err, "failed to mark agent offline");
+        match agent::Entity::find_by_id(agent_id).one(&state.db).await {
+            Ok(Some(record)) if is_transient_agent(&record) => {
+                if let Err(err) = agent::Entity::delete_by_id(agent_id).exec(&state.db).await {
+                    tracing::warn!(%agent_id, error = %err, "failed to remove transient agent");
+                } else {
+                    tracing::info!(%agent_id, agent_name = %record.name, "transient agent disconnected and removed");
+                }
+            }
+            Ok(_) => {
+                if let Err(err) = record_status(&state.db, agent_id, "offline").await {
+                    tracing::warn!(%agent_id, error = %err, "failed to mark agent offline");
+                }
+                tracing::info!(%agent_id, "agent disconnected");
+            }
+            Err(err) => {
+                tracing::warn!(%agent_id, error = %err, "failed to inspect disconnected agent");
+            }
         }
-        tracing::info!(%agent_id, "agent disconnected");
     }
 }
 

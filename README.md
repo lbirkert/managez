@@ -18,9 +18,9 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
-- **One-line installer** — served at `/api/agent/install.sh` (Linux/macOS/BSD) and `/api/agent/install.ps1` (Windows); the script detects the machine architecture, tries to download a prebuilt agent (server cache, then GitHub release), and otherwise builds `mangez-agent` locally with Rust (binaries are never uploaded to the server). The server ships no prebuilt binaries by default; CI release bundles provide them. Supports three run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), and `foreground` (no service; runs directly). The UI lets you pick the OS target and run mode for every install command.
+- **One-line installer** — served at `/api/agent/install.sh` (Linux/macOS/BSD) and `/api/agent/install.ps1` (Windows); the script detects the machine architecture, tries to download a prebuilt agent (server binary endpoint, then GitHub release), and otherwise builds `mangez-agent` locally with Rust (binaries are never uploaded to the server). The server ships no prebuilt binaries by default; CI release bundles provide them. Supports three run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), and `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard). The UI lets you pick the OS target and run mode for every install command.
 - **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install or uninstall command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), a machine detail page with CPU/RAM/disk histograms, console/VNC shortcuts, shutdown/reboot actions, and machine removal. The UI auto-refreshes every 5 seconds.
-- **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads that version into a local cache (or builds it locally if none is available), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
+- **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **VNC console over the agent tunnel** — browser noVNC session relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). Supports VNC password prompts and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
@@ -82,7 +82,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
 ```
 
 - **Server**: `crates/mangez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
-- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
+- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `transient`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
 - **Core**: `crates/mangez-core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
 - **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
@@ -105,7 +105,7 @@ docker compose up --build
 3. Pick the **target machine** OS (**Linux**, **macOS**, **Windows**, or **BSD**) and the **run mode**, copy the command, and run it on that machine. The target OS is explicit and is never inferred from the browser; the installer detects the machine architecture itself:
    - `system` — root/admin install; systemd system service on Linux, LaunchDaemon on macOS, or SYSTEM startup task on Windows.
    - `user` — non-root install; systemd `--user` service, macOS LaunchAgent, or Windows logon task. On Linux you may need `loginctl enable-linger $USER` to survive logout.
-   - `foreground` — non-root install/enroll without a service; runs the agent directly in the foreground.
+   - `transient` — test mode; no install, package, or config is written. The downloaded/built binary lives only for the run and is discarded on exit, and the machine disappears from the dashboard when the agent stops.
 
    Example:
 
@@ -117,7 +117,7 @@ docker compose up --build
 
    On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-Target windows -Mode ...`).
 
-4. The installer tries the server binary cache and the GitHub release, falls back to building `mangez-agent` locally with Rust if neither has a binary, enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`/`foreground`, ProgramData/AppData on Windows), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version into its cache.
+4. The installer tries the server binary endpoint and the GitHub release, falls back to building `mangez-agent` locally with Rust if neither has a binary, enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; `transient` writes no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version with no local binary cache.
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Open a machine's page from the sidebar tree for resource histograms, **Terminal**/**VNC**, and shutdown/reboot controls. VNC connects to a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`). Each install box also includes a ready-to-copy uninstall command (`uninstall-agent.sh` / `uninstall-agent.ps1`).
 6. Use **Project settings** (first sidebar item) to rename/delete a project, **Members** to invite people and manage roles, and click your Gravatar/name in the sidebar footer for **User settings** (profile, password, active sessions).
 
@@ -132,9 +132,11 @@ With [just](https://github.com/casey/just) installed:
 ```bash
 cp .env.example .env
 # create the database and set DATABASE_URL
-just dev             # runs API on :8080 and web on :5173 (proxies /api + WebSockets)
+just dev             # builds the agent fresh, runs API on :8080 and web on :5173
 just build           # builds the Rust workspace and the web app
 ```
+
+`just dev` rebuilds `mangez-agent` and stages that single binary in a temporary `AGENT_BINARY_DIR` for the duration of the dev run only (cleaned up on exit), so installs from the local API always test the current agent code with no cached build artifacts. Nothing is staged by `just build` or Docker.
 
 In local development leave `PUBLIC_API_URL` empty so the browser calls the web origin and Vite proxies `/api` (including WebSocket terminal traffic) to `http://127.0.0.1:8080`. Override the target with `API_PROXY_TARGET` if the API runs elsewhere.
 
@@ -166,7 +168,7 @@ cargo build -p mangez-agent
 # install using the local binary instead of downloading/building:
 curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
   --server http://localhost:8080 --token '<token>' \
-  --target linux --mode foreground --binary target/debug/mangez-agent
+  --target linux --mode transient --binary target/debug/mangez-agent
 ```
 
 CI releases provide prebuilt `mangez-agent-<os>-<arch>` binaries (including `.exe` for Windows) under `https://github.com/lbirkert/mangez/releases/download/v<version>/`. You can also place a binary in `AGENT_BINARY_DIR` (default `agent-bin`) as `mangez-agent-<os>-<arch>` to serve it from `/api/agent/download/...`.

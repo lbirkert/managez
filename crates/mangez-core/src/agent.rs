@@ -21,6 +21,9 @@ pub struct EnrollmentRequest {
     pub arch: String,
     #[serde(default)]
     pub agent_version: Option<String>,
+    /// Transient agents are removed from the dashboard when they disconnect.
+    #[serde(default)]
+    pub transient: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
