@@ -633,7 +633,7 @@ body.resizing-sidebar {
 
 .agent-row {
 	display: grid;
-	grid-template-columns: minmax(190px, 1.1fr) minmax(280px, 1.7fr) auto;
+	grid-template-columns: minmax(190px, 1.1fr) minmax(220px, 1.15fr) auto;
 	align-items: center;
 	gap: 1rem;
 	padding: 0.75rem 1rem;
@@ -682,8 +682,8 @@ body.resizing-sidebar {
 }
 
 .agent-row .metrics {
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 0.75rem;
+	grid-template-columns: 1fr;
+	gap: 0.35rem;
 }
 
 .agent-row .agent-actions {
