@@ -26,7 +26,7 @@ Implemented in the current scaffold:
 - **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. The sidebar footer shows the signed-in user with a Gravatar (entropy fallback to initials); clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
 - **Dashboard UX** — Proxmox VE/PDM-inspired sidebar shell with project selector, clickable machine list, overview cards, monochrome high-contrast theme, and a circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events.
-- **SvelteKit 3 + Svelte 5 frontend** and a Docker Compose stack for PostgreSQL, API, and web UI.
+- **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx, and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
 - **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
 
@@ -86,7 +86,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
 - **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
 - **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
-- **Web**: `apps/web` — SvelteKit 3 / Svelte 5 UI with a shared monochrome design system in `apps/web/src/theme.css`
+- **Web**: `apps/web` — SvelteKit 3 / Svelte 5 static UI (adapter-static; output in `apps/web/build` with gzip/brotli assets) with a shared monochrome design system in `apps/web/src/theme.css`
 - **Installer**: `scripts/install-agent.sh` — served by the API and embedded in the server binary
 
 ## Quick start (Docker Compose)
@@ -118,7 +118,7 @@ docker compose up --build
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** to open a shell or **VNC** to open the noVNC console for a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`).
 6. Use **Project settings** (first sidebar item) to rename/delete a project, **Members** to invite people and manage roles, and click your Gravatar/name in the sidebar footer for **User settings** (profile, password, active sessions).
 
-For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. Use HTTPS in production; agent traffic carries the agent token.
+For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. `PUBLIC_URL` is read by the API at runtime; `PUBLIC_API_URL` is baked into the static frontend at build time (Docker Compose passes it as the `PUBLIC_API_URL` build arg, defaulting to `http://localhost:8080`). Rebuild the web image if the browser-facing API URL changes. Use HTTPS in production; agent traffic carries the agent token.
 
 ## Local development
 
@@ -134,6 +134,15 @@ just build           # builds the Rust workspace and the web app
 ```
 
 In local development leave `PUBLIC_API_URL` empty so the browser calls the web origin and Vite proxies `/api` (including WebSocket terminal traffic) to `http://127.0.0.1:8080`. Override the target with `API_PROXY_TARGET` if the API runs elsewhere.
+
+The production frontend is a static site: `npm run build` emits `apps/web/build` (`index.html`, `200.html`, hashed `_app/immutable/*` assets, and precompressed `.gz`/`.br` files). Set `PUBLIC_API_URL` at build time when the static site is served from a different origin than the API:
+
+```bash
+cd apps/web
+PUBLIC_API_URL=https://api.example.com npm run build
+```
+
+Serve `apps/web/build` with any static host (the Docker image uses nginx with SPA fallback and caching; see `docker/web.nginx.conf`). Leave `PUBLIC_API_URL` empty when the site and API share an origin through a reverse proxy.
 
 Without `just`:
 

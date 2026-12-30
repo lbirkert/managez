@@ -35,12 +35,10 @@ services:
     build:
       context: .
       dockerfile: docker/web.Dockerfile
-    environment:
-      PUBLIC_API_URL: http://localhost:8080
-      HOST: 0.0.0.0
-      PORT: "3000"
+      args:
+        PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
     ports:
-      - "3000:3000"
+      - "3000:80"
     depends_on:
       - api
 

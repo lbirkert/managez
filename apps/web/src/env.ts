@@ -3,7 +3,7 @@ import { defineEnvVars } from '@sveltejs/kit/env';
 export const variables = defineEnvVars({
 	PUBLIC_API_URL: {
 		public: true,
-		static: false,
+		static: true,
 		schema: (value) => (value ?? '').replace(/\/$/, '')
 	}
 });

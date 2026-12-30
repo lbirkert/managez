@@ -6,18 +6,15 @@ COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 
 COPY apps/web ./
+
+# Static site: PUBLIC_API_URL is baked into the build output.
+ARG PUBLIC_API_URL=
+ENV PUBLIC_API_URL=$PUBLIC_API_URL
 RUN npm run build
 
-FROM node:22-alpine AS runtime
+FROM nginx:1.27-alpine AS runtime
 
-WORKDIR /app
-ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3000
+COPY docker/web.nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/build /usr/share/nginx/html
 
-COPY --from=builder /app/build ./build
-
-USER node
-EXPOSE 3000
-
-CMD ["node", "build"]
+EXPOSE 80
