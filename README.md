@@ -74,12 +74,12 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
                                   (implemented: metrics, shell terminal; future: VNC, control, Docker)
 ```
 
-- **Server**: `crates/server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
-- **Agent**: `crates/agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
-- **Core**: `crates/core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
-- **Providers**: `crates/providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
-- **Database**: `crates/db` + `crates/migration` — SeaORM entities and PostgreSQL migrations
-- **Auth**: `crates/auth` — Argon2id, opaque/session token hashing, email normalization
+- **Server**: `crates/mangez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
+- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
+- **Core**: `crates/mangez-core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
+- **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
+- **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
+- **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
 - **Web**: `apps/web` — SvelteKit 3 / Svelte 5 UI
 - **Installer**: `scripts/install-agent.sh` — served by the API and embedded in the server binary
 
