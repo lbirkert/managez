@@ -167,16 +167,10 @@ impl VncProvisioner {
         password: Option<&str>,
     ) -> Result<(), String> {
         if endpoint.port != 5900 {
-            return Err(
-                "automatic macOS Screen Sharing listens on port 5900; set vnc_target to 127.0.0.1:5900"
-                    .to_owned(),
-            );
+            return Err("macOS Screen Sharing needs port 5900".to_owned());
         }
         if !is_root().await {
-            return Err(
-                "enabling macOS Screen Sharing requires the agent to run as root (system mode)"
-                    .to_owned(),
-            );
+            return Err("macOS Screen Sharing requires root (system/transient-root)".to_owned());
         }
         let _ = run_command(
             "launchctl",
@@ -186,7 +180,7 @@ impl VncProvisioner {
         .await;
         let plist = "/System/Library/LaunchDaemons/com.apple.screensharing.plist";
         if !Path::new(plist).exists() {
-            return Err(format!("macOS Screen Sharing service not found at {plist}"));
+            return Err("macOS Screen Sharing service not found".to_owned());
         }
         if run_command("launchctl", &["bootstrap", "system", plist], 20)
             .await

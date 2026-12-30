@@ -72,7 +72,7 @@ impl VncManager {
                 Err(reason) => {
                     let _ = outbound.send(AgentToServer::VncClosed {
                         session_id,
-                        reason: Some(reason),
+                        reason: Some(bounded_reason(&reason)),
                     });
                     return;
                 }
@@ -110,7 +110,10 @@ impl VncManager {
                     }
                 }
             };
-            let _ = outbound.send(AgentToServer::VncClosed { session_id, reason });
+            let _ = outbound.send(AgentToServer::VncClosed {
+                session_id,
+                reason: reason.map(|reason| bounded_reason(&reason)),
+            });
         });
 
         Ok(())
@@ -137,6 +140,28 @@ impl VncManager {
     }
 }
 
+/// WebSocket close frames allow 123 bytes of reason; keep headroom so the
+/// server never has to truncate (and lose the actionable tail).
+fn bounded_reason(reason: &str) -> String {
+    const MAX: usize = 116;
+    if reason.len() <= MAX {
+        return reason.to_owned();
+    }
+    let mut end = MAX - 3;
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &reason[..end])
+}
+
+fn connect_error(err: &std::io::Error) -> String {
+    match err.kind() {
+        std::io::ErrorKind::ConnectionRefused => "connection refused".to_owned(),
+        std::io::ErrorKind::TimedOut => "connection timed out".to_owned(),
+        _ => err.to_string(),
+    }
+}
+
 async fn connect_stream(
     target: &str,
     auto_provision: bool,
@@ -146,43 +171,35 @@ async fn connect_stream(
     let first_error =
         match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(target)).await {
             Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(err)) => err.to_string(),
+            Ok(Err(err)) => connect_error(&err),
             Err(_) => "connection timed out".to_owned(),
         };
 
+    let unreachable = format!("VNC {target}: {first_error}");
     if !auto_provision {
-        return Err(format!(
-            "failed to connect to VNC server {target}: {first_error}"
-        ));
+        return Err(unreachable);
     }
     let Some(endpoint) = VncEndpoint::parse(target) else {
-        return Err(format!(
-            "failed to connect to VNC server {target}: {first_error}"
-        ));
+        return Err(unreachable);
     };
     if !endpoint.is_loopback() {
-        return Err(format!(
-            "failed to connect to VNC server {target}: {first_error}"
-        ));
+        return Err(unreachable);
     }
 
     {
         let mut guard = provisioner.lock().await;
         if let Err(err) = guard.ensure(target, password).await {
-            return Err(format!(
-                "failed to connect to VNC server {target}: {first_error}; automatic VNC setup failed: {err}"
-            ));
+            return Err(format!("{unreachable}; auto-setup: {err}"));
         }
     }
 
     match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(err)) => Err(format!(
-            "failed to connect to VNC server {target}: {err} (automatic VNC setup did not leave a listener)"
+            "{}; auto-setup left no listener",
+            format!("VNC {target}: {}", connect_error(&err))
         )),
-        Err(_) => Err(format!(
-            "failed to connect to VNC server {target}: connection timed out after setup"
-        )),
+        Err(_) => Err(format!("VNC {target}: timed out after auto-setup")),
     }
 }
 

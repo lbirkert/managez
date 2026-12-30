@@ -878,6 +878,7 @@ body.resizing-sidebar {
 
 .vnc-auth {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-end;
 	gap: 0.6rem;
 	padding: 0.65rem 0.85rem;
@@ -892,6 +893,11 @@ body.resizing-sidebar {
 
 .vnc-auth button {
 	min-height: 32px;
+}
+
+.vnc-auth-hint {
+	flex-basis: 100%;
+	margin: 0;
 }
 
 .target-picker-hint {

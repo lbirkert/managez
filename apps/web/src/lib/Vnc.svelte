@@ -15,7 +15,9 @@
 	let container: HTMLDivElement;
 	let status = $state('connecting');
 	let error = $state('');
+	let needUsername = $state(false);
 	let needPassword = $state(false);
+	let username = $state('');
 	let password = $state('');
 
 	let rfb: RFB | undefined;
@@ -30,10 +32,14 @@
 		return url.toString();
 	}
 
-	function sendPassword(event: SubmitEvent) {
+	function submitCredentials(event: SubmitEvent) {
 		event.preventDefault();
 		if (!rfb) return;
-		rfb.sendCredentials({ password });
+		const credentials: { username?: string; password?: string } = {};
+		if (needUsername) credentials.username = username;
+		if (needPassword) credentials.password = password;
+		rfb.sendCredentials(credentials);
+		needUsername = false;
 		needPassword = false;
 		password = '';
 		status = 'authenticating';
@@ -59,14 +65,18 @@
 					if (disposed) return;
 					status = 'connected';
 					error = '';
+					needUsername = false;
 					needPassword = false;
 					client.focus();
 				});
 
-				client.addEventListener('credentialsrequired', () => {
+				client.addEventListener('credentialsrequired', (event) => {
 					if (disposed) return;
+					const detail = (event as CustomEvent<{ types?: string[] }>).detail;
+					const types = detail?.types ?? ['password'];
 					status = 'authentication required';
-					needPassword = true;
+					needUsername = types.includes('username');
+					needPassword = types.includes('password');
 					error = '';
 				});
 
@@ -80,6 +90,8 @@
 
 				ws.addEventListener('close', (event) => {
 					if (disposed) return;
+					rfb = undefined;
+					socket = undefined;
 					if (!error) {
 						const reason = event.reason ? `: ${event.reason}` : '';
 						error = `Connection closed (code ${event.code}${reason})`;
@@ -101,7 +113,9 @@
 
 		return () => {
 			disposed = true;
-			rfb?.disconnect();
+			if (socket && socket.readyState === WebSocket.OPEN) {
+				rfb?.disconnect();
+			}
 			rfb = undefined;
 			socket?.close();
 			socket = undefined;
@@ -123,12 +137,30 @@
 				<button class="btn btn-secondary btn-sm" onclick={onclose}>Close</button>
 			</div>
 		</header>
-		{#if needPassword}
-			<form class="vnc-auth" onsubmit={sendPassword}>
-				<label>
-					VNC password
-					<input type="password" bind:value={password} autocomplete="off" />
-				</label>
+		{#if needUsername || needPassword}
+			<form class="vnc-auth" onsubmit={submitCredentials}>
+				{#if needUsername}
+					<label>
+						Username
+						<input
+							type="text"
+							bind:value={username}
+							autocomplete="username"
+							required
+						/>
+					</label>
+				{/if}
+				{#if needPassword}
+					<label>
+						{needUsername ? 'Password' : 'VNC password'}
+						<input type="password" bind:value={password} autocomplete="off" required />
+					</label>
+				{/if}
+				{#if needUsername}
+					<p class="muted small vnc-auth-hint">
+						macOS Screen Sharing expects your macOS account username and password.
+					</p>
+				{/if}
 				<button type="submit">Connect</button>
 			</form>
 		{/if}
