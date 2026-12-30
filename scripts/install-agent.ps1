@@ -10,12 +10,13 @@ param(
     [string]$Server = '',
     [string]$Token = '',
     [string]$Target = 'windows',
-    [ValidateSet('system', 'user', 'transient')]
+    [ValidateSet('system', 'user', 'transient', 'transient-root')]
     [string]$Mode = 'system',
     [string]$Name = '',
     [string]$VncTarget = '',
     [string]$Binary = '',
     [string]$BinaryUrl = '',
+    [string]$SourceDir = '',
     [switch]$Help
 )
 
@@ -28,12 +29,14 @@ Options:
   -Token TOKEN       One-time enrollment token (required)
   -Target OS         Destination machine OS (windows); architecture is detected automatically
   -Mode MODE         system (default, Administrator, startup task),
-                     user (non-admin, logon task) or transient (test run;
-                     no install or config, removed from dashboard on stop)
+                     user (non-admin, logon task), transient (test run;
+                     no install or config, removed on stop) or transient-root
+                     (transient as Administrator)
   -Name NAME         Optional friendly name for this machine
   -VncTarget ADDR    Local VNC server address (default: 127.0.0.1:5900)
   -Binary PATH       Use a local mangez-agent.exe instead of downloading/building
   -BinaryUrl URL     Download the binary from a custom URL
+  -SourceDir PATH    Build locally from a mangez git checkout (fresh, no cache)
 '@
     exit 0
 }
@@ -61,8 +64,8 @@ if ([string]::IsNullOrWhiteSpace($Server) -or [string]::IsNullOrWhiteSpace($Toke
 if ($Target -ne 'windows') {
     Fail "invalid -Target: $Target (expected windows)"
 }
-if ($Mode -eq 'system' -and -not (Test-IsAdmin)) {
-    Fail '-Mode system must run from an Administrator PowerShell'
+if (($Mode -eq 'system' -or $Mode -eq 'transient-root') -and -not (Test-IsAdmin)) {
+    Fail "-Mode $Mode must run from an Administrator PowerShell"
 }
 $Server = $Server.TrimEnd('/')
 
@@ -134,7 +137,24 @@ try {
         }
     } else {
         $downloaded = $false
-        if (Try-Download "$Server/api/agent/download/mangez-agent-$fullTarget?version=$version" $tmpBin) {
+        if ($SourceDir -and (Test-Path (Join-Path $SourceDir 'Cargo.toml'))) {
+            $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+            if ($cargo) {
+                Write-Host "Building mangez-agent from local source $SourceDir (fresh, no cache)..."
+                $buildTarget = Join-Path $workDir 'cargo-target'
+                $env:CARGO_TARGET_DIR = $buildTarget
+                try {
+                    & cargo build --quiet --release --manifest-path (Join-Path $SourceDir 'Cargo.toml') -p mangez-agent
+                    $built = Join-Path $buildTarget 'release\mangez-agent.exe'
+                    if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
+                        Copy-Item -Force $built $tmpBin
+                        $downloaded = $true
+                    }
+                } catch {
+                }
+            }
+        }
+        if (-not $downloaded -and (Try-Download "$Server/api/agent/download/mangez-agent-$fullTarget?version=$version" $tmpBin)) {
             Write-Host "Downloaded mangez-agent $version ($fullTarget) from server."
             $downloaded = $true
         } elseif (-not [string]::IsNullOrWhiteSpace($releaseBase)) {
@@ -179,7 +199,7 @@ try {
         }
     }
 
-    if ($Mode -eq 'transient') {
+    if ($Mode -eq 'transient' -or $Mode -eq 'transient-root') {
         Write-Host 'Starting transient mangez-agent (no config or files are kept)...'
         $transientArgs = @('transient', '--server', $Server, '--token', $Token)
         if ($Name) { $transientArgs += @('--name', $Name) }
@@ -211,6 +231,7 @@ $Target = __TARGET__
 $ConfigPath = __CONFIG__
 $ReleaseBase = __RELEASE__
 $RepoUrl = __REPO__
+$SourceDir = __SOURCE__
 
 $agentArgs = $args
 if ($agentArgs.Count -eq 0) {
@@ -244,6 +265,21 @@ if ($version -notmatch '^[0-9A-Za-z._+-]+$') {
 
 if ($version) {
     $bin = Join-Path $CacheDir "mangez-agent-$Target-$version.exe"
+    if ($SourceDir -and (Test-Path (Join-Path $SourceDir 'Cargo.toml'))) {
+        $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+        if ($cargo) {
+            $buildTarget = Join-Path $CacheDir 'cargo-target'
+            $env:CARGO_TARGET_DIR = $buildTarget
+            try {
+                & cargo build --quiet --release --manifest-path (Join-Path $SourceDir 'Cargo.toml') -p mangez-agent 2>$null
+                $built = Join-Path $buildTarget 'release\mangez-agent.exe'
+                if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
+                    Copy-Item -Force $built $bin
+                }
+            } catch {
+            }
+        }
+    }
     if (-not (Test-Path $bin)) {
         $tmp = Join-Path $CacheDir (".mangez-agent-$Target-$version." + $PID + ".exe")
         $downloaded = $false
@@ -323,7 +359,8 @@ $launcherContent = $launcherTemplate.
     Replace('__TARGET__', (PsQuote $fullTarget)).
     Replace('__CONFIG__', (PsQuote $configPath)).
     Replace('__RELEASE__', (PsQuote $releaseBase)).
-    Replace('__REPO__', (PsQuote $repoUrl))
+    Replace('__REPO__', (PsQuote $repoUrl)).
+    Replace('__SOURCE__', (PsQuote $SourceDir))
 
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

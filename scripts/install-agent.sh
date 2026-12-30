@@ -33,6 +33,7 @@ BINARY_URL=""
 TARGET=""
 MODE="system"
 VNC_TARGET=""
+SOURCE_DIR=""
 REPO_URL="${MANGEZ_REPO_URL:-https://github.com/lbirkert/mangez.git}"
 RELEASE_BASE_URL="${MANGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/mangez/releases/download}"
 VERSION=""
@@ -47,13 +48,15 @@ Options:
   --target OS         Destination machine OS (required: linux, macos or bsd).
                       The machine architecture is detected automatically.
   --mode MODE         How the agent runs:
-                        system      root system service (systemd/launchd), default
-                        user        non-root user service (systemd --user/LaunchAgent)
-                        transient   test run; no install/config, removed on stop
+                        system          root system service (systemd/launchd), default
+                        user            non-root user service (systemd --user/LaunchAgent)
+                        transient       test run; no install/config, removed on stop
+                        transient-root  like transient, but runs as root (sudo)
   --name NAME         Optional friendly name for this machine
   --vnc-target ADDR   Local VNC server address (default: 127.0.0.1:5900)
   --binary PATH       Use a local mangez-agent binary instead of downloading/building
   --binary-url URL    Download the binary from a custom URL
+  --source-dir PATH   Build locally from a mangez git checkout (fresh, no cache)
   -h, --help          Show this help
 EOF
 }
@@ -100,6 +103,11 @@ while [ $# -gt 0 ]; do
 			BINARY_URL="$2"
 			shift 2
 			;;
+		--source-dir)
+			[ $# -ge 2 ] || { echo "error: --source-dir needs a value" >&2; exit 2; }
+			SOURCE_DIR="$2"
+			shift 2
+			;;
 		-h|--help)
 			usage
 			exit 0
@@ -119,9 +127,9 @@ if [ -z "$SERVER" ] || [ -z "$TOKEN" ] || [ -z "$TARGET" ]; then
 fi
 
 case "$MODE" in
-	system|user|transient) ;;
+	system|user|transient|transient-root) ;;
 	*)
-		echo "error: invalid --mode: $MODE (expected system, user or transient)" >&2
+		echo "error: invalid --mode: $MODE (expected system, user, transient or transient-root)" >&2
 		exit 2
 		;;
 esac
@@ -188,6 +196,14 @@ case "$MODE" in
 		BIN_PATH="$HOME/.local/bin/mangez-agent"
 		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/mangez/agent.json"
 		;;
+	transient-root)
+		if [ "$(id -u)" -ne 0 ]; then
+			echo "error: --mode transient-root must run as root (use sudo)" >&2
+			exit 1
+		fi
+		BIN_PATH=""
+		CONFIG_PATH=""
+		;;
 	transient)
 		BIN_PATH=""
 		CONFIG_PATH=""
@@ -245,6 +261,25 @@ try_download() {
 	return 1
 }
 
+build_local_checkout() {
+	if ! command -v cargo >/dev/null 2>&1; then
+		echo "warning: cargo not found, cannot build agent from $SOURCE_DIR" >&2
+		return 1
+	fi
+	echo "Building mangez-agent from local source $SOURCE_DIR (fresh, no cache)..." >&2
+	CARGO_TARGET_DIR="$WORK_DIR/cargo-target"
+	export CARGO_TARGET_DIR
+	if ! cargo build --quiet --release --manifest-path "$SOURCE_DIR/Cargo.toml" -p mangez-agent; then
+		return 1
+	fi
+	BUILT="$CARGO_TARGET_DIR/release/mangez-agent"
+	if [ ! -f "$BUILT" ]; then
+		echo "error: cargo build did not produce $BUILT" >&2
+		return 1
+	fi
+	cp "$BUILT" "$TMP_BIN"
+}
+
 build_from_source() {
 	echo "No prebuilt mangez-agent for $FULL_TARGET v$VERSION; building locally with Rust..." >&2
 	if ! command -v cargo >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
@@ -280,18 +315,26 @@ elif [ -n "$BINARY_URL" ]; then
 		exit 1
 	fi
 else
-	if try_download "$SERVER/api/agent/download/mangez-agent-$FULL_TARGET?version=$VERSION"; then
-		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from server."
-	elif [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
-		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
-	else
-		build_from_source
+	built_from_checkout=0
+	if [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/Cargo.toml" ]; then
+		if build_local_checkout; then
+			built_from_checkout=1
+		fi
+	fi
+	if [ "$built_from_checkout" -eq 0 ]; then
+		if try_download "$SERVER/api/agent/download/mangez-agent-$FULL_TARGET?version=$VERSION"; then
+			echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from server."
+		elif [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
+			echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
+		else
+			build_from_source
+		fi
 	fi
 fi
 
 chmod 0755 "$TMP_BIN"
 
-if [ "$MODE" = "transient" ]; then
+if [ "$MODE" = "transient" ] || [ "$MODE" = "transient-root" ]; then
 	echo "Starting transient mangez-agent (no config or files are kept)..."
 	set -- transient --server "$SERVER" --token "$TOKEN"
 	if [ -n "$NAME" ]; then
@@ -323,6 +366,7 @@ TARGET_Q=$(sh_quote "$FULL_TARGET")
 CONFIG_Q=$(sh_quote "$CONFIG_PATH")
 RELEASE_Q=$(sh_quote "$RELEASE_BASE_URL")
 REPO_Q=$(sh_quote "$REPO_URL")
+SOURCE_Q=$(sh_quote "$SOURCE_DIR")
 LAUNCHER_TMP="$(mktemp "${TMPDIR:-/tmp}/mangez-agent-launcher.XXXXXX")"
 cat >"$LAUNCHER_TMP" <<EOF
 #!/bin/sh
@@ -334,6 +378,7 @@ TARGET=$TARGET_Q
 CONFIG_PATH=$CONFIG_Q
 RELEASE_BASE_URL=$RELEASE_Q
 REPO_URL=$REPO_Q
+SOURCE_DIR=$SOURCE_Q
 
 if [ "\$#" -eq 0 ]; then
 	set -- run --config "\$CONFIG_PATH"
@@ -376,7 +421,9 @@ case "\$VERSION" in
 esac
 
 BIN="\$WORK_DIR/mangez-agent"
-if http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
+if [ -n "\$SOURCE_DIR" ] && [ -f "\$SOURCE_DIR/Cargo.toml" ] && command -v cargo >/dev/null 2>&1 && CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SOURCE_DIR/Cargo.toml" -p mangez-agent >/dev/null 2>&1 && [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
+	cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
+elif http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
 	:
 elif rm -f "\$BIN" && [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
 	:

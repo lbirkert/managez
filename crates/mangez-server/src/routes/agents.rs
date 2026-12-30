@@ -59,7 +59,7 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-const INSTALL_MODES: [&str; 3] = ["system", "user", "transient"];
+const INSTALL_MODES: [&str; 4] = ["system", "user", "transient", "transient-root"];
 
 fn powershell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -71,6 +71,7 @@ fn build_install_command(
     name: Option<&str>,
     target: &str,
     mode: &str,
+    source_dir: Option<&str>,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let mut command = if target == "windows" {
@@ -88,17 +89,30 @@ fn build_install_command(
             command.push_str(&suffix);
             command.push('"');
         }
+        if let Some(source_dir) = source_dir {
+            let suffix = format!(" -SourceDir {}", powershell_single_quote(source_dir));
+            command.truncate(command.len() - 1);
+            command.push_str(&suffix);
+            command.push('"');
+        }
         command
     } else {
         let qbase = shell_single_quote(base);
         let qtoken = shell_single_quote(token);
         let qtarget = shell_single_quote(target);
-        let shell = if mode == "system" { "sudo sh" } else { "sh" };
+        let shell = if matches!(mode, "system" | "transient-root") {
+            "sudo sh"
+        } else {
+            "sh"
+        };
         let mut command = format!(
             "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --server {qbase} --token {qtoken} --target {qtarget} --mode {mode}"
         );
         if let Some(name) = name {
             command.push_str(&format!(" --name {}", shell_single_quote(name)));
+        }
+        if let Some(source_dir) = source_dir {
+            command.push_str(&format!(" --source-dir {}", shell_single_quote(source_dir)));
         }
         command
     };
@@ -263,6 +277,11 @@ pub async fn create_enrollment_token(
                         name.as_deref(),
                         target,
                         mode,
+                        state
+                            .config
+                            .dev_agent_source_dir
+                            .as_deref()
+                            .and_then(|path| path.to_str()),
                     )),
                 )
             }));
@@ -282,6 +301,11 @@ pub async fn create_enrollment_token(
             name.as_deref(),
             target,
             "system",
+            state
+                .config
+                .dev_agent_source_dir
+                .as_deref()
+                .and_then(|path| path.to_str()),
         )
     });
 

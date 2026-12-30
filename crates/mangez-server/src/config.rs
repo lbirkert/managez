@@ -12,6 +12,8 @@ pub struct Config {
     pub public_url: Option<String>,
     /// Directory containing `mangez-agent-<os>-<arch>` binaries for installs.
     pub agent_binary_dir: PathBuf,
+    /// Development checkout the installer can rebuild the agent from locally.
+    pub dev_agent_source_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -44,6 +46,11 @@ impl Config {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("agent-bin"));
+        let dev_agent_source_dir = env::var("DEV_AGENT_SOURCE_DIR")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
 
         Ok(Self {
             bind_addr,
@@ -53,6 +60,7 @@ impl Config {
             allowed_origins,
             public_url,
             agent_binary_dir,
+            dev_agent_source_dir,
         })
     }
 }

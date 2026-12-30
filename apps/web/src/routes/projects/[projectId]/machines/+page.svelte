@@ -17,7 +17,7 @@
 		type Agent
 	} from '#lib/state.svelte.js';
 
-	type InstallMode = 'system' | 'user' | 'transient';
+	type InstallMode = 'system' | 'user' | 'transient' | 'transient-root';
 
 	type InstallTarget = {
 		target: string;
@@ -106,7 +106,8 @@
 			return command + '"';
 		}
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-		const runner = selectedInstallMode === 'system' ? 'sudo sh' : 'sh';
+		const runner =
+			selectedInstallMode === 'system' || selectedInstallMode === 'transient-root' ? 'sudo sh' : 'sh';
 		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --server ${quote(base)} --token ${quote(issuedToken.token)} --target ${quote(activeInstallTarget.target)} --mode ${selectedInstallMode}`;
 		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
 		return command;
@@ -137,6 +138,11 @@
 			value: 'transient',
 			label: 'Transient',
 			hint: 'Test mode: no install or config; removed from the dashboard when stopped.'
+		},
+		{
+			value: 'transient-root',
+			label: 'Transient (root)',
+			hint: 'Test mode as root (sudo): no install or config; enables automatic host setup.'
 		}
 	];
 
@@ -476,7 +482,7 @@
 						</button>
 						<span class="muted small">Token: {issuedToken.token}</span>
 					</div>
-					{#if selectedInstallMode !== 'transient'}
+					{#if selectedInstallMode === 'system' || selectedInstallMode === 'user'}
 						<details class="uninstall-details">
 							<summary>Uninstall command</summary>
 							<p class="muted small">
