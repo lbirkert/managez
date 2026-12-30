@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core",
+    "crates/migration",
+    "crates/db",
+    "crates/auth",
+    "crates/providers",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/lbirkert/mangez"
+
+[workspace.dependencies]
+mangez-core = { path = "crates/core" }
+mangez-db = { path = "crates/db" }
+mangez-migration = { path = "crates/migration" }
+mangez-auth = { path = "crates/auth" }
+mangez-providers = { path = "crates/providers" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.7", features = ["cors", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }

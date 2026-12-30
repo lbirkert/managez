@@ -1,0 +1,41 @@
+use std::env;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub bind_addr: String,
+    pub database_url: String,
+    pub session_ttl_days: i64,
+    pub cookie_secure: bool,
+    pub allowed_origins: Vec<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let database_url =
+            env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is required".to_owned())?;
+        let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_owned());
+        let session_ttl_days = env::var("SESSION_TTL_DAYS")
+            .ok()
+            .map(|v| v.parse::<i64>().map_err(|_| "invalid SESSION_TTL_DAYS"))
+            .transpose()?
+            .unwrap_or(14);
+        let cookie_secure = env::var("COOKIE_SECURE")
+            .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes"))
+            .unwrap_or(false);
+        let allowed_origins = env::var("ALLOWED_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+
+        Ok(Self {
+            bind_addr,
+            database_url,
+            session_ttl_days,
+            cookie_secure,
+            allowed_origins,
+        })
+    }
+}

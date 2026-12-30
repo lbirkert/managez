@@ -1,0 +1,158 @@
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::CoreError;
+
+/// Fine-grained permissions. Roles are just named sets of these, so custom
+/// roles can be introduced later without touching endpoint code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    OrganizationManage,
+    MembersRead,
+    MembersManage,
+    ProvidersRead,
+    ProvidersWrite,
+    ResourcesRead,
+    ResourcesControl,
+    ConsoleAccess,
+    AuditRead,
+}
+
+impl Permission {
+    pub const ALL: &'static [Permission] = &[
+        Permission::OrganizationManage,
+        Permission::MembersRead,
+        Permission::MembersManage,
+        Permission::ProvidersRead,
+        Permission::ProvidersWrite,
+        Permission::ResourcesRead,
+        Permission::ResourcesControl,
+        Permission::ConsoleAccess,
+        Permission::AuditRead,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Permission::OrganizationManage => "organization.manage",
+            Permission::MembersRead => "members.read",
+            Permission::MembersManage => "members.manage",
+            Permission::ProvidersRead => "providers.read",
+            Permission::ProvidersWrite => "providers.write",
+            Permission::ResourcesRead => "resources.read",
+            Permission::ResourcesControl => "resources.control",
+            Permission::ConsoleAccess => "console.access",
+            Permission::AuditRead => "audit.read",
+        }
+    }
+}
+
+impl fmt::Display for Permission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Built-in organization roles. Stored as a lowercase string in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Owner,
+    Admin,
+    Operator,
+    Viewer,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Admin => "admin",
+            Role::Operator => "operator",
+            Role::Viewer => "viewer",
+        }
+    }
+
+    pub fn permissions(self) -> &'static [Permission] {
+        match self {
+            Role::Owner => Permission::ALL,
+            Role::Admin => &[
+                Permission::MembersRead,
+                Permission::MembersManage,
+                Permission::ProvidersRead,
+                Permission::ProvidersWrite,
+                Permission::ResourcesRead,
+                Permission::ResourcesControl,
+                Permission::ConsoleAccess,
+                Permission::AuditRead,
+            ],
+            Role::Operator => &[
+                Permission::MembersRead,
+                Permission::ProvidersRead,
+                Permission::ResourcesRead,
+                Permission::ResourcesControl,
+                Permission::ConsoleAccess,
+            ],
+            Role::Viewer => &[
+                Permission::MembersRead,
+                Permission::ProvidersRead,
+                Permission::ResourcesRead,
+                Permission::ConsoleAccess,
+            ],
+        }
+    }
+
+    pub fn has(self, permission: Permission) -> bool {
+        self.permissions().contains(&permission)
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Role {
+    type Err = CoreError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "owner" => Ok(Role::Owner),
+            "admin" => Ok(Role::Admin),
+            "operator" => Ok(Role::Operator),
+            "viewer" => Ok(Role::Viewer),
+            other => Err(CoreError::validation(format!("unknown role: {other}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_has_all_permissions() {
+        for p in Permission::ALL {
+            assert!(Role::Owner.has(*p));
+        }
+    }
+
+    #[test]
+    fn viewer_cannot_control_or_manage() {
+        assert!(!Role::Viewer.has(Permission::ResourcesControl));
+        assert!(!Role::Viewer.has(Permission::ProvidersWrite));
+        assert!(!Role::Viewer.has(Permission::MembersManage));
+        assert!(Role::Viewer.has(Permission::ResourcesRead));
+    }
+
+    #[test]
+    fn role_roundtrip() {
+        for role in [Role::Owner, Role::Admin, Role::Operator, Role::Viewer] {
+            assert_eq!(role.as_str().parse::<Role>().unwrap(), role);
+        }
+        assert!("bogus".parse::<Role>().is_err());
+    }
+}
