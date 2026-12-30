@@ -43,9 +43,6 @@
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
-	const machinesSectionActive = $derived(
-		Boolean(projectBase) && (path === `${projectBase}/machines` || Boolean(machineId))
-	);
 
 		onMount(() => {
 		function handleProjectMenuPointer(event: PointerEvent) {
@@ -222,31 +219,29 @@
 					<span class="nav-count">{agents.length}</span>
 				</a>
 
-				{#if machinesSectionActive}
-					<div class="sidebar-tree-children" aria-label="Project machines">
-						{#if agents.length === 0}
-							<p class="sidebar-empty muted small">
-								{agentsLoading ? 'Loading…' : 'No machines yet.'}
-							</p>
-						{:else}
-							{#each agents as agent (agent.id)}
-								<a
-									class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
-									href={`${projectBase}/machines/${agent.id}`}
-									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
-								>
-									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
-									<span class="sidebar-machine-name">{agent.name}</span>
-									{#if agent.online && agent.cpu_percent != null}
-										<span class="sidebar-machine-meta">
-											{Math.round(agent.cpu_percent)}%
-										</span>
-									{/if}
-								</a>
-							{/each}
-						{/if}
-					</div>
-				{/if}
+				<div class="sidebar-tree-children" aria-label="Project machines">
+					{#if agents.length === 0}
+						<p class="sidebar-empty muted small">
+							{agentsLoading ? 'Loading…' : 'No machines yet.'}
+						</p>
+					{:else}
+						{#each agents as agent (agent.id)}
+							<a
+								class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
+								href={`${projectBase}/machines/${agent.id}`}
+								title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
+							>
+								<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+								<span class="sidebar-machine-name">{agent.name}</span>
+								{#if agent.online && agent.cpu_percent != null}
+									<span class="sidebar-machine-meta">
+										{Math.round(agent.cpu_percent)}%
+									</span>
+								{/if}
+							</a>
+						{/each}
+					{/if}
+				</div>
 			</nav>
 		{/if}
 
