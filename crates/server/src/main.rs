@@ -34,6 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db,
         config: Arc::new(config),
         agent_hub: agent_hub::AgentHub::default(),
+        terminal_hub: agent_hub::TerminalHub::default(),
     };
     let app = routes::build_router(state);
 

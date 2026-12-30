@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{Duration, Utc};
@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::agent_hub::TerminalEvent;
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
@@ -438,6 +439,18 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
                                     }
                                 }
                             }
+                            Ok(AgentToServer::TerminalOutput { session_id, data }) => {
+                                state
+                                    .terminal_hub
+                                    .publish(session_id, TerminalEvent::Output(data))
+                                    .await;
+                            }
+                            Ok(AgentToServer::TerminalClosed { session_id, reason }) => {
+                                state
+                                    .terminal_hub
+                                    .publish(session_id, TerminalEvent::Closed(reason))
+                                    .await;
+                            }
                             Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
                         }
                     }
@@ -458,12 +471,194 @@ async fn handle_agent_socket(state: AppState, agent_id: Uuid, socket: WebSocket)
     }
 
     let was_current = state.agent_hub.unregister(&agent_id, connection_id).await;
+    state
+        .terminal_hub
+        .close_connection_sessions(agent_id, connection_id, "agent disconnected")
+        .await;
     if was_current {
         if let Err(err) = record_status(&state.db, agent_id, "offline").await {
             tracing::warn!(%agent_id, error = %err, "failed to mark agent offline");
         }
         tracing::info!(%agent_id, "agent disconnected");
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TerminalQuery {
+    #[serde(default = "default_terminal_cols")]
+    pub cols: u16,
+    #[serde(default = "default_terminal_rows")]
+    pub rows: u16,
+}
+
+fn default_terminal_cols() -> u16 {
+    120
+}
+
+fn default_terminal_rows() -> u16 {
+    32
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum TerminalClientMessage {
+    Input { data: String },
+    Resize { cols: u16, rows: u16 },
+    Close,
+}
+
+pub async fn connect_terminal(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((organization_id, agent_id)): Path<(Uuid, Uuid)>,
+    Query(query): Query<TerminalQuery>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    require_permission(
+        &state.db,
+        organization_id,
+        auth_session.user.id,
+        Permission::ConsoleAccess,
+    )
+    .await?;
+
+    agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::OrganizationId.eq(organization_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    if !state.agent_hub.is_online(&agent_id).await {
+        return Err(ApiError::Conflict("agent is offline".to_owned()));
+    }
+
+    let cols = query.cols.clamp(10, 500);
+    let rows = query.rows.clamp(5, 200);
+    Ok(ws.on_upgrade(move |socket| handle_terminal_socket(state, agent_id, cols, rows, socket)))
+}
+
+async fn handle_terminal_socket(
+    state: AppState,
+    agent_id: Uuid,
+    cols: u16,
+    rows: u16,
+    socket: WebSocket,
+) {
+    let (mut sink, mut stream) = socket.split();
+
+    let Some(connection_id) = state.agent_hub.connection_id(&agent_id).await else {
+        let payload = json!({ "type": "error", "message": "agent is offline" }).to_string();
+        let _ = sink.send(Message::Text(payload.into())).await;
+        return;
+    };
+
+    let session_id = Uuid::new_v4();
+    let (event_tx, mut event_rx) = mpsc::channel::<TerminalEvent>(256);
+    state
+        .terminal_hub
+        .register(session_id, agent_id, connection_id, event_tx)
+        .await;
+
+    let open = ServerToAgent::TerminalOpen {
+        session_id,
+        cols,
+        rows,
+    };
+    if !state
+        .agent_hub
+        .send_on_connection(&agent_id, connection_id, &open)
+        .await
+    {
+        state.terminal_hub.unregister(session_id).await;
+        let payload = json!({ "type": "error", "message": "agent is not connected" }).to_string();
+        let _ = sink.send(Message::Text(payload.into())).await;
+        return;
+    }
+
+    tracing::info!(%agent_id, %session_id, cols, rows, "terminal session opened");
+
+    loop {
+        tokio::select! {
+            event = event_rx.recv() => {
+                let Some(event) = event else { break; };
+                match event {
+                    TerminalEvent::Output(data) => {
+                        let payload = json!({ "type": "output", "data": data }).to_string();
+                        if sink.send(Message::Text(payload.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    TerminalEvent::Closed(reason) => {
+                        let payload = json!({ "type": "closed", "reason": reason }).to_string();
+                        let _ = sink.send(Message::Text(payload.into())).await;
+                        break;
+                    }
+                }
+            }
+            incoming = stream.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(text))) => {
+                        match serde_json::from_str::<TerminalClientMessage>(&text) {
+                            Ok(TerminalClientMessage::Input { data }) => {
+                                if data.len() > 64 * 1024 {
+                                    let payload = json!({ "type": "error", "message": "terminal input too large" }).to_string();
+                                    let _ = sink.send(Message::Text(payload.into())).await;
+                                    continue;
+                                }
+                                let message = ServerToAgent::TerminalInput {
+                                    session_id,
+                                    data,
+                                };
+                                if !state.agent_hub.send_on_connection(&agent_id, connection_id, &message).await {
+                                    break;
+                                }
+                            }
+                            Ok(TerminalClientMessage::Resize { cols, rows }) => {
+                                let message = ServerToAgent::TerminalResize {
+                                    session_id,
+                                    cols: cols.clamp(10, 500),
+                                    rows: rows.clamp(5, 200),
+                                };
+                                if !state.agent_hub.send_on_connection(&agent_id, connection_id, &message).await {
+                                    break;
+                                }
+                            }
+                            Ok(TerminalClientMessage::Close) => break,
+                            Err(err) => {
+                                let payload = json!({ "type": "error", "message": format!("invalid terminal message: {err}") }).to_string();
+                                let _ = sink.send(Message::Text(payload.into())).await;
+                                break;
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        if sink.send(Message::Pong(payload)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(err)) => {
+                        tracing::debug!(%agent_id, %session_id, error = %err, "terminal websocket error");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    state.terminal_hub.unregister(session_id).await;
+    state
+        .agent_hub
+        .send_on_connection(
+            &agent_id,
+            connection_id,
+            &ServerToAgent::TerminalClose { session_id },
+        )
+        .await;
+    let _ = sink.close().await;
+    tracing::info!(%agent_id, %session_id, "terminal session closed");
 }
 
 async fn record_status(

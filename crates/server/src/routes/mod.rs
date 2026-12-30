@@ -55,6 +55,10 @@ pub fn build_router(state: AppState) -> Router {
             "/organizations/{organization_id}/agents/{agent_id}",
             delete(agents::delete_agent),
         )
+        .route(
+            "/organizations/{organization_id}/agents/{agent_id}/terminal",
+            get(agents::connect_terminal),
+        )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))
         .route("/agent/install.sh", get(agents::install_script))

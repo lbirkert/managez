@@ -48,6 +48,12 @@ pub enum AgentToServer {
         uptime_seconds: u64,
         metrics: AgentMetrics,
     },
+    /// Base64-encoded bytes produced by an interactive terminal session.
+    TerminalOutput { session_id: Uuid, data: String },
+    TerminalClosed {
+        session_id: Uuid,
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +65,24 @@ pub enum ServerToAgent {
         server_version: String,
     },
     HeartbeatAck,
+    TerminalOpen {
+        session_id: Uuid,
+        cols: u16,
+        rows: u16,
+    },
+    /// Raw UTF-8 terminal input to write to the PTY.
+    TerminalInput {
+        session_id: Uuid,
+        data: String,
+    },
+    TerminalResize {
+        session_id: Uuid,
+        cols: u16,
+        rows: u16,
+    },
+    TerminalClose {
+        session_id: Uuid,
+    },
     Error {
         message: String,
     },

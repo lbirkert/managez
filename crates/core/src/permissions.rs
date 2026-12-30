@@ -109,7 +109,6 @@ impl Role {
                 Permission::ProvidersRead,
                 Permission::AgentsRead,
                 Permission::ResourcesRead,
-                Permission::ConsoleAccess,
             ],
         }
     }
@@ -158,6 +157,7 @@ mod tests {
         assert!(Role::Viewer.has(Permission::ResourcesRead));
         assert!(Role::Viewer.has(Permission::AgentsRead));
         assert!(!Role::Viewer.has(Permission::AgentsManage));
+        assert!(!Role::Viewer.has(Permission::ConsoleAccess));
     }
 
     #[test]

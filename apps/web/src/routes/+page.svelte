@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { PUBLIC_API_URL } from '$app/env/public';
+	import Terminal from '#lib/Terminal.svelte';
 
 	type Membership = {
 		organization_id: string;
@@ -63,8 +64,30 @@
 	const canManageAgents = $derived(
 		selectedMembership ? ['owner', 'admin'].includes(selectedMembership.role) : false
 	);
-
+	const canOpenConsole = $derived(
+		selectedMembership ? ['owner', 'admin', 'operator'].includes(selectedMembership.role) : false
+	);
 	let agents = $state<Agent[]>([]);
+	const onlineAgents = $derived(agents.filter((agent) => agent.online));
+	const avgCpu = $derived.by(() => {
+		const values = onlineAgents
+			.map((agent) => agent.cpu_percent)
+			.filter((value): value is number => value != null);
+		if (values.length === 0) return null;
+		return values.reduce((sum, value) => sum + value, 0) / values.length;
+	});
+	const memoryUsed = $derived(
+		onlineAgents.reduce((sum, agent) => sum + (agent.memory_used_bytes ?? 0), 0)
+	);
+	const memoryTotal = $derived(
+		onlineAgents.reduce((sum, agent) => sum + (agent.memory_total_bytes ?? 0), 0)
+	);
+	const diskUsed = $derived(
+		onlineAgents.reduce((sum, agent) => sum + (agent.disk_used_bytes ?? 0), 0)
+	);
+	const diskTotal = $derived(
+		onlineAgents.reduce((sum, agent) => sum + (agent.disk_total_bytes ?? 0), 0)
+	);
 	let agentsLoading = $state(false);
 	let agentsError = $state('');
 	let enrollName = $state('');
@@ -73,6 +96,7 @@
 	let issuedToken = $state<IssuedToken | null>(null);
 	let tokenError = $state('');
 	let copyStatus = $state('');
+	let terminalAgent = $state<Agent | null>(null);
 
 	const installCommand = $derived.by(() => {
 		if (!issuedToken) return '';
@@ -293,7 +317,7 @@
 			if (me && selectedOrgId && document.visibilityState === 'visible') {
 				void loadAgents(selectedOrgId, true);
 			}
-		}, 10000);
+		}, 5000);
 	});
 
 	onDestroy(() => {
@@ -338,6 +362,25 @@
 				{#if selectedMembership}
 					<span class="muted">Role: {selectedMembership.role}</span>
 				{/if}
+			</div>
+
+			<div class="overview-grid" aria-label="Live fleet overview">
+				<div class="stat-card">
+					<span class="stat-label">Machines online</span>
+					<strong>{onlineAgents.length} / {agents.length}</strong>
+				</div>
+				<div class="stat-card">
+					<span class="stat-label">Average CPU</span>
+					<strong>{avgCpu != null ? `${avgCpu.toFixed(1)}%` : '—'}</strong>
+				</div>
+				<div class="stat-card">
+					<span class="stat-label">Memory (online)</span>
+					<strong>{formatBytes(memoryUsed)} / {formatBytes(memoryTotal)}</strong>
+				</div>
+				<div class="stat-card">
+					<span class="stat-label">Disk (online)</span>
+					<strong>{formatBytes(diskUsed)} / {formatBytes(diskTotal)}</strong>
+				</div>
 			</div>
 
 			<section class="section-head">
@@ -434,9 +477,21 @@
 								</div>
 							</div>
 
-							{#if canManageAgents}
+							{#if canOpenConsole || canManageAgents}
 								<div class="agent-actions">
-									<button class="danger small-btn" onclick={() => deleteAgent(agent)}>Remove</button>
+									{#if canOpenConsole}
+										<button
+											class="secondary small-btn"
+											disabled={!agent.online}
+											title={agent.online ? 'Open web terminal' : 'Agent is offline'}
+											onclick={() => (terminalAgent = agent)}
+										>
+											Terminal
+										</button>
+									{/if}
+									{#if canManageAgents}
+										<button class="danger small-btn" onclick={() => deleteAgent(agent)}>Remove</button>
+									{/if}
 								</div>
 							{/if}
 						</article>
@@ -566,5 +621,14 @@
 				</button>
 			</form>
 		</div>
+	{/if}
+
+	{#if terminalAgent}
+		<Terminal
+			organizationId={selectedOrgId}
+			agentId={terminalAgent.id}
+			agentName={terminalAgent.name}
+			onclose={() => (terminalAgent = null)}
+		/>
 	{/if}
 </main>

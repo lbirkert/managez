@@ -6,7 +6,7 @@ use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 /// Tracks currently connected agents so API routes can report live status and
-/// later send console/action requests over the same outbound connection.
+/// send console/action requests over the same outbound connection.
 #[derive(Clone, Default)]
 pub struct AgentHub {
     inner: Arc<Mutex<HashMap<Uuid, ActiveConnection>>>,
@@ -56,11 +56,124 @@ impl AgentHub {
         self.inner.lock().await.contains_key(agent_id)
     }
 
+    pub async fn connection_id(&self, agent_id: &Uuid) -> Option<Uuid> {
+        self.inner
+            .lock()
+            .await
+            .get(agent_id)
+            .map(|c| c.connection_id)
+    }
+
+    #[allow(dead_code)]
     pub async fn send(&self, agent_id: &Uuid, message: &ServerToAgent) -> bool {
         let tx = self.inner.lock().await.get(agent_id).map(|c| c.tx.clone());
         match tx {
             Some(tx) => tx.send(message.clone()).await.is_ok(),
             None => false,
+        }
+    }
+
+    /// Send a message only if the agent is still on the expected connection.
+    pub async fn send_on_connection(
+        &self,
+        agent_id: &Uuid,
+        connection_id: Uuid,
+        message: &ServerToAgent,
+    ) -> bool {
+        let tx = {
+            let inner = self.inner.lock().await;
+            inner
+                .get(agent_id)
+                .filter(|c| c.connection_id == connection_id)
+                .map(|c| c.tx.clone())
+        };
+        match tx {
+            Some(tx) => tx.send(message.clone()).await.is_ok(),
+            None => false,
+        }
+    }
+}
+
+/// Event delivered from an agent to the browser WebSocket driving a terminal.
+#[derive(Debug, Clone)]
+pub enum TerminalEvent {
+    Output(String),
+    Closed(Option<String>),
+}
+
+struct ActiveTerminal {
+    agent_id: Uuid,
+    connection_id: Uuid,
+    tx: mpsc::Sender<TerminalEvent>,
+}
+
+/// Routes terminal protocol messages between agent connections and browser
+/// terminal WebSockets.
+#[derive(Clone, Default)]
+pub struct TerminalHub {
+    inner: Arc<Mutex<HashMap<Uuid, ActiveTerminal>>>,
+}
+
+impl TerminalHub {
+    pub async fn register(
+        &self,
+        session_id: Uuid,
+        agent_id: Uuid,
+        connection_id: Uuid,
+        tx: mpsc::Sender<TerminalEvent>,
+    ) {
+        self.inner.lock().await.insert(
+            session_id,
+            ActiveTerminal {
+                agent_id,
+                connection_id,
+                tx,
+            },
+        );
+    }
+
+    pub async fn unregister(&self, session_id: Uuid) {
+        self.inner.lock().await.remove(&session_id);
+    }
+
+    pub async fn publish(&self, session_id: Uuid, event: TerminalEvent) -> bool {
+        let tx = self
+            .inner
+            .lock()
+            .await
+            .get(&session_id)
+            .map(|terminal| terminal.tx.clone());
+        match tx {
+            Some(tx) => tx.send(event).await.is_ok(),
+            None => false,
+        }
+    }
+
+    /// Notify and forget all terminal sessions belonging to an agent
+    /// connection, e.g. because the agent disconnected or reconnected.
+    pub async fn close_connection_sessions(
+        &self,
+        agent_id: Uuid,
+        connection_id: Uuid,
+        reason: &str,
+    ) {
+        let senders: Vec<mpsc::Sender<TerminalEvent>> = {
+            let mut inner = self.inner.lock().await;
+            let ids: Vec<Uuid> = inner
+                .iter()
+                .filter(|(_, terminal)| {
+                    terminal.agent_id == agent_id && terminal.connection_id == connection_id
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| inner.remove(&id).map(|terminal| terminal.tx))
+                .collect()
+        };
+        for tx in senders {
+            let _ = tx
+                .send(TerminalEvent::Closed(Some(reason.to_owned())))
+                .await;
         }
     }
 }

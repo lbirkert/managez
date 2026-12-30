@@ -1,5 +1,6 @@
 mod config;
 mod metrics;
+mod terminal;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 
 use crate::config::AgentConfig;
 use crate::metrics::MetricsCollector;
+use crate::terminal::TerminalManager;
 
 #[derive(Debug, Parser)]
 #[command(name = "mangez-agent", version, about = "mangez host agent")]
@@ -224,6 +226,9 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
     let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
+    let mut terminals = TerminalManager::new(event_tx.clone());
+
     loop {
         tokio::select! {
             _ = ticker.tick() => {
@@ -237,6 +242,13 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                 sink.send(Message::Text(text.into()))
                     .await
                     .context("failed to send heartbeat")?;
+            }
+            event = event_rx.recv() => {
+                let Some(message) = event else { continue; };
+                let text = serde_json::to_string(&message)?;
+                sink.send(Message::Text(text.into()))
+                    .await
+                    .context("failed to send terminal event")?;
             }
             incoming = stream.next() => {
                 match incoming {
@@ -255,6 +267,32 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                             }
                             Ok(ServerToAgent::HeartbeatAck) => {
                                 tracing::trace!("heartbeat acknowledged");
+                            }
+                            Ok(ServerToAgent::TerminalOpen {
+                                session_id,
+                                cols,
+                                rows,
+                            }) => {
+                                if let Err(err) = terminals.open(session_id, cols, rows) {
+                                    tracing::warn!(%session_id, error = %err, "failed to open terminal");
+                                    let _ = event_tx.send(AgentToServer::TerminalClosed {
+                                        session_id,
+                                        reason: Some(err.to_string()),
+                                    });
+                                }
+                            }
+                            Ok(ServerToAgent::TerminalInput { session_id, data }) => {
+                                terminals.input(session_id, &data);
+                            }
+                            Ok(ServerToAgent::TerminalResize {
+                                session_id,
+                                cols,
+                                rows,
+                            }) => {
+                                terminals.resize(session_id, cols, rows);
+                            }
+                            Ok(ServerToAgent::TerminalClose { session_id }) => {
+                                terminals.close(&session_id);
                             }
                             Ok(ServerToAgent::Error { message }) => {
                                 bail!("server reported error: {message}");

@@ -17,7 +17,8 @@ Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux/macOS (x86_64/aarch64/armv7 targets) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions.
 - **One-line installer** — served at `/api/agent/install.sh`; downloads the agent binary for the host OS/arch, enrolls it, and installs a systemd service with automatic restart.
-- **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, remove machines. The UI auto-refreshes.
+- **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and remove machines. The UI auto-refreshes every 5 seconds.
+- **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, multi-tenant organizations, RBAC, audit events.
 - **SvelteKit 3 + Svelte 5 frontend** and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
@@ -67,14 +68,14 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
                              ├── DockerProvider  ──▶ Docker Engine API (planned, likely via agent)
                              └── StandaloneProvider
                                         │
-                                        │ outbound WebSocket (implemented: enrollment + metrics)
+                                        │ outbound WebSocket (implemented: enrollment, metrics, PTY terminal)
                                         ▼
                                   mangez-agent on host
-                                  (future: console, control, Docker)
+                                  (implemented: metrics, shell terminal; future: VNC, control, Docker)
 ```
 
 - **Server**: `crates/server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
-- **Agent**: `crates/agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, outbound WebSocket
+- **Agent**: `crates/agent` — `mangez-agent` CLI (`enroll`, `run`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
 - **Core**: `crates/core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
 - **Providers**: `crates/providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/db` + `crates/migration` — SeaORM entities and PostgreSQL migrations
@@ -102,7 +103,7 @@ docker compose up --build
    ```
 
 4. The installer downloads `mangez-agent-<os>-<arch>`, enrolls the machine, writes `/etc/mangez/agent.json`, and starts a systemd service (`Restart=always`).
-5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 10 seconds.
+5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click **Terminal** on an online machine to open a shell from the browser.
 
 For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. Use HTTPS in production; agent traffic carries the agent token.
 
@@ -158,13 +159,14 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/organizations/{id}/agents` | List machines with status + latest metrics |
 | POST | `/api/organizations/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
 | DELETE | `/api/organizations/{id}/agents/{aid}` | Remove a machine and disconnect it |
+| GET | `/api/organizations/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
 | POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script |
 | GET | `/api/agent/download/{target}` | Public: serve `mangez-agent-<os>-<arch>` binary |
 | GET | `/api/organizations/{id}/audit` | Audit events |
 
-Planned routes: remote console/VNC WebSocket sessions, host control actions, provider resource actions.
+Planned routes: VNC WebSocket sessions, host control actions, provider resource actions.
 
 ## Roles & permissions
 
@@ -173,7 +175,7 @@ Planned routes: remote console/VNC WebSocket sessions, host control actions, pro
 | `owner` | All permissions, including organization management |
 | `admin` | Members, providers, agents, resources, console, audit |
 | `operator` | Agents read, resource read/control, console access |
-| `viewer` | Agents read, resource and provider read access, console access |
+| `viewer` | Agents read, resource and provider read access (no console access) |
 
 Agent enrollment token creation and agent removal require `agents.manage` (`owner`/`admin`). All agent management routes are organization-scoped. Permissions are enforced server-side; the frontend is not trusted for authorization.
 
@@ -184,6 +186,8 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 - Heartbeats: JSON messages tagged by `type` (`heartbeat`, `connected`, `heartbeat_ack`, `error`), protocol version `1`, default interval 15 seconds (minimum 5).
 - Metrics currently reported: CPU percentage, memory used/total bytes, disk used/total bytes, uptime.
 - Presence: the server tracks live connections in memory (`AgentHub`); duplicate connections replace the previous one and only the current connection can mark an agent offline on disconnect.
+- Terminal protocol messages (JSON tagged by `type`): server→agent `terminal_open { session_id, cols, rows }`, `terminal_input { session_id, data }`, `terminal_resize { session_id, cols, rows }`, `terminal_close { session_id }`; agent→server `terminal_output { session_id, data }` (base64 bytes) and `terminal_closed { session_id, reason? }`.
+- Browser terminal WebSocket: server→browser `{ type: "output", data }` (base64), `{ type: "closed", reason? }`, `{ type: "error", message }`; browser→server `{ type: "input", data }`, `{ type: "resize", cols, rows }`, `{ type: "close" }`. Sizes are clamped to cols 10–500 and rows 5–200; input frames are capped at 64 KiB. When an agent disconnects, its browser terminals are closed cleanly.
 
 ## Security notes
 
@@ -197,12 +201,13 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 
 ## Roadmap
 
-1. **Foundation** — workspace, schema, auth/RBAC, agent enrollment + metrics + dashboard, compose stack (current)
-2. **Agent power** — remote shell/console over the agent tunnel, VNC bridging, start/stop/restart and service control, Cockpit-style host pages
-3. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
-4. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
-5. **Proxmox VE** — API token support, resource inventory, lifecycle actions, shell/VNC console
-6. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests
+1. **Foundation** — workspace, schema, auth/RBAC, agent enrollment + metrics + dashboard, compose stack
+2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics (current)
+3. **Agent power** — agent-managed virtual display VNC, start/stop/restart and service control, fuller Cockpit-style host pages
+4. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
+5. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
+6. **Proxmox VE** — API token support, resource inventory, lifecycle actions, shell/VNC console
+7. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests
 
 ## License
 
