@@ -520,13 +520,18 @@ textarea:disabled {
 	padding: 0.75rem;
 	border: 1px solid var(--border);
 	border-radius: var(--radius-2);
-	background: var(--modal-bg);
+	background: var(--bg-sub);
 	color: var(--text);
 	font-size: 0.78rem;
 	line-height: 1.55;
 	white-space: pre-wrap;
 	word-break: break-all;
 	user-select: all;
+}
+
+.command::selection {
+	background: var(--text);
+	color: var(--bg);
 }
 
 /* -------------------------------------------------------------------------- */

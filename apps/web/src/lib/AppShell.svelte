@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ChevronRight, Server, Settings, Users } from '@lucide/svelte';
+	import { Server, Settings, Users } from '@lucide/svelte';
 	import Logo from '#lib/Logo.svelte';
 	import {
 		createProject,
@@ -9,7 +9,14 @@
 		type Agent,
 		type Me
 	} from '#lib/state.svelte.js';
-	import type { Snippet } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
+
+	const SIDEBAR_DEFAULT_WIDTH = 248;
+	const SIDEBAR_COLLAPSED_WIDTH = 56;
+	const SIDEBAR_MIN_WIDTH = 190;
+	const SIDEBAR_MAX_WIDTH = 420;
+	const SIDEBAR_COLLAPSE_THRESHOLD = 140;
+	const SIDEBAR_STORAGE_KEY = 'mangez.sidebarWidth';
 
 	type Props = {
 		me: Me;
@@ -21,12 +28,15 @@
 
 	let { me, activeProjectId, agents = [], agentsLoading = false, children }: Props = $props();
 
-	let machinesExpanded = $state(true);
 	let newProjectOpen = $state(false);
 	let newProjectName = $state('');
 	let newProjectBusy = $state(false);
 	let newProjectError = $state('');
 	let avatarFailed = $state(false);
+	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
+	let resizingSidebar = $state(false);
+	let resizeStartX = 0;
+	let resizeStartWidth = SIDEBAR_DEFAULT_WIDTH;
 
 	const path = $derived(page.url.pathname);
 	const project = $derived(
@@ -48,10 +58,62 @@
 	);
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
+	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
+	const machinesSectionActive = $derived(
+		Boolean(projectBase) && (path === `${projectBase}/machines` || Boolean(machineId))
+	);
 
-	$effect(() => {
-		if (machineId) machinesExpanded = true;
+	onMount(() => {
+		const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
+		if (Number.isFinite(stored) && stored >= SIDEBAR_COLLAPSED_WIDTH && stored <= SIDEBAR_MAX_WIDTH) {
+			sidebarWidth = stored;
+		}
+
+		function handlePointerMove(event: PointerEvent) {
+			if (!resizingSidebar) return;
+			const raw = resizeStartWidth + (event.clientX - resizeStartX);
+			if (raw < SIDEBAR_COLLAPSE_THRESHOLD) {
+				sidebarWidth = SIDEBAR_COLLAPSED_WIDTH;
+				return;
+			}
+			sidebarWidth = Math.round(
+				Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, raw))
+			);
+		}
+
+		function finishResize() {
+			if (!resizingSidebar) return;
+			resizingSidebar = false;
+			document.body.classList.remove('resizing-sidebar');
+			localStorage.setItem(SIDEBAR_STORAGE_KEY, String(sidebarWidth));
+		}
+
+		window.addEventListener('pointermove', handlePointerMove);
+		window.addEventListener('pointerup', finishResize);
+		window.addEventListener('pointercancel', finishResize);
+		return () => {
+			window.removeEventListener('pointermove', handlePointerMove);
+			window.removeEventListener('pointerup', finishResize);
+			window.removeEventListener('pointercancel', finishResize);
+			document.body.classList.remove('resizing-sidebar');
+		};
 	});
+
+	function startSidebarResize(event: PointerEvent) {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		resizingSidebar = true;
+		resizeStartX = event.clientX;
+		resizeStartWidth = sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH
+			? SIDEBAR_COLLAPSED_WIDTH
+			: sidebarWidth;
+		document.body.classList.add('resizing-sidebar');
+	}
+
+	function toggleSidebar() {
+		sidebarWidth = sidebarCollapsed ? SIDEBAR_DEFAULT_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+		localStorage.setItem(SIDEBAR_STORAGE_KEY, String(sidebarWidth));
+	}
 
 	async function submitNewProject(event: SubmitEvent) {
 		event.preventDefault();
@@ -75,9 +137,12 @@
 	}
 </script>
 
-<div class="app-body">
+<div
+	class={sidebarCollapsed ? 'app-body sidebar-collapsed' : 'app-body'}
+	style={`--sidebar-width: ${sidebarWidth}px`}
+>
 	<aside class="sidebar" aria-label="Project navigation">
-		<a class="sidebar-brand" href="/">
+		<a class="sidebar-brand" href="/" title="mangez">
 			<Logo size={28} />
 			<h1>mangez</h1>
 		</a>
@@ -165,43 +230,32 @@
 				<a
 					class={path === `${projectBase}/settings` ? 'sidebar-item active' : 'sidebar-item'}
 					href={`${projectBase}/settings`}
+					title="Project settings"
 				>
 					<Settings class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-					<span>Project settings</span>
+					<span class="sidebar-label">Project settings</span>
 				</a>
 
-				<div
-					class={path === `${projectBase}/machines` || machineId
-						? 'sidebar-tree-row active'
-						: 'sidebar-tree-row'}
+				<a
+					class={path === `${projectBase}/members` ? 'sidebar-item active' : 'sidebar-item'}
+					href={`${projectBase}/members`}
+					title="Members"
 				>
-					<button
-						type="button"
-						class="tree-toggle"
-						aria-expanded={machinesExpanded}
-						aria-label={machinesExpanded ? 'Collapse machines' : 'Expand machines'}
-						title={machinesExpanded ? 'Collapse machines' : 'Expand machines'}
-						onclick={() => (machinesExpanded = !machinesExpanded)}
-					>
-						<ChevronRight
-							class={machinesExpanded ? 'tree-chevron expanded' : 'tree-chevron'}
-							size={14}
-							strokeWidth={1.8}
-							aria-hidden="true"
-						/>
-					</button>
-					<a
-						class={path === `${projectBase}/machines` || machineId
-							? 'sidebar-item active'
-							: 'sidebar-item'}
-						href={`${projectBase}/machines`}
-					>
-						<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-						<span>Machines</span>
-						<span class="nav-count">{agents.length}</span>
-					</a>
-				</div>
-				{#if machinesExpanded}
+					<Users class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+					<span class="sidebar-label">Members</span>
+				</a>
+
+				<a
+					class={path === `${projectBase}/machines` ? 'sidebar-item active' : 'sidebar-item'}
+					href={`${projectBase}/machines`}
+					title="Machines"
+				>
+					<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+					<span class="sidebar-label">Machines</span>
+					<span class="nav-count">{agents.length}</span>
+				</a>
+
+				{#if machinesSectionActive}
 					<div class="sidebar-tree-children" aria-label="Project machines">
 						{#if agents.length === 0}
 							<p class="sidebar-empty muted small">
@@ -210,7 +264,7 @@
 						{:else}
 							{#each agents as agent (agent.id)}
 								<a
-									class={`sidebar-machine${machineId === agent.id ? ' active' : ''}`}
+									class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
 									href={`${projectBase}/machines/${agent.id}`}
 									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
 								>
@@ -226,21 +280,16 @@
 						{/if}
 					</div>
 				{/if}
-
-				<a
-					class={path === `${projectBase}/members` ? 'sidebar-item active' : 'sidebar-item'}
-					href={`${projectBase}/members`}
-				>
-					<Users class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-					<span>Members</span>
-				</a>
 			</nav>
 		{/if}
 
 		<div class="sidebar-footer">
-			<div class="sidebar-status">
+			<div
+				class="sidebar-status"
+				title={`${onlineAgents.length} of ${agents.length} machines online`}
+			>
 				<span class={onlineAgents.length > 0 ? 'status-dot active' : 'status-dot'}></span>
-				<span>{onlineAgents.length} of {agents.length} machines online</span>
+				<span class="sidebar-label">{onlineAgents.length} of {agents.length} machines online</span>
 			</div>
 			<a
 				class={`sidebar-account${path === '/settings' ? ' active' : ''}`}
@@ -267,6 +316,16 @@
 			</a>
 		</div>
 	</aside>
+
+	<div
+		class="sidebar-resizer"
+		role="separator"
+		aria-orientation="vertical"
+		aria-label="Resize sidebar"
+		title="Drag to resize sidebar, double-click to collapse or expand"
+		onpointerdown={startSidebarResize}
+		ondblclick={toggleSidebar}
+	></div>
 
 	<main class="content">
 		<div class="content-breadcrumb">
