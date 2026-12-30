@@ -8,10 +8,9 @@
 # The concrete OS and architecture are detected automatically on the target
 # machine. Windows machines use /api/agent/install.ps1 instead.
 #
-# The installer tries to download a prebuilt agent binary first (server binary
-# endpoint or GitHub release). If none is available it downloads the server's
-# agent source archive and builds the agent locally with Rust (binaries are
-# never uploaded to the server).
+# The installer tries to download a prebuilt GitHub release binary first. If
+# none is available it downloads the server's agent source archive and builds
+# the agent locally with Rust (binaries are never uploaded to the server).
 #
 # Modes:
 #   system          Runs as root; systemd service (Linux) or launchd daemon (macOS).
@@ -288,9 +287,7 @@ elif [ -n "$BINARY_URL" ]; then
 		exit 1
 	fi
 else
-	if try_download "$SERVER/api/agent/download/mangez-agent-$FULL_TARGET?version=$VERSION"; then
-		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from server."
-	elif [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
+	if [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
 		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
 	elif build_from_server_source; then
 		:
@@ -415,9 +412,7 @@ build_source() {
 	return 1
 }
 
-if http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
-	:
-elif rm -f "\$BIN" && [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
+if [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
 	:
 elif rm -f "\$BIN" && build_source; then
 	:

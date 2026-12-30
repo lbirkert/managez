@@ -118,10 +118,6 @@ pub fn build_router(state: AppState) -> Router {
             "/agent/uninstall.ps1",
             get(agents::uninstall_script_windows),
         )
-        .route(
-            "/agent/download/{target}",
-            get(agents::download_agent_binary),
-        )
         .route("/agent/version/{target}", get(agents::agent_binary_version))
         .route("/agent/source.zip", get(agents::agent_source_archive))
         .with_state(state.clone());

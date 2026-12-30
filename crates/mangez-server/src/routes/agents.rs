@@ -1282,11 +1282,6 @@ pub async fn uninstall_script_windows() -> Response {
         .into_response()
 }
 
-#[derive(Debug, Deserialize)]
-pub struct AgentDownloadQuery {
-    pub version: Option<String>,
-}
-
 fn agent_target_filename(target: &str) -> Option<String> {
     AGENT_TARGETS
         .iter()
@@ -1306,47 +1301,4 @@ pub async fn agent_binary_version(Path(target): Path<String>) -> ApiResult<Respo
         env!("CARGO_PKG_VERSION"),
     )
         .into_response())
-}
-
-pub async fn download_agent_binary(
-    State(state): State<AppState>,
-    Path(target): Path<String>,
-    Query(query): Query<AgentDownloadQuery>,
-) -> ApiResult<Response> {
-    let valid = !target.is_empty()
-        && target.len() <= 100
-        && !target.contains("..")
-        && target
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !valid {
-        return Err(ApiError::NotFound);
-    }
-
-    if let Some(version) = query.version.as_deref() {
-        if version != env!("CARGO_PKG_VERSION") {
-            return Err(ApiError::NotFound);
-        }
-    }
-
-    let path = state.config.agent_binary_dir.join(&target);
-    let bytes = match tokio::fs::read(&path).await {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(ApiError::NotFound);
-        }
-        Err(err) => return Err(ApiError::Internal(anyhow::Error::new(err))),
-    };
-
-    let mut response = bytes.into_response();
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("application/octet-stream"),
-    );
-    if let Ok(version) = header::HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
-        response
-            .headers_mut()
-            .insert("x-mangez-agent-version", version);
-    }
-    Ok(response)
 }

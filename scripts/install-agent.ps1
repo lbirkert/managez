@@ -3,10 +3,9 @@
 # The server embeds its URL into this script before serving it. Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://mangez.example.com/api/agent/install.ps1'))) -Token 'TOKEN' -Mode 'system'"
 #
-# The installer tries to download a prebuilt agent binary first (server binary
-# endpoint or GitHub release). If none is available it downloads the server's
-# agent source archive and builds the agent locally with Rust (binaries are
-# never uploaded to the server).
+# The installer tries to download a prebuilt GitHub release binary first. If
+# none is available it downloads the server's agent source archive and builds
+# the agent locally with Rust (binaries are never uploaded to the server).
 param(
     [string]$Token = '',
     [ValidateSet('system', 'user', 'transient', 'transient-root')]
@@ -167,10 +166,7 @@ try {
         }
     } else {
         $downloaded = $false
-        if (Try-Download "$Server/api/agent/download/mangez-agent-$fullTarget?version=$version" $tmpBin) {
-            Write-Host "Downloaded mangez-agent $version ($fullTarget) from server."
-            $downloaded = $true
-        } elseif (-not [string]::IsNullOrWhiteSpace($releaseBase)) {
+        if (-not [string]::IsNullOrWhiteSpace($releaseBase)) {
             foreach ($asset in @("mangez-agent-$fullTarget.exe", "mangez-agent-$fullTarget")) {
                 if (Try-Download "$($releaseBase.TrimEnd('/'))/v$version/$asset" $tmpBin) {
                     Write-Host "Downloaded mangez-agent $version ($fullTarget) from release."
@@ -257,9 +253,7 @@ try {
 
     $bin = Join-Path $WorkDir "mangez-agent-$Target-$version.exe"
     $downloaded = $false
-    if (Try-Download "$ServerUrl/api/agent/download/mangez-agent-$Target?version=$version" $bin) {
-        $downloaded = $true
-    } elseif ($ReleaseBase) {
+    if ($ReleaseBase) {
         foreach ($asset in @("mangez-agent-$Target.exe", "mangez-agent-$Target")) {
             if (Try-Download "$($ReleaseBase.TrimEnd('/'))/v$version/$asset" $bin) {
                 $downloaded = $true

@@ -18,7 +18,7 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
-- **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent by trying an explicit `--binary`/`--binary-url`, the optional server binary endpoint, the GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never uploaded to the server). The server ships no prebuilt binaries by default; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
+- **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent from an explicit `--binary`/`--binary-url`, a prebuilt GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never served by or uploaded to the server). The server ships no prebuilt binaries; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
 - **Agent management API + UI** — create enrollment tokens, list/remove pending install links, copy a ready-to-run install or uninstall command, view machines in a compact list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), a machine detail page with colored line-chart CPU/RAM/disk histograms (absolute + percentage values), console/VNC shortcuts, shutdown/reboot actions, and machine removal. The UI auto-refreshes every 5 seconds.
 - **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
@@ -117,7 +117,7 @@ docker compose up --build
 
    The API rewrites the `{{SERVER_URL}}` placeholder in the served script to the reachable public URL, so the command carries no server or target flags. On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-Token ... -Mode ...`).
 
-4. The installer tries the server binary endpoint and the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `mangez-agent` locally with Rust if neither has a binary. It enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
+4. The installer tries the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `mangez-agent` locally with Rust if no release binary is available. It enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Open a machine's page from the sidebar tree for resource histograms, **Terminal**/**VNC**, and shutdown/reboot controls. VNC connects to a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`). The agent automatically starts or provisions a local VNC server on demand; set `"vnc_auto": false` in `agent.json` to disable this, or `"vnc_password": "…"` to protect managed servers. Each install box also includes a ready-to-copy uninstall command (`uninstall-agent.sh` / `uninstall-agent.ps1`).
 6. Use **Project settings** (first sidebar item) to rename/delete a project, **Members** to invite people and manage roles, and click your Gravatar/name in the sidebar footer for **User settings** (profile, password, active sessions).
 
@@ -161,7 +161,7 @@ npm install
 npm run dev          # proxies /api to http://localhost:8080
 ```
 
-The dev server serves its embedded source archive at `/api/agent/source.zip`, so generated install commands build the agent from local source in a fresh temporary target directory (no cache, no download of prebuilt binaries from the server). To test the agent manually without Docker:
+The dev server serves its embedded source archive at `/api/agent/source.zip`, so generated install commands build the agent from local source in a fresh temporary target directory whenever no matching release binary exists (no cache, and the server never serves binaries). To test the agent manually without Docker:
 
 ```bash
 curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
@@ -170,7 +170,7 @@ curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
 
 For a root transient session use `--mode transient-root` under `sudo sh` (or pick **Transient (root)** in the UI).
 
-CI releases provide prebuilt `mangez-agent-<os>-<arch>` binaries (including `.exe` for Windows) under `https://github.com/lbirkert/mangez/releases/download/v<version>/`. You can also place a binary in `AGENT_BINARY_DIR` (default `agent-bin`) as `mangez-agent-<os>-<arch>` to serve it from `/api/agent/download/...`.
+CI releases provide prebuilt `mangez-agent-<os>-<arch>` binaries (including `.exe` for Windows) under `https://github.com/lbirkert/mangez/releases/download/v<version>/`. The server never hosts agent binaries; if no release asset exists the installer compiles the embedded source archive locally.
 
 Checks:
 
@@ -222,7 +222,6 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/agent/uninstall.sh` | Public: POSIX uninstall script |
 | GET | `/api/agent/uninstall.ps1` | Public: Windows uninstall script |
 | GET | `/api/agent/version/{target}` | Public: agent version expected for a binary target |
-| GET | `/api/agent/download/{target}?version=` | Public: serve optional `mangez-agent-<os>-<arch>` binary from `AGENT_BINARY_DIR` |
 | GET | `/api/agent/source.zip` | Public: embedded agent source archive for local builds |
 | GET | `/api/projects/{id}/audit` | Audit events |
 

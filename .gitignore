@@ -1,5 +1,4 @@
 /target
-/agent-bin
 .env
 .env.*
 !.env.example
