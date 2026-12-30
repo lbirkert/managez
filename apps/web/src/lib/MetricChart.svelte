@@ -82,10 +82,10 @@
 			{/if}
 		</div>
 		<div class="histogram-current">
+			<strong>{formatValue(latest)}</strong>
 			{#if detail}
 				<span class="histogram-current-detail">{detail}</span>
 			{/if}
-			<strong>{formatValue(latest)}</strong>
 		</div>
 	</figcaption>
 
