@@ -14,6 +14,10 @@ fn default_vnc_target() -> String {
     "127.0.0.1:5900".to_owned()
 }
 
+fn default_vnc_auto() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
     pub server_url: String,
@@ -24,6 +28,12 @@ pub struct AgentConfig {
     /// Local VNC server address on this machine used for browser VNC sessions.
     #[serde(default = "default_vnc_target")]
     pub vnc_target: String,
+    /// Automatically start or provision a local VNC server when a session opens.
+    #[serde(default = "default_vnc_auto")]
+    pub vnc_auto: bool,
+    /// Optional password to use when the agent starts a local VNC server.
+    #[serde(default)]
+    pub vnc_password: Option<String>,
 }
 
 impl AgentConfig {

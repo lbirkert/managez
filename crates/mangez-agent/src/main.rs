@@ -3,6 +3,7 @@ mod metrics;
 mod power;
 mod terminal;
 mod vnc;
+mod vnc_provision;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -105,6 +106,15 @@ async fn main() -> Result<()> {
                 config.heartbeat_interval_seconds
             );
             println!("vnc_target: {}", config.vnc_target);
+            println!("vnc_auto: {}", config.vnc_auto);
+            println!(
+                "vnc_password: {}",
+                if config.vnc_password.is_some() {
+                    "configured"
+                } else {
+                    "none"
+                }
+            );
             Ok(())
         }
     }
@@ -183,6 +193,8 @@ async fn enroll_remote(
         agent_token: enrolled.agent_token,
         heartbeat_interval_seconds: enrolled.heartbeat_interval_seconds,
         vnc_target: vnc_target.trim().to_owned(),
+        vnc_auto: true,
+        vnc_password: None,
     };
     Ok((config, hostname))
 }
@@ -309,7 +321,12 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
     let mut terminals = TerminalManager::new(event_tx.clone());
-    let mut vnc = VncManager::new(event_tx.clone(), config.vnc_target.clone());
+    let mut vnc = VncManager::new(
+        event_tx.clone(),
+        config.vnc_target.clone(),
+        config.vnc_auto,
+        config.vnc_password.clone(),
+    );
 
     loop {
         tokio::select! {
@@ -388,7 +405,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                 terminals.close(&session_id);
                             }
                             Ok(ServerToAgent::VncOpen { session_id }) => {
-                                if let Err(err) = vnc.open(session_id).await {
+                                if let Err(err) = vnc.open(session_id) {
                                     tracing::warn!(%session_id, error = %err, "failed to open VNC session");
                                     let _ = event_tx.send(AgentToServer::VncClosed {
                                         session_id,

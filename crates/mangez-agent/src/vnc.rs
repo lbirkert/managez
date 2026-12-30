@@ -1,12 +1,17 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Result, anyhow};
 use base64::Engine;
 use mangez_core::AgentToServer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::Mutex;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use uuid::Uuid;
+
+use crate::vnc_provision::{VncEndpoint, VncProvisioner};
 
 enum VncCommand {
     Data(Vec<u8>),
@@ -18,36 +23,62 @@ pub struct VncManager {
     default_target: String,
     sessions: HashMap<Uuid, UnboundedSender<VncCommand>>,
     outbound: UnboundedSender<AgentToServer>,
+    auto_provision: bool,
+    vnc_password: Option<String>,
+    provisioner: Arc<Mutex<VncProvisioner>>,
 }
 
 impl VncManager {
-    pub fn new(outbound: UnboundedSender<AgentToServer>, default_target: String) -> Self {
+    pub fn new(
+        outbound: UnboundedSender<AgentToServer>,
+        default_target: String,
+        auto_provision: bool,
+        vnc_password: Option<String>,
+    ) -> Self {
         Self {
             default_target,
             sessions: HashMap::new(),
             outbound,
+            auto_provision,
+            vnc_password,
+            provisioner: Arc::new(Mutex::new(VncProvisioner::new())),
         }
     }
 
-    pub async fn open(&mut self, session_id: Uuid) -> Result<()> {
+    pub fn open(&mut self, session_id: Uuid) -> Result<()> {
         if self.sessions.contains_key(&session_id) {
             return Err(anyhow!("VNC session already exists"));
         }
 
-        let stream = TcpStream::connect(&self.default_target)
-            .await
-            .map_err(|err| {
-                anyhow!(
-                    "failed to connect to VNC server {}: {err}",
-                    self.default_target
-                )
-            })?;
-        let _ = stream.set_nodelay(true);
-        let (mut reader, mut writer) = stream.into_split();
         let (command_tx, mut command_rx) = mpsc::unbounded_channel::<VncCommand>();
+        self.sessions.insert(session_id, command_tx);
+
+        let target = self.default_target.clone();
         let outbound = self.outbound.clone();
+        let auto_provision = self.auto_provision;
+        let vnc_password = self.vnc_password.clone();
+        let provisioner = self.provisioner.clone();
 
         tokio::spawn(async move {
+            let stream = match connect_stream(
+                &target,
+                auto_provision,
+                vnc_password.as_deref(),
+                provisioner,
+            )
+            .await
+            {
+                Ok(stream) => stream,
+                Err(reason) => {
+                    let _ = outbound.send(AgentToServer::VncClosed {
+                        session_id,
+                        reason: Some(reason),
+                    });
+                    return;
+                }
+            };
+            let _ = stream.set_nodelay(true);
+            let (mut reader, mut writer) = stream.into_split();
             let mut buffer = [0_u8; 16 * 1024];
             let reason = loop {
                 tokio::select! {
@@ -82,7 +113,6 @@ impl VncManager {
             let _ = outbound.send(AgentToServer::VncClosed { session_id, reason });
         });
 
-        self.sessions.insert(session_id, command_tx);
         Ok(())
     }
 
@@ -104,6 +134,55 @@ impl VncManager {
         if let Some(sender) = self.sessions.remove(session_id) {
             let _ = sender.send(VncCommand::Close);
         }
+    }
+}
+
+async fn connect_stream(
+    target: &str,
+    auto_provision: bool,
+    password: Option<&str>,
+    provisioner: Arc<Mutex<VncProvisioner>>,
+) -> Result<TcpStream, String> {
+    let first_error =
+        match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(target)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => err.to_string(),
+            Err(_) => "connection timed out".to_owned(),
+        };
+
+    if !auto_provision {
+        return Err(format!(
+            "failed to connect to VNC server {target}: {first_error}"
+        ));
+    }
+    let Some(endpoint) = VncEndpoint::parse(target) else {
+        return Err(format!(
+            "failed to connect to VNC server {target}: {first_error}"
+        ));
+    };
+    if !endpoint.is_loopback() {
+        return Err(format!(
+            "failed to connect to VNC server {target}: {first_error}"
+        ));
+    }
+
+    {
+        let mut guard = provisioner.lock().await;
+        if let Err(err) = guard.ensure(target, password).await {
+            return Err(format!(
+                "failed to connect to VNC server {target}: {first_error}; automatic VNC setup failed: {err}"
+            ));
+        }
+    }
+
+    match tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(target)).await {
+        Ok(Ok(stream)) => Ok(stream),
+        Ok(Err(err)) => Err(format!(
+            "failed to connect to VNC server {target}: {err} (automatic VNC setup did not leave a listener)"
+        )),
+        Err(_) => Err(format!(
+            "failed to connect to VNC server {target}: connection timed out after setup"
+        )),
     }
 }
 
@@ -132,9 +211,9 @@ mod tests {
         });
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut manager = VncManager::new(tx, target);
+        let mut manager = VncManager::new(tx, target, false, None);
         let session_id = Uuid::new_v4();
-        manager.open(session_id).await.expect("open vnc");
+        manager.open(session_id).expect("open vnc");
 
         let banner = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
