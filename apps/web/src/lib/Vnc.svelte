@@ -1,5 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import {
+		ChevronLeft,
+		ChevronRight,
+		Clipboard,
+		Maximize,
+		Minimize,
+		Settings,
+		X
+	} from '@lucide/svelte';
 	import { PUBLIC_API_URL } from '$app/env/public';
 	import type RFB from '@novnc/novnc';
 
@@ -23,6 +32,11 @@
 	let needPassword = $state(false);
 	let username = $state('');
 	let password = $state('');
+	let sidebarOpen = $state(true);
+	let panel = $state<'none' | 'clipboard' | 'settings'>('none');
+	let clipboardText = $state('');
+	let scaleViewport = $state(true);
+	let viewOnly = $state(false);
 
 	let rfb: RFB | undefined;
 	let socket: WebSocket | undefined;
@@ -42,6 +56,13 @@
 		clipboardTimer = setTimeout(() => (clipboardStatus = ''), 2000);
 	}
 
+	function sendClipboardText() {
+		if (!rfb || status !== 'connected') return;
+		if (!clipboardText) return;
+		rfb.clipboardPasteFrom(clipboardText);
+		flashClipboard('Sent to remote');
+	}
+
 	async function pasteClipboard() {
 		if (!rfb) return;
 		try {
@@ -50,6 +71,7 @@
 				flashClipboard('Clipboard empty');
 				return;
 			}
+			clipboardText = text;
 			rfb.clipboardPasteFrom(text);
 			flashClipboard('Sent to remote');
 		} catch {
@@ -78,8 +100,21 @@
 		const text = event.clipboardData?.getData('text/plain');
 		if (!text) return;
 		event.preventDefault();
+		clipboardText = text;
 		rfb.clipboardPasteFrom(text);
 		flashClipboard('Sent to remote');
+	}
+
+	function togglePanel(next: 'clipboard' | 'settings') {
+		panel = panel === next ? 'none' : next;
+	}
+
+	function applyScale() {
+		if (rfb) rfb.scaleViewport = scaleViewport;
+	}
+
+	function applyViewOnly() {
+		if (rfb) rfb.viewOnly = viewOnly;
 	}
 
 	function submitCredentials(event: SubmitEvent) {
@@ -107,15 +142,17 @@
 				const client = new RFBClient(container, ws);
 				rfb = client;
 				client.background = '#000000';
-				client.scaleViewport = true;
+				client.scaleViewport = scaleViewport;
 				client.resizeSession = false;
+				client.viewOnly = viewOnly;
 				client.focusOnClick = true;
 
 				client.addEventListener('clipboard', (event) => {
 					if (disposed) return;
 					const text = (event as CustomEvent<{ text?: string }>).detail?.text;
-					if (typeof text === 'string' && text.length > 0 && navigator.clipboard) {
-						navigator.clipboard.writeText(text).catch(() => {});
+					if (typeof text === 'string' && text.length > 0) {
+						clipboardText = text;
+						if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
 						flashClipboard('Copied from remote');
 					}
 				});
@@ -140,6 +177,7 @@
 				});
 
 				client.addEventListener('securityfailure', (event) => {
+					if (disposed) return;
 					const detail = (event as CustomEvent<{ status?: string }>).detail;
 					status = 'error';
 					error = detail?.status
@@ -205,23 +243,6 @@
 				{#if error}
 					<span class="error small">{error}</span>
 				{/if}
-				<button
-					type="button"
-					class="btn btn-secondary btn-sm"
-					title="Send local clipboard to remote"
-					disabled={status !== 'connected'}
-					onclick={pasteClipboard}
-				>
-					Paste clipboard
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary btn-sm"
-					title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-					onclick={toggleFullscreen}
-				>
-					{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-				</button>
 				<button class="btn btn-secondary btn-sm" onclick={onclose}>Close</button>
 			</div>
 		</header>
@@ -252,6 +273,99 @@
 				<button type="submit">Connect</button>
 			</form>
 		{/if}
-		<div class="modal-body vnc-body" bind:this={container}></div>
+		<div class="modal-body vnc-stage">
+			{#if sidebarOpen}
+				<aside class="vnc-sidebar" aria-label="VNC controls">
+					<button
+						type="button"
+						class="vnc-side-btn"
+						title="Hide VNC sidebar"
+						onclick={() => {
+							sidebarOpen = false;
+							panel = 'none';
+						}}
+					>
+						<ChevronLeft size={17} />
+					</button>
+					<span class="vnc-side-sep"></span>
+					<button
+						type="button"
+						class={{ 'vnc-side-btn': true, active: panel === 'clipboard' }}
+						title="Clipboard"
+						onclick={() => togglePanel('clipboard')}
+					>
+						<Clipboard size={17} />
+					</button>
+					<button
+						type="button"
+						class="vnc-side-btn"
+						title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+						onclick={toggleFullscreen}
+					>
+						{#if fullscreen}
+							<Minimize size={17} />
+						{:else}
+							<Maximize size={17} />
+						{/if}
+					</button>
+					<button
+						type="button"
+						class={{ 'vnc-side-btn': true, active: panel === 'settings' }}
+						title="VNC settings"
+						onclick={() => togglePanel('settings')}
+					>
+						<Settings size={17} />
+					</button>
+				</aside>
+			{:else}
+				<button
+					type="button"
+					class="vnc-side-open"
+					title="Show VNC sidebar"
+					onclick={() => (sidebarOpen = true)}
+				>
+					<ChevronRight size={17} />
+				</button>
+			{/if}
+
+			{#if sidebarOpen && panel === 'clipboard'}
+				<div class="vnc-panel">
+					<div class="vnc-panel-head">
+						<Clipboard size={14} />
+						<span>Clipboard</span>
+					</div>
+					<p class="muted small">Edit clipboard content below to send it to the remote session.</p>
+					<textarea
+						class="vnc-clipboard-text"
+						rows="5"
+						placeholder="Clipboard content…"
+						bind:value={clipboardText}
+						oninput={sendClipboardText}
+					></textarea>
+					<button type="button" class="btn btn-secondary btn-sm" onclick={pasteClipboard}>
+						Read browser clipboard
+					</button>
+				</div>
+			{/if}
+
+			{#if sidebarOpen && panel === 'settings'}
+				<div class="vnc-panel">
+					<div class="vnc-panel-head">
+						<Settings size={14} />
+						<span>Settings</span>
+					</div>
+					<label class="vnc-toggle">
+						<input type="checkbox" bind:checked={scaleViewport} onchange={applyScale} />
+						Scale viewport to window
+					</label>
+					<label class="vnc-toggle">
+						<input type="checkbox" bind:checked={viewOnly} onchange={applyViewOnly} />
+						View only
+					</label>
+				</div>
+			{/if}
+
+			<div class="vnc-canvas vnc-body" bind:this={container}></div>
+		</div>
 	</div>
 </div>
