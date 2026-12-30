@@ -18,14 +18,14 @@ The current focus is **agent-first standalone host management**: an easy-to-inst
 Implemented in the current scaffold:
 
 - **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
-- **One-line installer** — served at `/api/agent/install.sh` (Linux/macOS/BSD) and `/api/agent/install.ps1` (Windows); the script detects the machine architecture and obtains the agent by building from a local checkout when `--source-dir` is given (as `just dev` does), otherwise by trying the optional server binary endpoint, GitHub release, or a local Rust build (binaries are never uploaded to the server). The server ships no prebuilt binaries by default; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick the OS target and run mode for every install command.
-- **Agent management API + UI** — create enrollment tokens, copy a ready-to-run install or uninstall command, view machines with live/offline status and CPU/RAM/disk bars, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), a machine detail page with CPU/RAM/disk histograms, console/VNC shortcuts, shutdown/reboot actions, and machine removal. The UI auto-refreshes every 5 seconds.
+- **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent by trying an explicit `--binary`/`--binary-url`, the optional server binary endpoint, the GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never uploaded to the server). The server ships no prebuilt binaries by default; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
+- **Agent management API + UI** — create enrollment tokens, list/remove pending install links, copy a ready-to-run install or uninstall command, view machines in a compact list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), a machine detail page with colored line-chart CPU/RAM/disk histograms (absolute + percentage values), console/VNC shortcuts, shutdown/reboot actions, and machine removal. The UI auto-refreshes every 5 seconds.
 - **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
-- **VNC console over the agent tunnel** — browser noVNC session relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Supports VNC password prompts and role-gated access (`console.access`).
+- **VNC console over the agent tunnel** — browser noVNC session with fullscreen mode and shared clipboard (local copy/paste syncs with the remote session), relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Supports VNC password prompts and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
 - **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. The sidebar footer shows the signed-in user with a Gravatar (entropy fallback to initials); clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
-- **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired sidebar shell, project selector, expandable machine tree, overview cards, monochrome high-contrast theme, and a circuit-pattern sign-in screen.
+- **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, machine links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events.
 - **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx, and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
@@ -102,7 +102,7 @@ docker compose up --build
 
 1. Register in the UI; this creates a user, a first project, and an `owner` membership.
 2. In **Add a machine**, optionally choose a name and token lifetime, then click **Generate install command**.
-3. Pick the **target machine** OS (**Linux**, **macOS**, **Windows**, or **BSD**) and the **run mode**, copy the command, and run it on that machine. The target OS is explicit and is never inferred from the browser; the installer detects the machine architecture itself:
+3. Pick **Unix** or **Windows** and the **run mode**, copy the command, and run it on that machine. The OS family is selected explicitly in the UI (never inferred from the browser); the installer detects Linux/macOS/BSD and the machine architecture itself:
    - `system` — root/admin install; systemd system service on Linux, LaunchDaemon on macOS, or SYSTEM startup task on Windows.
    - `user` — non-root install; systemd `--user` service, macOS LaunchAgent, or Windows logon task. On Linux you may need `loginctl enable-linger $USER` to survive logout.
    - `transient` — test mode; no install, package, or config is written. The downloaded/built binary lives only for the run and is discarded on exit, and the machine disappears from the dashboard when the agent stops.
@@ -112,13 +112,12 @@ docker compose up --build
 
    ```bash
    curl -fsSL 'http://localhost:8080/api/agent/install.sh' | sudo sh -s -- \
-     --server 'http://localhost:8080' --token '<one-time-token>' \
-     --target linux --mode system --name 'web-1'
+     --token '<one-time-token>' --mode system --name 'web-1'
    ```
 
-   On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-Target windows -Mode ...`).
+   The API rewrites the `{{SERVER_URL}}` placeholder in the served script to the reachable public URL, so the command carries no server or target flags. On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-Token ... -Mode ...`).
 
-4. The installer tries the server binary endpoint and the GitHub release, falls back to building `mangez-agent` locally with Rust if neither has a binary (or immediately builds from a local checkout when given `--source-dir`, as `just dev` does), enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
+4. The installer tries the server binary endpoint and the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `mangez-agent` locally with Rust if neither has a binary. It enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Open a machine's page from the sidebar tree for resource histograms, **Terminal**/**VNC**, and shutdown/reboot controls. VNC connects to a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`). The agent automatically starts or provisions a local VNC server on demand; set `"vnc_auto": false` in `agent.json` to disable this, or `"vnc_password": "…"` to protect managed servers. Each install box also includes a ready-to-copy uninstall command (`uninstall-agent.sh` / `uninstall-agent.ps1`).
 6. Use **Project settings** (first sidebar item) to rename/delete a project, **Members** to invite people and manage roles, and click your Gravatar/name in the sidebar footer for **User settings** (profile, password, active sessions).
 
@@ -137,7 +136,7 @@ just dev             # builds the agent fresh, runs API on :8080 and web on :517
 just build           # builds the Rust workspace and the web app
 ```
 
-`just dev` sets `DEV_AGENT_SOURCE_DIR` so generated install commands build `mangez-agent` from the local checkout in a fresh temporary `CARGO_TARGET_DIR` on every install and launcher start (no binary is staged or served by the dev server, and no build cache is kept). Nothing is staged by `just build` or Docker either.
+The dev server embeds the current checkout in its build-time source archive, so generated install commands build `mangez-agent` from the local source in a fresh temporary `CARGO_TARGET_DIR` on every install and launcher start (no binary is staged or served by the dev server, and no build cache is kept). Nothing is staged by `just build` or Docker either.
 
 In local development leave `PUBLIC_API_URL` empty so the browser calls the web origin and Vite proxies `/api` (including WebSocket terminal traffic) to `http://127.0.0.1:8080`. Override the target with `API_PROXY_TARGET` if the API runs elsewhere.
 
@@ -162,12 +161,11 @@ npm install
 npm run dev          # proxies /api to http://localhost:8080
 ```
 
-`just dev` sets `DEV_AGENT_SOURCE_DIR` to the checkout so generated install commands build the agent from local source in a fresh temporary target directory (no cache, no download from the server). To test the agent manually without Docker:
+The dev server serves its embedded source archive at `/api/agent/source.zip`, so generated install commands build the agent from local source in a fresh temporary target directory (no cache, no download of prebuilt binaries from the server). To test the agent manually without Docker:
 
 ```bash
 curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
-  --server http://localhost:8080 --token '<token>' \
-  --target linux --mode transient --source-dir "$PWD"
+  --token '<token>' --mode transient
 ```
 
 For a root transient session use `--mode transient-root` under `sudo sh` (or pick **Transient (root)** in the UI).
@@ -210,7 +208,8 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET/PATCH/DELETE | `/api/projects/{id}/providers/{pid}` | Manage provider connection |
 | GET | `/api/projects/{id}/providers/{pid}/resources` | List resources (501 until provider implemented) |
 | GET | `/api/projects/{id}/agents` | List machines with status + latest metrics |
-| POST | `/api/projects/{id}/agents/enrollment-tokens` | Create one-time enrollment token + install command |
+| GET/POST | `/api/projects/{id}/agents/enrollment-tokens` | List pending enrollment links / create one-time token + install commands |
+| DELETE | `/api/projects/{id}/agents/enrollment-tokens/{tid}` | Revoke a pending enrollment link |
 | DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
 | GET | `/api/projects/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
@@ -224,6 +223,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/agent/uninstall.ps1` | Public: Windows uninstall script |
 | GET | `/api/agent/version/{target}` | Public: agent version expected for a binary target |
 | GET | `/api/agent/download/{target}?version=` | Public: serve optional `mangez-agent-<os>-<arch>` binary from `AGENT_BINARY_DIR` |
+| GET | `/api/agent/source.zip` | Public: embedded agent source archive for local builds |
 | GET | `/api/projects/{id}/audit` | Audit events |
 
 Invitation links are generated by the web UI using the browser's current origin (`/invite/<token>`). Planned routes: fuller true resource action controls (start/stop/restart), provider resource actions.

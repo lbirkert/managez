@@ -32,9 +32,7 @@ dev:
     trap 'exit 130' INT
     trap 'exit 143' TERM
     (cd apps/web && npm install)
-    # In dev the installer builds mangez-agent from this checkout on the
-    # target machine (fresh temp target dir, no cached binary).
-    DEV_AGENT_SOURCE_DIR="$PWD" cargo run -p mangez-server &
+    cargo run -p mangez-server &
     api_pid=$!
     (cd apps/web && npm run dev) &
     web_pid=$!

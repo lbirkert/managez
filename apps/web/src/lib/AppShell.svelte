@@ -5,7 +5,7 @@
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
 	import ProjectIcon from '#lib/ProjectIcon.svelte';
-	import { roleLabel, type Agent, type Me } from '#lib/state.svelte.js';
+	import type { Agent, Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
 	const SIDEBAR_DEFAULT_WIDTH = 248;
@@ -36,12 +36,10 @@
 	const project = $derived(
 		me.projects.find((item) => item.project_id === activeProjectId) ?? null
 	);
-	const onlineAgents = $derived(agents.filter((agent) => agent.online));
 	const machineId = $derived.by(() => {
 		const match = path.match(/^\/projects\/[^/]+\/machines\/([^/]+)/);
 		return match ? decodeURIComponent(match[1]) : '';
 	});
-	const currentAgent = $derived(agents.find((agent) => agent.id === machineId) ?? null);
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
@@ -173,7 +171,6 @@
 						>
 							<ProjectIcon name={item.project_name} iconUrl={item.icon_url} size={18} />
 							<span class="project-menu-name">{item.project_name}</span>
-							<span class="project-menu-role">{roleLabel(item.role)}</span>
 						</button>
 					{/each}
 					{#if me.projects.length > 0}
@@ -254,13 +251,6 @@
 		{/if}
 
 		<div class="sidebar-footer">
-			<div
-				class="sidebar-status"
-				title={`${onlineAgents.length} of ${agents.length} machines online`}
-			>
-				<span class={onlineAgents.length > 0 ? 'status-dot active' : 'status-dot'}></span>
-				<span class="sidebar-label">{onlineAgents.length} of {agents.length} machines online</span>
-			</div>
 			<a
 				class={`sidebar-account${path === '/settings' ? ' active' : ''}`}
 				href="/settings"
@@ -290,35 +280,6 @@
 	></div>
 
 	<main class="content">
-		<div class="content-breadcrumb">
-			<a href="/">Projects</a>
-			{#if project}
-				<span aria-hidden="true">/</span>
-				<a href={`${projectBase}/machines`}>{project.project_name}</a>
-			{/if}
-			{#if path === '/settings'}
-				<span aria-hidden="true">/</span>
-				<span class="current">User settings</span>
-			{:else if path === '/projects/new'}
-				<span aria-hidden="true">/</span>
-				<span class="current">New project</span>
-			{:else if project && path === `${projectBase}/settings`}
-				<span aria-hidden="true">/</span>
-				<span class="current">Project settings</span>
-			{:else if project && path === `${projectBase}/members`}
-				<span aria-hidden="true">/</span>
-				<span class="current">Members</span>
-			{:else if project && (path === `${projectBase}/machines` || machineId)}
-				<span aria-hidden="true">/</span>
-				{#if machineId}
-					<a href={`${projectBase}/machines`}>Machines</a>
-					<span aria-hidden="true">/</span>
-					<span class="current">{currentAgent?.name ?? 'Machine'}</span>
-				{:else}
-					<span class="current">Machines</span>
-				{/if}
-			{/if}
-		</div>
 		{@render children()}
 	</main>
 </div>

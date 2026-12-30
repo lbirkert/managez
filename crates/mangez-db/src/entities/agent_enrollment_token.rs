@@ -10,6 +10,8 @@ pub struct Model {
     pub name: Option<String>,
     #[serde(skip_serializing)]
     pub token_hash: String,
+    #[serde(skip_serializing)]
+    pub token: Option<String>,
     pub created_by: Option<Uuid>,
     pub expires_at: DateTimeWithTimeZone,
     pub used_at: Option<DateTimeWithTimeZone>,

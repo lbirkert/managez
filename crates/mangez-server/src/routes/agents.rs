@@ -71,16 +71,14 @@ fn build_install_command(
     name: Option<&str>,
     target: &str,
     mode: &str,
-    source_dir: Option<&str>,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let mut command = if target == "windows" {
         let qbase = powershell_single_quote(base);
         let qtoken = powershell_single_quote(token);
-        let qtarget = powershell_single_quote(target);
         let qmode = powershell_single_quote(mode);
         let mut command = format!(
-            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -Server {qbase} -Token {qtoken} -Target {qtarget} -Mode {qmode}\""
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -Token {qtoken} -Mode {qmode}\""
         );
         if let Some(name) = name {
             // Insert before the closing quote of -Command.
@@ -89,44 +87,29 @@ fn build_install_command(
             command.push_str(&suffix);
             command.push('"');
         }
-        if let Some(source_dir) = source_dir {
-            let suffix = format!(" -SourceDir {}", powershell_single_quote(source_dir));
-            command.truncate(command.len() - 1);
-            command.push_str(&suffix);
-            command.push('"');
-        }
         command
     } else {
         let qbase = shell_single_quote(base);
         let qtoken = shell_single_quote(token);
-        let qtarget = shell_single_quote(target);
         let shell = if matches!(mode, "system" | "transient-root") {
             "sudo sh"
         } else {
             "sh"
         };
         let mut command = format!(
-            "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --server {qbase} --token {qtoken} --target {qtarget} --mode {mode}"
+            "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --token {qtoken} --mode {mode}"
         );
         if let Some(name) = name {
             command.push_str(&format!(" --name {}", shell_single_quote(name)));
-        }
-        if let Some(source_dir) = source_dir {
-            command.push_str(&format!(" --source-dir {}", shell_single_quote(source_dir)));
         }
         command
     };
     Some(std::mem::take(&mut command))
 }
 
-/// Target operating systems shown in the UI. The installer script detects the
-/// machine architecture itself and selects the matching binary target.
-const INSTALL_TARGETS: [(&str, &str); 4] = [
-    ("linux", "Linux"),
-    ("macos", "macOS"),
-    ("windows", "Windows"),
-    ("bsd", "BSD"),
-];
+/// Target families shown in the UI. The installer detects the concrete OS and
+/// architecture itself, so Linux, macOS and BSD share one Unix option.
+const INSTALL_TARGETS: [(&str, &str); 2] = [("unix", "Unix"), ("windows", "Windows")];
 
 /// Binary asset target identifiers accepted by the download/version endpoints.
 const AGENT_TARGETS: [(&str, &str); 9] = [
@@ -146,6 +129,78 @@ fn install_target_entries() -> Vec<(&'static str, &'static str, bool)> {
         .iter()
         .map(|(target, label)| (*target, *label, true))
         .collect()
+}
+
+fn enrollment_install_commands(
+    public_url: Option<&str>,
+    token: &str,
+    name: Option<&str>,
+) -> Vec<Value> {
+    install_target_entries()
+        .iter()
+        .map(|(target, label, available)| {
+            let commands = serde_json::Map::from_iter(INSTALL_MODES.iter().map(|mode| {
+                (
+                    (*mode).to_owned(),
+                    json!(build_install_command(public_url, token, name, target, mode)),
+                )
+            }));
+            json!({
+                "target": target,
+                "label": label,
+                "available": available,
+                "commands": commands,
+            })
+        })
+        .collect()
+}
+
+fn enrollment_token_json(
+    record: &agent_enrollment_token::Model,
+    public_url: Option<&str>,
+) -> Value {
+    let token = record.token.as_deref().unwrap_or("");
+    let install_commands = enrollment_install_commands(public_url, token, record.name.as_deref());
+    let install_command =
+        build_install_command(public_url, token, record.name.as_deref(), "unix", "system");
+    json!({
+        "id": record.id,
+        "token": token,
+        "name": record.name,
+        "expires_at": record.expires_at,
+        "created_at": record.created_at,
+        "install_command": install_command,
+        "install_commands": install_commands,
+    })
+}
+
+fn request_base_url(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(url) = state.config.public_url.as_deref() {
+        return url.trim_end_matches('/').to_owned();
+    }
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("localhost:8080");
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| *value == "http" || *value == "https")
+        .unwrap_or("http");
+    format!("{scheme}://{host}")
+}
+
+fn render_server_url(template: &str, base_url: &str, powershell: bool) -> String {
+    let escaped = if powershell {
+        base_url.replace('\'', "''")
+    } else {
+        base_url.replace('\'', "'\\''")
+    };
+    template.replace("{{SERVER_URL}}", &escaped)
 }
 
 pub async fn list_agents(
@@ -208,6 +263,7 @@ pub async fn create_enrollment_token(
     State(state): State<AppState>,
     auth_session: AuthSession,
     Path(project_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(payload): Json<CreateEnrollmentTokenRequest>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     require_permission(
@@ -246,6 +302,7 @@ pub async fn create_enrollment_token(
         project_id: Set(project_id),
         name: Set(name.clone()),
         token_hash: Set(hash_opaque_token(&token)),
+        token: Set(Some(token.clone())),
         created_by: Set(Some(auth_session.user.id)),
         expires_at: Set(expires_at),
         used_at: Set(None),
@@ -264,62 +321,80 @@ pub async fn create_enrollment_token(
     )
     .await;
 
-    let target_entries = install_target_entries();
-    let install_commands: Vec<Value> = target_entries
-        .iter()
-        .map(|(target, label, available)| {
-            let commands = serde_json::Map::from_iter(INSTALL_MODES.iter().map(|mode| {
-                (
-                    (*mode).to_owned(),
-                    json!(build_install_command(
-                        state.config.public_url.as_deref(),
-                        &token,
-                        name.as_deref(),
-                        target,
-                        mode,
-                        state
-                            .config
-                            .dev_agent_source_dir
-                            .as_deref()
-                            .and_then(|path| path.to_str()),
-                    )),
-                )
-            }));
-            json!({
-                "target": target,
-                "label": label,
-                "available": available,
-                "commands": commands,
-            })
-        })
-        .collect();
-    let default_target = target_entries.first();
-    let install_command = default_target.and_then(|(target, _, _)| {
-        build_install_command(
-            state.config.public_url.as_deref(),
-            &token,
-            name.as_deref(),
-            target,
-            "system",
-            state
-                .config
-                .dev_agent_source_dir
-                .as_deref()
-                .and_then(|path| path.to_str()),
-        )
-    });
-
+    let base_url = request_base_url(&state, &headers);
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(json!({
-            "id": record.id,
-            "token": token,
-            "name": name,
-            "expires_at": expires_at,
-            "install_command": install_command,
-            "install_commands": install_commands,
-        })),
+        Json(enrollment_token_json(&record, Some(&base_url))),
     ))
+}
+
+pub async fn list_enrollment_tokens(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path(project_id): Path<Uuid>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let now = Utc::now().fixed_offset();
+    let tokens = agent_enrollment_token::Entity::find()
+        .filter(agent_enrollment_token::Column::ProjectId.eq(project_id))
+        .filter(agent_enrollment_token::Column::UsedAt.is_null())
+        .filter(agent_enrollment_token::Column::ExpiresAt.gt(now))
+        .order_by_desc(agent_enrollment_token::Column::CreatedAt)
+        .all(&state.db)
+        .await?;
+
+    let base_url = request_base_url(&state, &headers);
+    let items: Vec<Value> = tokens
+        .iter()
+        .map(|record| enrollment_token_json(record, Some(&base_url)))
+        .collect();
+
+    Ok(Json(json!({ "tokens": items })))
+}
+
+pub async fn delete_enrollment_token(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, token_id)): Path<(Uuid, Uuid)>,
+) -> ApiResult<axum::http::StatusCode> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let record = agent_enrollment_token::Entity::find()
+        .filter(agent_enrollment_token::Column::Id.eq(token_id))
+        .filter(agent_enrollment_token::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    agent_enrollment_token::Entity::delete_by_id(record.id)
+        .exec(&state.db)
+        .await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "agent.enrollment_token.delete",
+        Some(record.id.to_string()),
+        json!({ "name": record.name }),
+    )
+    .await;
+
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 pub async fn delete_agent(
@@ -1149,10 +1224,16 @@ pub async fn agent_action(
     ))
 }
 
-pub async fn install_script() -> Response {
+pub async fn install_script(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let base = request_base_url(&state, &headers);
+    let script = render_server_url(
+        include_str!("../../../../scripts/install-agent.sh"),
+        &base,
+        false,
+    );
     (
         [(header::CONTENT_TYPE, "text/x-shellscript; charset=utf-8")],
-        include_str!("../../../../scripts/install-agent.sh"),
+        script,
     )
         .into_response()
 }
@@ -1165,10 +1246,31 @@ pub async fn uninstall_script() -> Response {
         .into_response()
 }
 
-pub async fn install_script_windows() -> Response {
+pub async fn install_script_windows(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let base = request_base_url(&state, &headers);
+    let script = render_server_url(
+        include_str!("../../../../scripts/install-agent.ps1"),
+        &base,
+        true,
+    );
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        include_str!("../../../../scripts/install-agent.ps1"),
+        script,
+    )
+        .into_response()
+}
+
+pub async fn agent_source_archive() -> Response {
+    let bytes: &'static [u8] = include_bytes!(concat!(env!("OUT_DIR"), "/agent-source.zip"));
+    (
+        [
+            (header::CONTENT_TYPE, "application/zip"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"mangez-agent-source.zip\"",
+            ),
+        ],
+        bytes,
     )
         .into_response()
 }

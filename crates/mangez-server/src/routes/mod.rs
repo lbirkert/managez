@@ -83,7 +83,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/projects/{project_id}/agents", get(agents::list_agents))
         .route(
             "/projects/{project_id}/agents/enrollment-tokens",
-            post(agents::create_enrollment_token),
+            get(agents::list_enrollment_tokens).post(agents::create_enrollment_token),
+        )
+        .route(
+            "/projects/{project_id}/agents/enrollment-tokens/{token_id}",
+            delete(agents::delete_enrollment_token),
         )
         .route(
             "/projects/{project_id}/agents/{agent_id}",
@@ -119,6 +123,7 @@ pub fn build_router(state: AppState) -> Router {
             get(agents::download_agent_binary),
         )
         .route("/agent/version/{target}", get(agents::agent_binary_version))
+        .route("/agent/source.zip", get(agents::agent_source_archive))
         .with_state(state.clone());
 
     let mut router = Router::new()

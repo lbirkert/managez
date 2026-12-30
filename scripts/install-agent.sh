@@ -1,39 +1,36 @@
 #!/bin/sh
 # mangez-agent installer for Linux, macOS and BSD.
 #
-# Usage:
-#   curl -fsSL "$SERVER/api/agent/install.sh" | sudo sh -s -- \
-#     --server "$SERVER" --token "$ENROLLMENT_TOKEN" --target linux \
-#     --mode system [--name "my-box"]
+# The server embeds its URL into this script before serving it. Usage:
+#   curl -fsSL 'https://mangez.example.com/api/agent/install.sh' | sudo sh -s -- \
+#     --token 'ENROLLMENT_TOKEN' --mode system [--name 'my-box']
 #
-# Target is the destination operating system (linux, macos or bsd); the
-# installer detects the architecture itself. Windows machines use
-# /api/agent/install.ps1 instead.
+# The concrete OS and architecture are detected automatically on the target
+# machine. Windows machines use /api/agent/install.ps1 instead.
 #
 # The installer tries to download a prebuilt agent binary first (server binary
-# endpoint or GitHub release). If none is available it builds the agent locally with
-# Rust (the binary is never uploaded to the server).
+# endpoint or GitHub release). If none is available it downloads the server's
+# agent source archive and builds the agent locally with Rust (binaries are
+# never uploaded to the server).
 #
 # Modes:
-#   system     Runs as root; installs a systemd service (Linux) or launchd daemon (macOS).
-#   user       Runs without root; installs a user systemd service or launchd agent.
-#   transient  Runs without root or a service; keeps no config or files and is
-#              removed from the dashboard when stopped.
+#   system          Runs as root; systemd service (Linux) or launchd daemon (macOS).
+#   user            Runs without root; user systemd service or launchd agent.
+#   transient       Test run without root; no config/files, removed on stop.
+#   transient-root  Test run as root; no config/files, enables host auto-setup.
 #
 # The installed `mangez-agent` command is a small launcher script. On every
 # start it asks the server for the current agent version, downloads or builds
-# that matching binary, and runs it. No build cache is kept.
+# that matching binary in a fresh temp directory, and runs it. No cache is kept.
 set -eu
 
-SERVER=""
+SERVER='{{SERVER_URL}}'
 TOKEN=""
 NAME=""
 BINARY=""
 BINARY_URL=""
-TARGET=""
 MODE="system"
 VNC_TARGET=""
-SOURCE_DIR=""
 REPO_URL="${MANGEZ_REPO_URL:-https://github.com/lbirkert/mangez.git}"
 RELEASE_BASE_URL="${MANGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/mangez/releases/download}"
 VERSION=""
@@ -43,10 +40,7 @@ usage() {
 Install and enroll the mangez agent.
 
 Options:
-  --server URL        Base URL of the mangez server (required)
   --token TOKEN       One-time enrollment token (required)
-  --target OS         Destination machine OS (required: linux, macos or bsd).
-                      The machine architecture is detected automatically.
   --mode MODE         How the agent runs:
                         system          root system service (systemd/launchd), default
                         user            non-root user service (systemd --user/LaunchAgent)
@@ -56,18 +50,14 @@ Options:
   --vnc-target ADDR   Local VNC server address (default: 127.0.0.1:5900)
   --binary PATH       Use a local mangez-agent binary instead of downloading/building
   --binary-url URL    Download the binary from a custom URL
-  --source-dir PATH   Build locally from a mangez git checkout (fresh, no cache)
   -h, --help          Show this help
+
+The server URL is embedded in this script automatically.
 EOF
 }
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--server)
-			[ $# -ge 2 ] || { echo "error: --server needs a value" >&2; exit 2; }
-			SERVER="$2"
-			shift 2
-			;;
 		--token)
 			[ $# -ge 2 ] || { echo "error: --token needs a value" >&2; exit 2; }
 			TOKEN="$2"
@@ -76,11 +66,6 @@ while [ $# -gt 0 ]; do
 		--name)
 			[ $# -ge 2 ] || { echo "error: --name needs a value" >&2; exit 2; }
 			NAME="$2"
-			shift 2
-			;;
-		--target)
-			[ $# -ge 2 ] || { echo "error: --target needs a value" >&2; exit 2; }
-			TARGET="$2"
 			shift 2
 			;;
 		--mode)
@@ -103,11 +88,6 @@ while [ $# -gt 0 ]; do
 			BINARY_URL="$2"
 			shift 2
 			;;
-		--source-dir)
-			[ $# -ge 2 ] || { echo "error: --source-dir needs a value" >&2; exit 2; }
-			SOURCE_DIR="$2"
-			shift 2
-			;;
 		-h|--help)
 			usage
 			exit 0
@@ -120,25 +100,21 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-if [ -z "$SERVER" ] || [ -z "$TOKEN" ] || [ -z "$TARGET" ]; then
-	echo "error: --server, --token and --target are required" >&2
+if [ -z "$TOKEN" ]; then
+	echo "error: --token is required" >&2
 	usage >&2
 	exit 2
+fi
+
+if [ -z "$SERVER" ] || [ "$SERVER" = "{{SERVER_URL}}" ]; then
+	echo "error: this installer must be downloaded from a mangez server" >&2
+	exit 1
 fi
 
 case "$MODE" in
 	system|user|transient|transient-root) ;;
 	*)
 		echo "error: invalid --mode: $MODE (expected system, user, transient or transient-root)" >&2
-		exit 2
-		;;
-esac
-
-case "$TARGET" in
-	linux|macos|bsd) ;;
-	*)
-		echo "error: invalid --target: $TARGET (expected linux, macos or bsd)" >&2
-		echo "for Windows use /api/agent/install.ps1" >&2
 		exit 2
 		;;
 esac
@@ -155,11 +131,6 @@ case "$(uname -s)" in
 		;;
 esac
 
-if [ "$TARGET" != "$HOST_OS" ]; then
-	echo "error: target $TARGET does not match this machine's OS ($HOST_OS)" >&2
-	exit 1
-fi
-
 case "$(uname -m)" in
 	x86_64|amd64) ARCH="x86_64" ;;
 	aarch64|arm64) ARCH="aarch64" ;;
@@ -170,7 +141,7 @@ case "$(uname -m)" in
 		;;
 esac
 
-FULL_TARGET="${TARGET}-${ARCH}"
+FULL_TARGET="${HOST_OS}-${ARCH}"
 case "$FULL_TARGET" in
 	linux-x86_64|linux-aarch64|linux-armv7|macos-aarch64|macos-x86_64|bsd-x86_64|bsd-aarch64) ;;
 	*)
@@ -261,40 +232,40 @@ try_download() {
 	return 1
 }
 
-build_local_checkout() {
-	if ! command -v cargo >/dev/null 2>&1; then
-		echo "warning: cargo not found, cannot build agent from $SOURCE_DIR" >&2
+extract_source_zip() {
+	destination="$1"
+	archive="$2"
+	mkdir -p "$destination"
+	if command -v unzip >/dev/null 2>&1; then
+		(cd "$destination" && unzip -q "$archive")
+	elif command -v busybox >/dev/null 2>&1; then
+		(cd "$destination" && busybox unzip -q "$archive")
+	else
+		echo "error: unzip is required to extract $archive" >&2
 		return 1
 	fi
-	echo "Building mangez-agent from local source $SOURCE_DIR (fresh, no cache)..." >&2
-	CARGO_TARGET_DIR="$WORK_DIR/cargo-target"
-	export CARGO_TARGET_DIR
-	if ! cargo build --quiet --release --manifest-path "$SOURCE_DIR/Cargo.toml" -p mangez-agent; then
-		return 1
-	fi
-	BUILT="$CARGO_TARGET_DIR/release/mangez-agent"
-	if [ ! -f "$BUILT" ]; then
-		echo "error: cargo build did not produce $BUILT" >&2
-		return 1
-	fi
-	cp "$BUILT" "$TMP_BIN"
 }
 
-build_from_source() {
-	echo "No prebuilt mangez-agent for $FULL_TARGET v$VERSION; building locally with Rust..." >&2
-	if ! command -v cargo >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
-		echo "error: no prebuilt agent binary is available and cargo/git were not found." >&2
-		echo "Install Rust (https://rustup.rs) and git, or pass --binary PATH." >&2
+build_from_server_source() {
+	if ! command -v cargo >/dev/null 2>&1; then
+		echo "warning: cargo not found, cannot compile the agent from the server source archive" >&2
 		return 1
 	fi
+	echo "No prebuilt mangez-agent for $FULL_TARGET v$VERSION; compiling the server source archive locally with Rust..." >&2
 	SRC_DIR="$WORK_DIR/src"
-	if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch "v$VERSION" "$REPO_URL" "$SRC_DIR" >/dev/null 2>&1; then
-		rm -rf "$SRC_DIR"
-		GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "$REPO_URL" "$SRC_DIR"
+	ARCHIVE="$WORK_DIR/source.zip"
+	if ! http_get_file "$SERVER/api/agent/source.zip" "$ARCHIVE" || [ ! -s "$ARCHIVE" ]; then
+		echo "error: failed to download the agent source archive from $SERVER" >&2
+		return 1
+	fi
+	if ! extract_source_zip "$SRC_DIR" "$ARCHIVE"; then
+		return 1
 	fi
 	CARGO_TARGET_DIR="$WORK_DIR/cargo-target"
 	export CARGO_TARGET_DIR
-	cargo build --quiet --release --manifest-path "$SRC_DIR/Cargo.toml" -p mangez-agent
+	if ! cargo build --quiet --release --manifest-path "$SRC_DIR/Cargo.toml" -p mangez-agent; then
+		return 1
+	fi
 	BUILT="$CARGO_TARGET_DIR/release/mangez-agent"
 	if [ ! -f "$BUILT" ]; then
 		echo "error: cargo build did not produce $BUILT" >&2
@@ -315,20 +286,16 @@ elif [ -n "$BINARY_URL" ]; then
 		exit 1
 	fi
 else
-	built_from_checkout=0
-	if [ -n "$SOURCE_DIR" ] && [ -f "$SOURCE_DIR/Cargo.toml" ]; then
-		if build_local_checkout; then
-			built_from_checkout=1
-		fi
-	fi
-	if [ "$built_from_checkout" -eq 0 ]; then
-		if try_download "$SERVER/api/agent/download/mangez-agent-$FULL_TARGET?version=$VERSION"; then
-			echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from server."
-		elif [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
-			echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
-		else
-			build_from_source
-		fi
+	if try_download "$SERVER/api/agent/download/mangez-agent-$FULL_TARGET?version=$VERSION"; then
+		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from server."
+	elif [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
+		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
+	elif build_from_server_source; then
+		:
+	else
+		echo "error: could not obtain a mangez-agent binary for $FULL_TARGET v$VERSION." >&2
+		echo "Install Rust (https://rustup.rs) and unzip, or pass --binary PATH." >&2
+		exit 1
 	fi
 fi
 
@@ -366,7 +333,6 @@ TARGET_Q=$(sh_quote "$FULL_TARGET")
 CONFIG_Q=$(sh_quote "$CONFIG_PATH")
 RELEASE_Q=$(sh_quote "$RELEASE_BASE_URL")
 REPO_Q=$(sh_quote "$REPO_URL")
-SOURCE_Q=$(sh_quote "$SOURCE_DIR")
 LAUNCHER_TMP="$(mktemp "${TMPDIR:-/tmp}/mangez-agent-launcher.XXXXXX")"
 cat >"$LAUNCHER_TMP" <<EOF
 #!/bin/sh
@@ -378,7 +344,6 @@ TARGET=$TARGET_Q
 CONFIG_PATH=$CONFIG_Q
 RELEASE_BASE_URL=$RELEASE_Q
 REPO_URL=$REPO_Q
-SOURCE_DIR=$SOURCE_Q
 
 if [ "\$#" -eq 0 ]; then
 	set -- run --config "\$CONFIG_PATH"
@@ -421,22 +386,39 @@ case "\$VERSION" in
 esac
 
 BIN="\$WORK_DIR/mangez-agent"
-if [ -n "\$SOURCE_DIR" ] && [ -f "\$SOURCE_DIR/Cargo.toml" ] && command -v cargo >/dev/null 2>&1 && CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SOURCE_DIR/Cargo.toml" -p mangez-agent >/dev/null 2>&1 && [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
-	cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
-elif http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
+BUILD_PATH=""
+build_source() {
+	if ! command -v cargo >/dev/null 2>&1; then
+		return 1
+	fi
+	SRC="\$WORK_DIR/src"
+	ARCHIVE="\$WORK_DIR/source.zip"
+	mkdir -p "\$SRC"
+	if ! http_file "\$SERVER_URL/api/agent/source.zip" "\$ARCHIVE" || [ ! -s "\$ARCHIVE" ]; then
+		return 1
+	fi
+	if command -v unzip >/dev/null 2>&1; then
+		(cd "\$SRC" && unzip -q "\$ARCHIVE") || return 1
+	elif command -v busybox >/dev/null 2>&1; then
+		(cd "\$SRC" && busybox unzip -q "\$ARCHIVE") || return 1
+	else
+		return 1
+	fi
+	if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent; then
+		if [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
+			cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
+			return 0
+		fi
+	fi
+	return 1
+}
+
+if http_file "\$SERVER_URL/api/agent/download/mangez-agent-\$TARGET?version=\$VERSION" "\$BIN" && [ -s "\$BIN" ]; then
 	:
 elif rm -f "\$BIN" && [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
 	:
-elif rm -f "\$BIN" && command -v cargo >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
-	SRC="\$WORK_DIR/src"
-	if GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --branch "v\$VERSION" "\$REPO_URL" "\$SRC" >/dev/null 2>&1 || {
-		rm -rf "\$SRC"
-		GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 "\$REPO_URL" "\$SRC" >/dev/null 2>&1
-	}; then
-		if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent >/dev/null 2>&1 && [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
-			cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
-		fi
-	fi
+elif rm -f "\$BIN" && build_source; then
+	:
 fi
 if [ ! -s "\$BIN" ]; then
 	echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
@@ -497,11 +479,7 @@ EOF
 	launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
 	if ! launchctl bootstrap "$DOMAIN" "$PLIST" >/dev/null 2>&1; then
 		launchctl unload "$PLIST" >/dev/null 2>&1 || true
-		if [ "$MODE" = "system" ]; then
-			launchctl load -w "$PLIST"
-		else
-			launchctl load -w "$PLIST"
-		fi
+		launchctl load -w "$PLIST"
 	fi
 	launchctl kickstart -k "$LAUNCH_LABEL" >/dev/null 2>&1 || true
 	if [ "$MODE" = "system" ]; then

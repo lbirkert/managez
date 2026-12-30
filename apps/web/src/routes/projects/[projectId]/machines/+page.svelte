@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import Avatar from '#lib/Avatar.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
@@ -33,6 +32,7 @@
 		token: string;
 		name: string | null;
 		expires_at: string;
+		created_at?: string;
 		install_command: string | null;
 		install_commands?: InstallTarget[];
 	};
@@ -73,6 +73,10 @@
 	let enrollMinutes = $state(60);
 	let tokenBusy = $state(false);
 	let issuedToken = $state<IssuedToken | null>(null);
+	let pendingTokens = $state<IssuedToken[]>([]);
+	let pendingLoading = $state(false);
+	let pendingError = $state('');
+	let pendingBusyId = $state<string | null>(null);
 	let selectedInstallTarget = $state('');
 	let selectedInstallMode = $state<InstallMode>('system');
 	let tokenError = $state('');
@@ -81,6 +85,7 @@
 	let terminalAgent = $state<Agent | null>(null);
 	let vncAgent = $state<Agent | null>(null);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+	let pendingProjectId = '';
 
 	const installTargets = $derived(issuedToken?.install_commands ?? []);
 	const activeInstallTarget = $derived(
@@ -102,14 +107,14 @@
 		const base = installBase;
 		if (activeInstallTarget.target === 'windows') {
 			const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-			let command = `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/install.ps1`)}))) -Server ${psQuote(base)} -Token ${psQuote(issuedToken.token)} -Target 'windows' -Mode ${psQuote(selectedInstallMode)}`;
+			let command = `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/install.ps1`)}))) -Token ${psQuote(issuedToken.token)} -Mode ${psQuote(selectedInstallMode)}`;
 			if (issuedToken.name) command += ` -Name ${psQuote(issuedToken.name)}`;
 			return command + '"';
 		}
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 		const runner =
 			selectedInstallMode === 'system' || selectedInstallMode === 'transient-root' ? 'sudo sh' : 'sh';
-		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --server ${quote(base)} --token ${quote(issuedToken.token)} --target ${quote(activeInstallTarget.target)} --mode ${selectedInstallMode}`;
+		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --token ${quote(issuedToken.token)} --mode ${selectedInstallMode}`;
 		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
 		return command;
 	});
@@ -153,9 +158,35 @@
 		}
 	});
 
+	$effect(() => {
+		if (!projectId || !canManageAgents) return;
+		if (pendingProjectId === projectId) return;
+		pendingProjectId = projectId;
+		void loadPendingTokens();
+	});
+
 	onDestroy(() => {
 		if (copyTimer) clearTimeout(copyTimer);
 	});
+
+	async function loadPendingTokens() {
+		if (!projectId) return;
+		pendingLoading = true;
+		pendingError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/enrollment-tokens`);
+			if (!res.ok) {
+				pendingError = await responseError(res, 'Failed to load pending links');
+				return;
+			}
+			const payload = (await res.json()) as { tokens: IssuedToken[] };
+			pendingTokens = payload.tokens;
+		} catch {
+			pendingError = 'API unreachable';
+		} finally {
+			pendingLoading = false;
+		}
+	}
 
 	async function createEnrollmentToken(event: SubmitEvent) {
 		event.preventDefault();
@@ -180,10 +211,41 @@
 			selectedInstallTarget = targets[0]?.target ?? '';
 			selectedInstallMode = 'system';
 			enrollName = '';
+			await loadPendingTokens();
 		} catch {
 			tokenError = 'API unreachable';
 		} finally {
 			tokenBusy = false;
+		}
+	}
+
+	function showPendingToken(token: IssuedToken) {
+		issuedToken = token;
+		selectedInstallTarget = token.install_commands?.[0]?.target ?? '';
+		selectedInstallMode = 'system';
+		document.getElementById('install-command')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+	}
+
+	async function deletePendingToken(token: IssuedToken) {
+		const label = token.name || 'unnamed machine';
+		if (!window.confirm(`Remove pending add link for ${label}?`)) return;
+		pendingBusyId = token.id;
+		pendingError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/enrollment-tokens/${token.id}`,
+				{ method: 'DELETE' }
+			);
+			if (!res.ok && res.status !== 204) {
+				pendingError = await responseError(res, 'Could not remove pending link');
+				return;
+			}
+			if (issuedToken?.id === token.id) issuedToken = null;
+			await loadPendingTokens();
+		} catch {
+			pendingError = 'API unreachable';
+		} finally {
+			pendingBusyId = null;
 		}
 	}
 
@@ -274,36 +336,36 @@
 			</p>
 		</div>
 	{:else}
-		<div class="agents-grid">
+		<div class="agents-list">
 			{#each agents as agent (agent.id)}
-				<article class={`agent-card ${agent.online ? 'online' : 'offline'}`}>
-					<div class="agent-head">
-						<div class="agent-ident">
-							<Avatar name={agent.name} size={34} />
-							<div>
-								<h3><a class="agent-link" href={`/projects/${projectId}/machines/${agent.id}`}>{agent.name}</a></h3>
-								<p class="muted small">
-									{agent.hostname} · {agent.os}/{agent.arch}
-									{#if agent.agent_version}· v{agent.agent_version}{/if}
-								</p>
-							</div>
-						</div>
-						<span class="badge-line">
-							<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
-								{agent.online ? 'online' : 'offline'}
+				<article class={`agent-row ${agent.online ? 'online' : 'offline'}`}>
+					<div class="agent-row-main">
+						<div class="agent-row-title">
+							<h3>
+								<a class="agent-link" href={`/projects/${projectId}/machines/${agent.id}`}>
+									{agent.name}
+								</a>
+							</h3>
+							<span class="badge-line">
+								<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
+									{agent.online ? 'online' : 'offline'}
+								</span>
+								{#if agent.transient}
+									<span class="badge">transient</span>
+								{/if}
 							</span>
-							{#if agent.transient}
-								<span class="badge">transient</span>
-							{/if}
-						</span>
+						</div>
+						<p class="muted small">
+							{agent.hostname} · {agent.os}/{agent.arch}
+							{#if agent.agent_version}· v{agent.agent_version}{/if}
+						</p>
+						<p class="muted small">
+							Last seen {formatRelative(agent.last_seen_at)} · Uptime
+							{formatDuration(agent.uptime_seconds)}
+						</p>
 					</div>
 
-					<p class="muted small">
-						Last seen {formatRelative(agent.last_seen_at)} · Uptime
-						{formatDuration(agent.uptime_seconds)}
-					</p>
-
-					<div class="metrics">
+					<div class="metrics agent-row-metrics">
 						<div class="metric">
 							<div class="metric-label">
 								<span>CPU</span>
@@ -424,8 +486,53 @@
 				</div>
 			</form>
 
+			<div class="pending-links">
+				<div class="pending-head">
+					<h3>Pending add links</h3>
+					<span class="muted small">
+						{pendingLoading ? 'Loading…' : `${pendingTokens.length} pending`}
+					</span>
+				</div>
+				{#if pendingError}
+					<p class="error">{pendingError}</p>
+				{/if}
+				{#if pendingTokens.length === 0 && !pendingLoading}
+					<p class="muted small">No pending enrollment links.</p>
+				{:else}
+					<div class="pending-list">
+						{#each pendingTokens as token (token.id)}
+							<div class="pending-row">
+								<div class="pending-main">
+									<strong>{token.name || 'Unnamed machine'}</strong>
+									<span class="muted small">
+										Expires {formatRelative(token.expires_at)} · {token.token}
+									</span>
+								</div>
+								<div class="inline-actions">
+									<button
+										type="button"
+										class="secondary small-btn"
+										onclick={() => showPendingToken(token)}
+									>
+										Show command
+									</button>
+									<button
+										type="button"
+										class="danger small-btn"
+										disabled={pendingBusyId === token.id}
+										onclick={() => deletePendingToken(token)}
+									>
+										{pendingBusyId === token.id ? 'Removing…' : 'Remove'}
+									</button>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
 			{#if issuedToken}
-				<div class="install-box">
+				<div class="install-box" id="install-command">
 					<div class="install-head">
 						<strong>Install command</strong>
 						<span class="muted small">
@@ -435,8 +542,7 @@
 					{#if activeInstallTarget && !activeInstallTarget.commands?.system}
 						<p class="hint">
 							PUBLIC_URL is not configured on the API server, so the command uses the current
-							origin and lets the script detect the architecture. Set PUBLIC_URL to your public API
-							URL for a ready-to-share command.
+							origin and embeds the server URL when downloaded.
 						</p>
 					{/if}
 					{#if installTargets.length > 0}
@@ -493,7 +599,11 @@
 								Remove the launcher, configuration, and service for the selected run mode.
 							</p>
 							<pre class="command">{uninstallCommand}</pre>
-							<button type="button" class="secondary small-btn" onclick={() => copyText(uninstallCommand, 'Uninstall command')}>
+							<button
+								type="button"
+								class="secondary small-btn"
+								onclick={() => copyText(uninstallCommand, 'Uninstall command')}
+							>
 								Copy uninstall command
 							</button>
 						</details>

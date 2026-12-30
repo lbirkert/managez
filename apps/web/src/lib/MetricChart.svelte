@@ -13,10 +13,18 @@
 		unit?: string;
 		max?: number;
 		tone?: Tone;
+		detail?: string;
 	};
 
-	let { title, subtitle = '', samples, unit = '%', max = 100, tone = 'neutral' }: Props =
-		$props();
+	let {
+		title,
+		subtitle = '',
+		samples,
+		unit = '%',
+		max = 100,
+		tone = 'neutral',
+		detail = ''
+	}: Props = $props();
 
 	const latest = $derived(samples.length > 0 ? samples[samples.length - 1].value : null);
 	const average = $derived.by(() => {
@@ -73,7 +81,12 @@
 				<span class="muted small">{subtitle}</span>
 			{/if}
 		</div>
-		<strong class="histogram-current">{formatValue(latest)}</strong>
+		<div class="histogram-current">
+			{#if detail}
+				<span class="histogram-current-detail">{detail}</span>
+			{/if}
+			<strong>{formatValue(latest)}</strong>
+		</div>
 	</figcaption>
 
 	<div class="histogram-plot">

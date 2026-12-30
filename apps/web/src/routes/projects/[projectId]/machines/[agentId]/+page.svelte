@@ -2,7 +2,6 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import Avatar from '#lib/Avatar.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
@@ -67,6 +66,7 @@
 			value: usagePercent(sample.disk_used_bytes, sample.disk_total_bytes)
 		}))
 	);
+	const latestSample = $derived(samples.length > 0 ? samples[samples.length - 1] : null);
 
 	$effect(() => {
 		const key = `${projectId}/${agentId}`;
@@ -179,7 +179,6 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
-			<Avatar name={agent.name} size={38} />
 			<div>
 				<h2>{agent.name}</h2>
 				<p class="muted small">
@@ -304,6 +303,9 @@
 			unit="%"
 			max={100}
 			tone="memory"
+			detail={latestSample
+				? `${formatBytes(latestSample.memory_used_bytes)} / ${formatBytes(latestSample.memory_total_bytes)}`
+				: ''}
 		/>
 		<MetricChart
 			title="Disk usage"
@@ -312,6 +314,9 @@
 			unit="%"
 			max={100}
 			tone="disk"
+			detail={latestSample
+				? `${formatBytes(latestSample.disk_used_bytes)} / ${formatBytes(latestSample.disk_total_bytes)}`
+				: ''}
 		/>
 	</div>
 
@@ -336,11 +341,11 @@
 			</div>
 			<div>
 				<span class="meta-label">Last seen</span>
-				<span>{formatDateTime(agent.last_seen_at)}</span>
+				<code>{formatDateTime(agent.last_seen_at)}</code>
 			</div>
 			<div>
 				<span class="meta-label">Enrolled</span>
-				<span>{formatDateTime(agent.created_at)}</span>
+				<code>{formatDateTime(agent.created_at)}</code>
 			</div>
 		</div>
 	</div>
