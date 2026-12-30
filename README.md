@@ -82,7 +82,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
 - **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
 - **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
-- **Web**: `apps/web` — SvelteKit 3 / Svelte 5 UI
+- **Web**: `apps/web` — SvelteKit 3 / Svelte 5 UI with a shared monochrome design system in `apps/web/src/theme.css`
 - **Installer**: `scripts/install-agent.sh` — served by the API and embedded in the server binary
 
 ## Quick start (Docker Compose)
@@ -119,9 +119,11 @@ With [just](https://github.com/casey/just) installed:
 ```bash
 cp .env.example .env
 # create the database and set DATABASE_URL
-just dev             # runs API on :8080 and web on :5173 (proxies /api)
+just dev             # runs API on :8080 and web on :5173 (proxies /api + WebSockets)
 just build           # builds the Rust workspace and the web app
 ```
+
+In local development leave `PUBLIC_API_URL` empty so the browser calls the web origin and Vite proxies `/api` (including WebSocket terminal traffic) to `http://127.0.0.1:8080`. Override the target with `API_PROXY_TARGET` if the API runs elsewhere.
 
 Without `just`:
 

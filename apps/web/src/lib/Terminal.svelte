@@ -54,10 +54,11 @@
 					fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 					fontSize: 13,
 					theme: {
-						background: '#05070a',
-						foreground: '#e6e8eb',
-						cursor: '#60a5fa',
-						selectionBackground: 'rgba(59, 130, 246, 0.35)'
+						background: '#000000',
+						foreground: '#f7f7f7',
+						cursor: '#ffffff',
+						cursorAccent: '#000000',
+						selectionBackground: 'rgba(255, 255, 255, 0.25)'
 					}
 				});
 				fitAddon = new FitAddon();
@@ -152,66 +153,20 @@
 	});
 </script>
 
-<div class="terminal-overlay" role="dialog" aria-modal="true" aria-label={`Terminal for ${agentName}`}>
-	<div class="terminal-modal">
-		<header class="terminal-head">
-			<div>
+<div class="modal-overlay" role="dialog" aria-modal="true" aria-label={`Terminal for ${agentName}`}>
+	<div class="modal">
+		<header class="modal-header">
+			<div class="modal-title">
 				<strong>{agentName}</strong>
-				<span class="muted small"> · terminal · {status}</span>
+				<span class="muted small">terminal · {status}</span>
 			</div>
-			<div class="terminal-actions">
+			<div class="inline-actions">
 				{#if error}
 					<span class="error small">{error}</span>
 				{/if}
-				<button class="secondary small-btn" onclick={onclose}>Close</button>
+				<button class="btn btn-secondary btn-sm" onclick={onclose}>Close</button>
 			</div>
 		</header>
-		<div class="terminal-body" bind:this={container}></div>
+		<div class="modal-body" bind:this={container}></div>
 	</div>
 </div>
-
-<style>
-	.terminal-overlay {
-		position: fixed;
-		inset: 0;
-		background: rgba(3, 5, 8, 0.78);
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 1.25rem;
-		z-index: 50;
-	}
-
-	.terminal-modal {
-		width: min(1100px, 96vw);
-		height: min(78vh, 760px);
-		background: #0b0e13;
-		border: 1px solid #2f3542;
-		border-radius: 10px;
-		display: flex;
-		flex-direction: column;
-		overflow: hidden;
-		box-shadow: 0 22px 60px rgba(0, 0, 0, 0.55);
-	}
-
-	.terminal-head {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 0.65rem 0.85rem;
-		border-bottom: 1px solid #262b36;
-		background: #171a21;
-	}
-
-	.terminal-actions {
-		display: flex;
-		align-items: center;
-		gap: 0.6rem;
-	}
-
-	.terminal-body {
-		flex: 1;
-		min-height: 0;
-	}
-</style>

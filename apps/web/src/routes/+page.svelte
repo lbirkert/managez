@@ -967,14 +967,17 @@
 
 <main>
 	<header class="topbar">
-		<div>
-			<h1>mangez</h1>
-			<p class="muted">Host management for standalone machines, Docker and Proxmox VE.</p>
+		<div class="brand">
+			<span class="brand-mark" aria-hidden="true">m</span>
+			<div>
+				<h1>mangez</h1>
+				<p class="muted topbar-sub">Host management for standalone machines, Docker and Proxmox VE</p>
+			</div>
 		</div>
 		{#if me}
 			<div class="session">
 				<span class="muted">{me.user.display_name} · {me.user.email}</span>
-				<button class="secondary" onclick={logout}>Sign out</button>
+				<button class="secondary small-btn" onclick={logout}>Sign out</button>
 			</div>
 		{/if}
 	</header>
