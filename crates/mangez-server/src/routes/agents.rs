@@ -1640,6 +1640,16 @@ pub async fn update_agent(
     }
 
     let version = mangez_core::BUILD_VERSION.to_owned();
+    if agent.agent_version.as_deref() == Some(version.as_str()) {
+        return Ok((
+            axum::http::StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "version": version,
+                "message": "Agent is already running the server version.",
+            })),
+        ));
+    }
     if !state
         .agent_hub
         .send(

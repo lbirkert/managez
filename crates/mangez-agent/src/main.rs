@@ -239,6 +239,14 @@ async fn run_transient(
     run_agent_config(&config, update::RunOrigin::Transient).await
 }
 
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Debug)]
 struct RestartForUpdate(String);
 
@@ -344,11 +352,31 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
     let mut collector = MetricsCollector::new()?;
     let host_info = hostinfo::collect();
     let interval_secs = config.heartbeat_interval_seconds.max(5);
-    let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
     let virtualization = VirtualizationManager::new();
+    let heartbeat_tx = event_tx.clone();
+    let heartbeat_virtualization = virtualization.clone();
+    let heartbeat_task = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            let metrics = collector.collect().await;
+            let virtualization_snapshot = heartbeat_virtualization.collect().await;
+            let message = AgentToServer::Heartbeat {
+                protocol_version: AGENT_PROTOCOL_VERSION,
+                uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
+                metrics,
+                virtualization: virtualization_snapshot,
+                host_info: Some(host_info.clone()),
+            };
+            if heartbeat_tx.send(message).is_err() {
+                break;
+            }
+        }
+    });
+    let _heartbeat_guard = AbortOnDrop(heartbeat_task);
     let mut terminals = TerminalManager::new(event_tx.clone());
     let mut vnc = VncManager::new(
         event_tx.clone(),
@@ -360,27 +388,12 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
 
     loop {
         tokio::select! {
-            _ = ticker.tick() => {
-                let metrics = collector.collect().await;
-                let virtualization_snapshot = virtualization.collect().await;
-                let message = AgentToServer::Heartbeat {
-                    protocol_version: AGENT_PROTOCOL_VERSION,
-                    uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
-                    metrics,
-                    virtualization: virtualization_snapshot,
-                    host_info: Some(host_info.clone()),
-                };
-                let text = serde_json::to_string(&message)?;
-                sink.send(Message::Text(text.into()))
-                    .await
-                    .context("failed to send heartbeat")?;
-            }
             event = event_rx.recv() => {
                 let Some(message) = event else { continue; };
                 let text = serde_json::to_string(&message)?;
                 sink.send(Message::Text(text.into()))
                     .await
-                    .context("failed to send terminal event")?;
+                    .context("failed to send agent event")?;
             }
             incoming = stream.next() => {
                 match incoming {
@@ -529,12 +542,13 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                     own_version = mangez_core::BUILD_VERSION,
                                     "server requested an agent update"
                                 );
-                                if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
+                                if version == mangez_core::BUILD_VERSION {
+                                    tracing::info!("agent is already on the requested version; ignoring update");
+                                } else if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
                                     return Err(anyhow::Error::new(RestartForUpdate(format!(
                                         "server requested agent update to {version}"
                                     ))));
-                                }
-                                if let Err(err) = update::update_and_reexec(
+                                } else if let Err(err) = update::update_and_reexec(
                                     config,
                                     origin,
                                     &version,

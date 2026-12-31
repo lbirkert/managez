@@ -11,27 +11,25 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::terminal::TerminalCommand;
+use futures_util::StreamExt;
 use mangez_core::{
     ResourceAction, ResourceState, VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
 };
 use serde_json::Value;
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct VirtualizationManager {
-    inner: Arc<Mutex<Inner>>,
+    provider: Arc<Mutex<Option<DetectedProvider>>>,
+    resources: Arc<RwLock<HashMap<String, VirtualResource>>>,
+    detect_lock: Arc<Mutex<()>>,
 }
 
 /// Local VNC endpoint created from a Proxmox `vncproxy` call.
 pub struct VncProxyEndpoint {
     pub address: String,
     pub password: Option<String>,
-}
-
-struct Inner {
-    provider: Option<DetectedProvider>,
-    resources: HashMap<String, VirtualResource>,
 }
 
 #[derive(Clone)]
@@ -50,27 +48,61 @@ struct DockerClient {
 impl VirtualizationManager {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Inner {
-                provider: None,
-                resources: HashMap::new(),
-            })),
+            provider: Arc::new(Mutex::new(None)),
+            resources: Arc::new(RwLock::new(HashMap::new())),
+            detect_lock: Arc::new(Mutex::new(())),
         }
     }
 
+    async fn ensure_provider(&self) -> Option<DetectedProvider> {
+        if let Some(provider) = self.provider.lock().await.clone() {
+            return Some(provider);
+        }
+        let _detect_guard = self.detect_lock.lock().await;
+        if let Some(provider) = self.provider.lock().await.clone() {
+            return Some(provider);
+        }
+        let detected = detect_provider().await;
+        if let Some(provider) = &detected {
+            tracing::info!(provider = %provider_name(provider), "detected virtualization host");
+        }
+        *self.provider.lock().await = detected.clone();
+        detected
+    }
+
+    async fn store_snapshot(&self, snapshot: &VirtualizationSnapshot) {
+        let resources = snapshot
+            .resources
+            .iter()
+            .cloned()
+            .map(|resource| (resource.id.clone(), resource))
+            .collect();
+        *self.resources.write().await = resources;
+    }
+
+    async fn cached_resource(
+        &self,
+        resource_id: &str,
+        provider: &DetectedProvider,
+    ) -> Result<VirtualResource, String> {
+        if let Some(resource) = self.resources.read().await.get(resource_id).cloned() {
+            return Ok(resource);
+        }
+        let snapshot = collect_snapshot(provider).await?;
+        self.store_snapshot(&snapshot).await;
+        self.resources
+            .read()
+            .await
+            .get(resource_id)
+            .cloned()
+            .ok_or_else(|| format!("resource not found: {resource_id}"))
+    }
+
     pub async fn collect(&self) -> Option<VirtualizationSnapshot> {
-        let mut inner = self.inner.lock().await;
-        let provider = match ensure_provider(&mut inner).await {
-            Some(provider) => provider,
-            None => return None,
-        };
+        let provider = self.ensure_provider().await?;
         match collect_snapshot(&provider).await {
             Ok(snapshot) => {
-                inner.resources = snapshot
-                    .resources
-                    .iter()
-                    .cloned()
-                    .map(|resource| (resource.id.clone(), resource))
-                    .collect();
+                self.store_snapshot(&snapshot).await;
                 tracing::debug!(
                     provider = %snapshot.provider,
                     resources = snapshot.resources.len(),
@@ -91,25 +123,11 @@ impl VirtualizationManager {
     }
 
     pub async fn shell_command(&self, resource_id: &str) -> Result<TerminalCommand, String> {
-        let mut inner = self.inner.lock().await;
-        let provider = ensure_provider(&mut inner)
+        let provider = self
+            .ensure_provider()
             .await
             .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        if !inner.resources.contains_key(resource_id) {
-            if let Ok(snapshot) = collect_snapshot(&provider).await {
-                inner.resources = snapshot
-                    .resources
-                    .iter()
-                    .cloned()
-                    .map(|resource| (resource.id.clone(), resource))
-                    .collect();
-            }
-        }
-        let resource = inner
-            .resources
-            .get(resource_id)
-            .cloned()
-            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        let resource = self.cached_resource(resource_id, &provider).await?;
         match provider {
             DetectedProvider::Docker(client) => {
                 if resource.kind != "container" {
@@ -153,25 +171,11 @@ impl VirtualizationManager {
     /// Opens a Proxmox VNC proxy for a QEMU VM and returns its local address
     /// (with the password the proxy expects).
     pub async fn vnc_endpoint(&self, resource_id: &str) -> Result<VncProxyEndpoint, String> {
-        let mut inner = self.inner.lock().await;
-        let provider = ensure_provider(&mut inner)
+        let provider = self
+            .ensure_provider()
             .await
             .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        if !inner.resources.contains_key(resource_id) {
-            if let Ok(snapshot) = collect_snapshot(&provider).await {
-                inner.resources = snapshot
-                    .resources
-                    .iter()
-                    .cloned()
-                    .map(|resource| (resource.id.clone(), resource))
-                    .collect();
-            }
-        }
-        let resource = inner
-            .resources
-            .get(resource_id)
-            .cloned()
-            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        let resource = self.cached_resource(resource_id, &provider).await?;
         match provider {
             DetectedProvider::Proxmox => {
                 if resource.kind != "vm" {
@@ -222,37 +226,18 @@ impl VirtualizationManager {
         resource_id: &str,
         action: ResourceAction,
     ) -> Result<Option<VirtualizationSnapshot>, String> {
-        let mut inner = self.inner.lock().await;
-        let provider = ensure_provider(&mut inner)
+        let provider = self
+            .ensure_provider()
             .await
             .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        if !inner.resources.contains_key(resource_id) {
-            if let Ok(snapshot) = collect_snapshot(&provider).await {
-                inner.resources = snapshot
-                    .resources
-                    .iter()
-                    .cloned()
-                    .map(|resource| (resource.id.clone(), resource))
-                    .collect();
-            }
-        }
-        let resource = inner
-            .resources
-            .get(resource_id)
-            .cloned()
-            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        let resource = self.cached_resource(resource_id, &provider).await?;
         perform_provider_action(&provider, &resource, action).await?;
 
         // Give the provider a brief moment to settle, then report fresh state.
         tokio::time::sleep(Duration::from_millis(600)).await;
         match collect_snapshot(&provider).await {
             Ok(snapshot) => {
-                inner.resources = snapshot
-                    .resources
-                    .iter()
-                    .cloned()
-                    .map(|resource| (resource.id.clone(), resource))
-                    .collect();
+                self.store_snapshot(&snapshot).await;
                 Ok(Some(snapshot))
             }
             Err(err) => {
@@ -267,18 +252,6 @@ impl Default for VirtualizationManager {
     fn default() -> Self {
         Self::new()
     }
-}
-
-async fn ensure_provider(inner: &mut Inner) -> Option<DetectedProvider> {
-    if let Some(provider) = &inner.provider {
-        return Some(provider.clone());
-    }
-    if let Some(provider) = detect_provider().await {
-        tracing::info!(provider = %provider_name(&provider), "detected virtualization host");
-        inner.provider = Some(provider.clone());
-        return Some(provider);
-    }
-    None
 }
 
 fn provider_name(provider: &DetectedProvider) -> &'static str {
@@ -419,61 +392,15 @@ impl DockerClient {
             .as_array()
             .ok_or_else(|| "unexpected Docker container list response".to_owned())?;
 
-        let mut resources = Vec::with_capacity(items.len());
-        for item in items {
-            let Some(full_id) = item["Id"].as_str() else {
-                continue;
-            };
-            let state_raw = item["State"].as_str().unwrap_or("unknown");
-            let state = match state_raw {
-                "running" => ResourceState::Running,
-                "paused" => ResourceState::Paused,
-                "exited" | "created" | "dead" | "removing" => ResourceState::Stopped,
-                _ => ResourceState::Unknown,
-            };
-            let name = item["Names"]
-                .as_array()
-                .and_then(|names| names.first())
-                .and_then(Value::as_str)
-                .map(|name| name.trim_start_matches('/').to_owned())
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| full_id.chars().take(12).collect());
-            let image = item["Image"].as_str().map(str::to_owned);
-            let status = item["Status"].as_str().map(str::to_owned);
-
-            let mut resource = VirtualResource {
-                id: full_id.to_owned(),
-                name,
-                kind: "container".to_owned(),
-                state,
-                status,
-                cpu_percent: None,
-                memory_used_bytes: None,
-                memory_total_bytes: None,
-                disk_used_bytes: None,
-                disk_total_bytes: None,
-                uptime_seconds: None,
-                node: None,
-                image,
-                vmid: None,
-            };
-
-            if state == ResourceState::Running {
-                if let Ok(stats) = self
-                    .get_json(&format!("/containers/{full_id}/stats?stream=false"))
-                    .await
-                {
-                    apply_docker_stats(&mut resource, &stats);
-                }
-            }
-            if let Ok(inspect) = self
-                .get_json(&format!("/containers/{full_id}/json?size=1"))
-                .await
-            {
-                apply_docker_inspect(&mut resource, &inspect);
-            }
-            resources.push(resource);
-        }
+        let mut resources = futures_util::stream::iter(items.iter().cloned())
+            .map(|item| {
+                let client = self.clone();
+                async move { client.collect_container(&item).await }
+            })
+            .buffer_unordered(6)
+            .filter_map(|resource| async move { resource })
+            .collect::<Vec<_>>()
+            .await;
 
         resources.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
         Ok(VirtualizationSnapshot {
@@ -482,6 +409,59 @@ impl DockerClient {
             info,
             resources,
         })
+    }
+
+    async fn collect_container(&self, item: &Value) -> Option<VirtualResource> {
+        let full_id = item["Id"].as_str()?;
+        let state_raw = item["State"].as_str().unwrap_or("unknown");
+        let state = match state_raw {
+            "running" => ResourceState::Running,
+            "paused" => ResourceState::Paused,
+            "exited" | "created" | "dead" | "removing" => ResourceState::Stopped,
+            _ => ResourceState::Unknown,
+        };
+        let name = item["Names"]
+            .as_array()
+            .and_then(|names| names.first())
+            .and_then(Value::as_str)
+            .map(|name| name.trim_start_matches('/').to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| full_id.chars().take(12).collect());
+        let image = item["Image"].as_str().map(str::to_owned);
+        let status = item["Status"].as_str().map(str::to_owned);
+
+        let mut resource = VirtualResource {
+            id: full_id.to_owned(),
+            name,
+            kind: "container".to_owned(),
+            state,
+            status,
+            cpu_percent: None,
+            memory_used_bytes: None,
+            memory_total_bytes: None,
+            disk_used_bytes: None,
+            disk_total_bytes: None,
+            uptime_seconds: None,
+            node: None,
+            image,
+            vmid: None,
+        };
+
+        if state == ResourceState::Running {
+            if let Ok(stats) = self
+                .get_json(&format!("/containers/{full_id}/stats?stream=false"))
+                .await
+            {
+                apply_docker_stats(&mut resource, &stats);
+            }
+        }
+        if let Ok(inspect) = self
+            .get_json(&format!("/containers/{full_id}/json?size=1"))
+            .await
+        {
+            apply_docker_inspect(&mut resource, &inspect);
+        }
+        Some(resource)
     }
 
     async fn collect_info(&self, version_json: Option<&Value>) -> Vec<VirtualizationInfoField> {
