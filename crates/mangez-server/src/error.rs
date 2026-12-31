@@ -11,6 +11,8 @@ pub enum ApiError {
     Unauthorized,
     #[error("forbidden")]
     Forbidden,
+    #[error("forbidden: {0}")]
+    ForbiddenDetail(String),
     #[error("not found")]
     NotFound,
     #[error("conflict: {0}")]
@@ -58,6 +60,7 @@ impl IntoResponse for ApiError {
         let (status, code, message) = match self {
             ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized", self.to_string()),
             ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", self.to_string()),
+            ApiError::ForbiddenDetail(_) => (StatusCode::FORBIDDEN, "forbidden", self.to_string()),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found", self.to_string()),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict", self.to_string()),
             ApiError::Validation(_) => (

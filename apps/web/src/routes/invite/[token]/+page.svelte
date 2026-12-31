@@ -29,6 +29,10 @@
 	let busy = $state(false);
 	let displayName = $state('');
 	let password = $state('');
+	let verificationSent = $state(false);
+	let resendMessage = $state('');
+	let resendError = $state('');
+	let resendBusy = $state(false);
 
 	$effect(() => {
 		if (token) void loadInvitation(token);
@@ -93,7 +97,14 @@
 				error = await responseError(res, 'Could not create account');
 				return;
 			}
-			const payload = (await res.json()) as { project: { id: string } };
+			const payload = (await res.json()) as {
+				project: { id: string };
+				verification_required?: boolean;
+			};
+			if (payload.verification_required) {
+				verificationSent = true;
+				return;
+			}
 			await loadMe(true);
 			await goto(`/projects/${payload.project.id}/machines`, { replaceState: true });
 		} catch {
@@ -106,6 +117,27 @@
 	async function signOutAndAccept() {
 		await logout();
 		error = '';
+	}
+
+	async function resendVerification() {
+		resendBusy = true;
+		resendMessage = '';
+		resendError = '';
+		try {
+			const res = await api('/api/auth/email/resend', {
+				method: 'POST',
+				body: JSON.stringify({ email: preview?.email })
+			});
+			if (!res.ok) {
+				resendError = await responseError(res, 'Could not resend verification email');
+				return;
+			}
+			resendMessage = 'Verification email sent.';
+		} catch {
+			resendError = 'API unreachable';
+		} finally {
+			resendBusy = false;
+		}
 	}
 
 	function dismiss() {
@@ -151,6 +183,21 @@
 					</div>
 				{/if}
 			{:else}
+				{#if verificationSent}
+					<p class="muted small">
+						We sent a verification link to <strong>{preview.email}</strong>. Verify your email
+						address before signing in.
+					</p>
+					{#if resendMessage}
+						<p class="ok">{resendMessage}</p>
+					{/if}
+					{#if resendError}
+						<p class="error">{resendError}</p>
+					{/if}
+					<button class="secondary" onclick={resendVerification} disabled={resendBusy}>
+						{resendBusy ? 'Sending…' : 'Resend verification email'}
+					</button>
+				{:else}
 				<form class="invite-register-form" onsubmit={registerWithInvitation}>
 					<label>
 						Display name
@@ -175,6 +222,7 @@
 						</button>
 					</div>
 				</form>
+				{/if}
 				<p class="muted small">
 					Already have an account?
 					<a href={`/login?redirect=${encodeURIComponent(`/invite/${token}`)}`}>Sign in</a>

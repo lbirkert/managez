@@ -50,7 +50,9 @@ When `WEB_DIR` is set, unknown non-API routes fall back to `200.html` (or
 | `MANGEZ_WORKER_ID` | Snowflake worker ID, 0–1023 |
 | `MANGEZ_BUILD_VERSION` | Override build version string |
 
-Migrations run automatically on server startup.
+Migrations run automatically on server startup. The server also supports the
+CLI commands `mangez-server config-otp` (print a 5-minute config access code)
+and `mangez-server --help`.
 
 ## Releases and CI
 
@@ -86,11 +88,23 @@ its configuration. Other flags include `--public-url`, `--database-url`,
 `--bind-addr`, `--prefix`, `--config-dir`, `--no-postgres` and `--no-service`.
 
 For systemd installations the installer also sets up `/usr/local/lib/mangez-update`
-and a narrow sudoers rule. The oldest account (`is_server_admin`) can then use
-**User settings → Server update** in the web UI to compare against the latest
-stable and main-nightly releases and trigger an in-place update. The helper uses
-`systemd-run` so the updater survives the server restart and invokes the same
-installer with `--update`, preserving configuration.
+and a narrow sudoers rule. To unlock the server configuration page at `/config`,
+run the `config-otp` subcommand on the server and open the printed URL:
+
+```bash
+sudo /opt/mangez/mangez-server config-otp
+```
+
+The CLI automatically loads `/etc/mangez/server.env` when `DATABASE_URL` is
+not already in the environment (override the path with `MANGEZ_SERVER_ENV`).
+
+Config OTPs are single-host secrets that expire after 5 minutes without an
+authenticated config request; each request in `/config` resets the timer. The
+dashboard configures mail (SMTP server for verification and password-reset
+emails), registration/verification policies, the public URL, and server
+updates (latest stable, `main-nightly`, or a specific release tag). The update
+helper uses `systemd-run` so the updater survives the server restart and invokes
+the same installer with `--update`, preserving configuration.
 
 ### Windows
 

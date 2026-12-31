@@ -15,6 +15,9 @@
 	let busy = $state(false);
 	let challengeToken = $state('');
 	let code = $state('');
+	let resendMessage = $state('');
+	let resendError = $state('');
+	let resendBusy = $state(false);
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
@@ -169,6 +172,27 @@
 		code = '';
 		error = '';
 	}
+
+	async function resendVerification() {
+		resendBusy = true;
+		resendMessage = '';
+		resendError = '';
+		try {
+			const res = await api('/api/auth/email/resend', {
+				method: 'POST',
+				body: JSON.stringify({ email: email.trim() })
+			});
+			if (!res.ok) {
+				resendError = await responseError(res, 'Could not resend verification email');
+				return;
+			}
+			resendMessage = 'Verification email sent.';
+		} catch {
+			resendError = 'API unreachable';
+		} finally {
+			resendBusy = false;
+		}
+	}
 </script>
 
 <AuthShell>
@@ -224,10 +248,27 @@
 			</label>
 			{#if error}
 				<p class="error">{error}</p>
+				{#if error.toLowerCase().includes('verify your email')}
+					{#if resendMessage}
+						<p class="ok">{resendMessage}</p>
+					{/if}
+					{#if resendError}
+						<p class="error">{resendError}</p>
+					{/if}
+					<button
+						class="link"
+						type="button"
+						onclick={resendVerification}
+						disabled={resendBusy}
+					>
+						{resendBusy ? 'Sending…' : 'Resend verification email'}
+					</button>
+				{/if}
 			{/if}
 			<button type="submit" disabled={busy}>
 				{busy ? 'Signing in…' : 'Sign in'}
 			</button>
+			<a class="link" href="/forgot-password">Forgot password?</a>
 			{#if canUsePasskey && !passkeyAvailable}
 				<p class="muted small">No passkey is registered for this account.</p>
 			{/if}

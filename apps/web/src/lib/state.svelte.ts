@@ -22,7 +22,7 @@ export type User = {
 	display_name: string;
 	avatar_url?: string;
 	two_factor_enabled?: boolean;
-	is_server_admin?: boolean;
+	email_verified?: boolean;
 	created_at: string;
 };
 

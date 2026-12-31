@@ -36,6 +36,25 @@ challenges are stored server-side with expiry and attempt limits. Passkeys are
 listed and removable from User settings. Sign-in supports a passkey-first flow
 after entering the email.
 
+## Server configuration access
+
+There is no central server-admin account. Server settings live at `/config` and
+are unlocked with a one-time code produced on the host by
+`mangez-server config-otp`. The code is stored hashed, expires after 5 minutes
+of inactivity, and every authenticated config request slides the expiry forward.
+The config cookie is `HttpOnly`, `SameSite=Strict`, `Path=/` and `Secure` when
+configured, with no client-side max-age so expiry is enforced by the server.
+
+## Email verification, password reset, and mail
+
+When mail is enabled in `/config`, new accounts can be required to verify their
+email address before signing in. Verification tokens (24 hours) and password
+reset tokens (60 minutes) are random opaque values stored hashed, single-use,
+and scoped by purpose. Password reset revokes all sessions and logs the user in
+with a fresh session. `/config` also controls registration availability, the
+public app URL used in emailed links, and the SMTP connection (STARTTLS, TLS, or
+plain; optional credentials). Saved SMTP passwords are never returned by the API.
+
 ## Roles and permissions
 
 | Permission | Owner | Admin | Operator | Viewer |

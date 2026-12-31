@@ -12,6 +12,7 @@ mod m20261238_000001_host_details;
 mod m20261239_000001_flat_machines;
 mod m20261240_000001_machine_api_keys;
 mod m20261241_000001_server_admin;
+mod m20261242_000001_server_config_mail;
 
 pub struct Migrator;
 
@@ -31,6 +32,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261239_000001_flat_machines::Migration),
             Box::new(m20261240_000001_machine_api_keys::Migration),
             Box::new(m20261241_000001_server_admin::Migration),
+            Box::new(m20261242_000001_server_config_mail::Migration),
         ]
     }
 }

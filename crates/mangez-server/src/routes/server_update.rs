@@ -2,13 +2,11 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
 use axum::http::StatusCode;
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
@@ -55,11 +53,7 @@ pub struct TriggerServerUpdateRequest {
     pub tag: String,
 }
 
-pub async fn get_server_update(
-    State(state): State<AppState>,
-    auth_session: AuthSession,
-) -> ApiResult<Json<ServerUpdateStatus>> {
-    ensure_server_admin(&auth_session)?;
+pub async fn server_update_status(state: &AppState) -> ApiResult<ServerUpdateStatus> {
     let can_update = state.config.update_helper.is_file();
     let client = github_client(&state)?;
     let mut check_errors = Vec::new();
@@ -79,7 +73,7 @@ pub async fn get_server_update(
         }
     };
 
-    Ok(Json(ServerUpdateStatus {
+    Ok(ServerUpdateStatus {
         current_version: mangez_core::BUILD_VERSION.to_owned(),
         current_commit: current_commit().map(str::to_owned),
         can_update,
@@ -91,16 +85,14 @@ pub async fn get_server_update(
         } else {
             Some(check_errors.join("; "))
         },
-    }))
+    })
 }
 
-pub async fn trigger_server_update(
-    State(state): State<AppState>,
-    auth_session: AuthSession,
-    Json(payload): Json<TriggerServerUpdateRequest>,
+pub async fn start_server_update(
+    state: &AppState,
+    tag: &str,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    ensure_server_admin(&auth_session)?;
-    let tag = payload.tag.trim();
+    let tag = tag.trim();
     validate_update_tag(tag)?;
     if !state.config.update_helper.is_file() {
         return Err(ApiError::Conflict(
@@ -153,7 +145,7 @@ pub async fn trigger_server_update(
     audit(
         &state.db,
         None,
-        Some(auth_session.user.id),
+        None,
         "server.update",
         Some(tag_owned.clone()),
         json!({
@@ -172,14 +164,6 @@ pub async fn trigger_server_update(
             "message": "Server update started. The server will restart automatically.",
         })),
     ))
-}
-
-fn ensure_server_admin(auth_session: &AuthSession) -> ApiResult<()> {
-    if auth_session.user.is_server_admin {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden)
-    }
 }
 
 fn validate_update_tag(tag: &str) -> ApiResult<()> {

@@ -17,7 +17,13 @@
 
 	const path = $derived(page.url.pathname);
 	const publicRoute = $derived(
-		path === '/login' || path === '/signup' || path.startsWith('/invite/')
+		path === '/login' ||
+			path === '/signup' ||
+			path === '/config' ||
+			path === '/forgot-password' ||
+			path.startsWith('/invite/') ||
+			path.startsWith('/reset-password/') ||
+			path.startsWith('/verify-email/')
 	);
 	const bareRoute = $derived(publicRoute || path === '/');
 	const routeProjectId = $derived.by(() => {

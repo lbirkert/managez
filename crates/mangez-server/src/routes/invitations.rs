@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use mangez_auth::{AuthError, hash_opaque_token, hash_password, is_valid_email, normalize_email};
 use mangez_core::next_id;
@@ -16,8 +16,10 @@ use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth::with_session_cookie;
+use crate::routes::auth_email::send_verification_mail;
 use crate::routes::util::{client_meta, validate_display_name, versioned_project_icon_url};
 use crate::session::{build_session_cookie, create_session};
+use crate::settings::load_settings;
 use crate::state::AppState;
 
 async fn load_valid_invitation(
@@ -165,6 +167,8 @@ pub async fn register_with_invitation(
         ));
     }
 
+    let settings = load_settings(&state.db).await?;
+    let needs_verification = settings.require_email_verification && settings.mail.enabled;
     let now = Utc::now().fixed_offset();
     let user_id = next_id();
     let role_str = invitation.role.clone();
@@ -188,7 +192,7 @@ pub async fn register_with_invitation(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
-        is_server_admin: Set(false),
+        email_verified_at: Set(if needs_verification { None } else { Some(now) }),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
         totp_enabled: Set(false),
@@ -216,9 +220,12 @@ pub async fn register_with_invitation(
     active.accepted_by = Set(Some(user_id));
     active.update(&txn).await?;
 
-    let (ip, user_agent) = client_meta(&headers);
-    let session_token =
-        create_session(&txn, user_id, state.config.session_ttl_days, ip, user_agent).await?;
+    let session_token = if needs_verification {
+        None
+    } else {
+        let (ip, user_agent) = client_meta(&headers);
+        Some(create_session(&txn, user_id, state.config.session_ttl_days, ip, user_agent).await?)
+    };
 
     audit(
         &txn,
@@ -241,13 +248,8 @@ pub async fn register_with_invitation(
 
     txn.commit().await?;
 
-    let cookie = build_session_cookie(
-        &session_token,
-        state.config.session_ttl_days * 86_400,
-        state.config.cookie_secure,
-    );
-
     let body = json!({
+        "verification_required": needs_verification,
         "user": {
             "id": user_id.to_string(),
             "email": email,
@@ -262,5 +264,22 @@ pub async fn register_with_invitation(
         }
     });
 
-    Ok(with_session_cookie(StatusCode::CREATED, &body, cookie))
+    match session_token {
+        Some(token) => {
+            let cookie = build_session_cookie(
+                &token,
+                state.config.session_ttl_days * 86_400,
+                state.config.cookie_secure,
+            );
+            Ok(with_session_cookie(StatusCode::CREATED, &body, cookie))
+        }
+        None => {
+            if let Some(created) = user::Entity::find_by_id(user_id).one(&state.db).await? {
+                if let Err(err) = send_verification_mail(&state, &created).await {
+                    tracing::error!(error = %err, user_id, "failed to send verification mail");
+                }
+            }
+            Ok((StatusCode::CREATED, Json(body)).into_response())
+        }
+    }
 }

@@ -35,26 +35,6 @@
 		last_used_at: string | null;
 	};
 
-	type UpdateRelease = {
-		channel: string;
-		tag: string;
-		version: string;
-		name: string | null;
-		published_at: string | null;
-		commit: string | null;
-		up_to_date: boolean;
-	};
-
-	type ServerUpdateStatus = {
-		current_version: string;
-		current_commit: string | null;
-		can_update: boolean;
-		helper_path: string;
-		stable: UpdateRelease | null;
-		nightly: UpdateRelease | null;
-		check_error: string | null;
-	};
-
 	type TotpSetup = {
 		secret: string;
 		otpauth_url: string;
@@ -92,12 +72,6 @@
 	let disableBusy = $state(false);
 	let disableError = $state('');
 
-	let serverUpdate = $state<ServerUpdateStatus | null>(null);
-	let serverUpdateLoading = $state(false);
-	let serverUpdateError = $state('');
-	let serverUpdateMessage = $state('');
-	let serverUpdateBusy = $state('');
-
 	let passkeys = $state<PasskeyInfo[]>([]);
 	let passkeysLoading = $state(false);
 	let passkeysError = $state('');
@@ -108,7 +82,6 @@
 
 	const canUsePasskey = passkeysAvailable();
 	const twoFactorEnabled = $derived(session.me?.user.two_factor_enabled ?? false);
-	const isServerAdmin = $derived(session.me?.user.is_server_admin ?? false);
 
 	$effect(() => {
 		const user = session.me?.user;
@@ -131,54 +104,7 @@
 	onMount(() => {
 		void loadSessions();
 		void loadPasskeys();
-		if (isServerAdmin) void loadServerUpdate();
 	});
-
-	async function loadServerUpdate() {
-		serverUpdateLoading = true;
-		serverUpdateError = '';
-		try {
-			const res = await api('/api/server/update');
-			if (!res.ok) {
-				serverUpdateError = await responseError(res, 'Could not check server updates');
-				return;
-			}
-			serverUpdate = (await res.json()) as ServerUpdateStatus;
-		} catch {
-			serverUpdateError = 'API unreachable';
-		} finally {
-			serverUpdateLoading = false;
-		}
-	}
-
-	async function startServerUpdate(release: UpdateRelease) {
-		serverUpdateError = '';
-		serverUpdateMessage = '';
-		const confirmed = await confirmAction({
-			title: 'Update server',
-			message: `Update the server to ${release.tag}? The server will restart and in-flight connections will drop.`,
-			confirmLabel: 'Update server',
-			danger: true
-		});
-		if (!confirmed) return;
-		serverUpdateBusy = release.channel;
-		try {
-			const res = await api('/api/server/update', {
-				method: 'POST',
-				body: JSON.stringify({ tag: release.tag })
-			});
-			if (!res.ok) {
-				serverUpdateError = await responseError(res, 'Could not start server update');
-				return;
-			}
-			const payload = (await res.json()) as { message?: string };
-			serverUpdateMessage = payload.message || 'Server update started.';
-		} catch {
-			serverUpdateError = 'API unreachable';
-		} finally {
-			serverUpdateBusy = '';
-		}
-	}
 
 	async function saveProfile(event: SubmitEvent) {
 		event.preventDefault();
@@ -794,65 +720,4 @@
 		{/if}
 	</div>
 
-	{#if isServerAdmin}
-		<div class="card server-update-card">
-			<div class="card-head">
-				<div>
-					<h3>Server update</h3>
-					<p class="muted small">Update this mangez server from GitHub releases.</p>
-				</div>
-				<button
-					class="secondary small-btn"
-					onclick={() => loadServerUpdate()}
-					disabled={serverUpdateLoading}
-				>
-					{serverUpdateLoading ? 'Checking…' : 'Check for updates'}
-				</button>
-			</div>
-			{#if serverUpdateError}
-				<p class="error">{serverUpdateError}</p>
-			{/if}
-			{#if serverUpdateMessage}
-				<p class="ok">{serverUpdateMessage}</p>
-			{/if}
-			{#if serverUpdate}
-				<p class="muted small">
-					Running <code>{serverUpdate.current_version}</code>
-					{#if !serverUpdate.can_update}
-						· web updates require a systemd installation created by install-server.sh
-					{/if}
-				</p>
-				{#if serverUpdate.check_error}
-					<p class="muted small">Release check: {serverUpdate.check_error}</p>
-				{/if}
-				<div class="list">
-					{#each [serverUpdate.stable, serverUpdate.nightly].filter((release): release is UpdateRelease => release !== null) as release (release.channel)}
-						<div class="list-row">
-							<div class="session-info">
-								<strong>
-									{release.channel === 'nightly' ? 'Main nightly' : 'Stable release'} · {release.tag}
-								</strong>
-								<p class="muted small">
-									{release.name || release.version}
-									{#if release.published_at} · {formatDateTime(release.published_at)}{/if}
-									{#if release.commit} · {release.commit}{/if}
-								</p>
-							</div>
-							{#if release.up_to_date}
-								<span class="badge badge-online">up to date</span>
-							{:else}
-								<button
-									class="secondary small-btn"
-									disabled={!serverUpdate.can_update || Boolean(serverUpdateBusy)}
-									onclick={() => startServerUpdate(release)}
-								>
-									{serverUpdateBusy === release.channel ? 'Updating…' : 'Update'}
-								</button>
-							{/if}
-						</div>
-					{/each}
-				</div>
-			{/if}
-		</div>
-	{/if}
 {/if}

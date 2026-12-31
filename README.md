@@ -33,6 +33,7 @@ Implemented in the current scaffold:
 - **VNC console over the agent tunnel** — the official noVNC v1.7.0 interface embedded directly in the machine page (not a popup), with its standard sidebar (including a **Show local cursor** setting), fullscreen mode and shared clipboard, relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). The embedded console/VNC panel sits at the bottom of the machine page and preserves the remote aspect ratio; a floating **X** button in its top-right corner disconnects and returns to the VNC/Console chooser. When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Proxmox QEMU VMs also get VNC through the agent: it creates a temporary Proxmox `vncproxy`, authenticates with the one-time VNC password, and presents a no-auth RFB endpoint to the browser. Supports VNC password prompts and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
 - **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. Sign-in supports TOTP two-factor authentication (QR setup, replay protection, one-time recovery codes, disable with password + code) and passkeys/WebAuthn (register, list, remove, passwordless sign-in). The sidebar footer shows the signed-in user with a custom avatar; clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
+- **Configurable mail and server configuration** — a server-side settings page at `/config` (not tied to any central admin account) is unlocked with a one-time code printed on the server by `mangez-server config-otp`. Codes expire after 5 minutes of inactivity and every authenticated config request resets the timer. The dashboard configures registration, mandatory email verification, public app URL, and the SMTP server (host, port, STARTTLS/TLS/plain, credentials, sender), sends test mail, verifies the settings, and updates the server to the latest stable/nightly release or a specific release tag. When mail is enabled, users get account verification links and password-reset emails (with `/verify-email/<token>`, `/forgot-password`, and `/reset-password/<token>` pages).
 - **Custom avatars** — users, projects and machines share one avatar component and can upload a PNG/JPEG/WebP/GIF (up to 1.5 MB), regenerate a deterministic identicon, or reset to the default. Machine avatars appear in the machine list, machine detail page and collapsed sidebar rail; project icons appear in the sidebar project switcher.
 - **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, flat machine and workload links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events. Identifiers are 64-bit time-ordered snowflakes (`mangez-core::id`), stored as `BIGINT` and serialized as strings in JSON APIs; set `MANGEZ_WORKER_ID` (0–1023) when running multiple server instances.
@@ -176,7 +177,7 @@ What `install-server.sh` does:
 - Writes `/etc/mangez/server.env` (preserving a timestamped backup of any existing file) with `DATABASE_URL`, `BIND_ADDR`, `PUBLIC_URL`, and `WEB_DIR`. `COOKIE_SECURE` is enabled automatically for `https://` public URLs.
 - If no `--database-url` (or existing `DATABASE_URL`) is provided, installs and starts local PostgreSQL via `apt-get`, `dnf`/`yum`, or `pacman`, creates the `mangez` role/database with a random password, and writes the connection string to the config. Use `--no-postgres` to forbid package installation and supply `--database-url` yourself.
 - Creates the `mangez` system user and a `mangez-server.service` systemd unit (`Restart=always`), enables and starts it. The server runs SeaORM migrations automatically on startup.
-- Installs `/usr/local/lib/mangez-update` and a sudoers rule so the first account (`is_server_admin`) can update the server directly from **User settings → Server update** in the web UI (stable or `main-nightly`). The helper uses `systemd-run` to survive the server restart and calls the installer with `--update`.
+- Installs `/usr/local/lib/mangez-update` and a narrow sudoers rule so `/config` can update the server directly from the web UI. Run `sudo /opt/mangez/mangez-server config-otp` on the server to print a 5-minute one-time code for `/config` (the CLI loads `/etc/mangez/server.env` automatically when `DATABASE_URL` is unset; override with `MANGEZ_SERVER_ENV`); there is no central admin account. The updater uses `systemd-run` to survive the server restart and calls the installer with `--update`.
 - Use `--no-service` with `--prefix`/`--config-dir` to install files without systemd (e.g. testing or a custom process manager), or `--version`/`--bind-addr` to override defaults.
 
 Check it with `systemctl status mangez-server` and `journalctl -u mangez-server -f`, then open the `PUBLIC_URL` (default `http://localhost:8080`). On a real server, put HTTPS in front (reverse proxy) and re-run the installer with the `https://` public URL so cookies and passkeys use the right origin.
@@ -292,6 +293,14 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/machines/{mid}/install` | Get the machine API key and install/uninstall commands (requires `agents.manage`) |
 | POST | `/api/projects/{id}/machines/{mid}/api-key` | Regenerate the machine API key and disconnect the current agent (requires `agents.manage`) |
 | DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
+| POST | `/api/auth/email/verify` | Verify an email address with a token |
+| POST | `/api/auth/email/resend` | Resend the verification email |
+| POST | `/api/auth/password/forgot` | Request a password-reset email |
+| POST | `/api/auth/password/reset` | Complete a password reset with a token |
+| GET/POST/DELETE | `/api/config/session` | Check config access, unlock with server-generated OTP, or log out |
+| GET/PATCH | `/api/config` | Read/update mail and general server settings (config cookie) |
+| POST | `/api/config/mail/test` | Send a test email with saved settings (config cookie) |
+| GET/POST | `/api/config/update` | Check for server updates / update to latest or a specific tag (config cookie) |
 | GET | `/api/projects/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/metrics?minutes=60` | Resource histograms (CPU, memory, disk samples) |
@@ -340,12 +349,14 @@ Machine creation, API-key access/regeneration, and machine removal require `agen
 
 - Passwords hashed with Argon2id; minimum length 12
 - Session and agent tokens are random opaque values stored only as SHA-256 hashes; session cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
+- Server configuration access uses short-lived OTPs generated only by the `mangez-server config-otp` CLI on the host (hashed at rest, 5-minute sliding inactivity expiry, strict config cookie) instead of a central admin account
+- Mail-backed email verification and password reset tokens are random, hashed at rest, single-use, and expiring (24 hours for verification, 60 minutes for reset)
 - Machine API keys are random opaque values stored hashed at rest (the dashboard displays the key for machine management); regenerating a key invalidates the previous one
 - Row-level checks via project memberships; audit events for auth, project, member, invitation, provider, and agent actions
 - Serve the API over HTTPS/TLS in production so agent tokens and sessions are protected in transit
 - Provider credential encryption (`credentials_encrypted`) is modelled in the schema but encryption/decryption is **not implemented yet** — do not store real production credentials until master-key envelope encryption lands
 - Sessions update `last_used_at` on use; password changes revoke all sessions and issue a fresh one
-- CSRF protection, rate limiting, email verification/password reset, and OIDC/SSO are planned
+- CSRF protection, rate limiting, and OIDC/SSO are planned
 
 ## Roadmap
 
@@ -355,7 +366,7 @@ Machine creation, API-key access/regeneration, and machine removal require `agen
 4. **Agent-managed virtualization** — Docker container and Proxmox VE VM/LXC inventory, metrics, start/stop/restart, flat per-machine pages with rename and console via the agent (implemented)
 5. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
 6. **Proxmox VE direct mode** — API token support, resource inventory, lifecycle actions, shell/VNC console
-7. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests
+7. **Hardening** — credential envelope encryption, CSRF, rate limits, OIDC/SSO, fuller tests
 
 ## License
 

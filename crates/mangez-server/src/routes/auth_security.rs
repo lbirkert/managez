@@ -363,6 +363,7 @@ pub async fn login_totp(
     if !user.is_active || !user.totp_enabled {
         return Err(ApiError::Unauthorized);
     }
+    crate::routes::auth_email::ensure_email_verified(&state, &user).await?;
 
     let code = normalize_totp_code(&payload.code);
     let is_totp_shape = code.len() == 6 && code.chars().all(|c| c.is_ascii_digit());
@@ -763,6 +764,7 @@ pub async fn passkey_login_finish(
     if !user.is_active {
         return Err(ApiError::Unauthorized);
     }
+    crate::routes::auth_email::ensure_email_verified(&state, &user).await?;
     let authentication_json = challenge
         .state
         .clone()

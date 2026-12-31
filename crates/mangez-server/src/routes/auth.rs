@@ -16,10 +16,12 @@ use serde_json::{Value, json};
 use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
+use crate::routes::auth_email::{ensure_email_verified, send_verification_mail};
 use crate::routes::util::{
     client_meta, slugify, validate_display_name, versioned_avatar_url, versioned_project_icon_url,
 };
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
+use crate::settings::load_settings;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -56,7 +58,7 @@ pub struct UserResponse {
     pub display_name: String,
     pub avatar_url: String,
     pub two_factor_enabled: bool,
-    pub is_server_admin: bool,
+    pub email_verified: bool,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
@@ -71,13 +73,13 @@ impl UserResponse {
             display_name: user.display_name.clone(),
             avatar_url: versioned_avatar_url(db, "user", user.id).await?,
             two_factor_enabled: user.totp_enabled,
-            is_server_admin: user.is_server_admin,
+            email_verified: user.email_verified_at.is_some(),
             created_at: user.created_at,
         })
     }
 }
 
-fn auth_error_to_api(err: AuthError) -> ApiError {
+pub(crate) fn auth_error_to_api(err: AuthError) -> ApiError {
     match err {
         AuthError::PasswordPolicy(msg) => ApiError::Validation(msg),
         other => ApiError::Internal(anyhow::anyhow!(other)),
@@ -102,6 +104,13 @@ pub async fn register(
     headers: HeaderMap,
     Json(payload): Json<RegisterRequest>,
 ) -> ApiResult<Response> {
+    let settings = load_settings(&state.db).await?;
+    if !settings.allow_registration {
+        return Err(ApiError::ForbiddenDetail(
+            "registration is disabled on this server".to_owned(),
+        ));
+    }
+    let needs_verification = settings.require_email_verification && settings.mail.enabled;
     let email = normalize_email(&payload.email);
     if !is_valid_email(&email) {
         return Err(ApiError::Validation("invalid email address".to_owned()));
@@ -129,7 +138,6 @@ pub async fn register(
     let user_id = next_id();
 
     let txn = state.db.begin().await?;
-    let is_first_user = user::Entity::find().one(&txn).await?.is_none();
 
     let base_slug = slugify(project_name, "project");
     let mut slug = base_slug.clone();
@@ -159,7 +167,7 @@ pub async fn register(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
-        is_server_admin: Set(is_first_user),
+        email_verified_at: Set(if needs_verification { None } else { Some(now) }),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
         totp_enabled: Set(false),
@@ -181,9 +189,12 @@ pub async fn register(
     .insert(&txn)
     .await?;
 
-    let (ip, user_agent) = client_meta(&headers);
-    let token =
-        create_session(&txn, user_id, state.config.session_ttl_days, ip, user_agent).await?;
+    let session_token = if needs_verification {
+        None
+    } else {
+        let (ip, user_agent) = client_meta(&headers);
+        Some(create_session(&txn, user_id, state.config.session_ttl_days, ip, user_agent).await?)
+    };
 
     audit(
         &txn,
@@ -197,20 +208,15 @@ pub async fn register(
 
     txn.commit().await?;
 
-    let cookie = build_session_cookie(
-        &token,
-        state.config.session_ttl_days * 86_400,
-        state.config.cookie_secure,
-    );
-
     let body = json!({
+        "verification_required": needs_verification,
         "user": {
             "id": user_id.to_string(),
             "email": email,
             "display_name": display_name,
             "avatar_url": versioned_avatar_url(&state.db, "user", user_id).await?,
             "two_factor_enabled": false,
-            "is_server_admin": is_first_user,
+            "email_verified": !needs_verification,
             "created_at": now,
         },
         "project": {
@@ -222,7 +228,24 @@ pub async fn register(
         }
     });
 
-    Ok(with_session_cookie(StatusCode::CREATED, &body, cookie))
+    match session_token {
+        Some(token) => {
+            let cookie = build_session_cookie(
+                &token,
+                state.config.session_ttl_days * 86_400,
+                state.config.cookie_secure,
+            );
+            Ok(with_session_cookie(StatusCode::CREATED, &body, cookie))
+        }
+        None => {
+            if let Some(created) = user::Entity::find_by_id(user_id).one(&state.db).await? {
+                if let Err(err) = send_verification_mail(&state, &created).await {
+                    tracing::error!(error = %err, user_id, "failed to send verification mail");
+                }
+            }
+            Ok((StatusCode::CREATED, Json(body)).into_response())
+        }
+    }
 }
 
 pub async fn login(
@@ -256,6 +279,7 @@ pub async fn login(
     if !user.is_active {
         return Err(ApiError::Unauthorized);
     }
+    ensure_email_verified(&state, &user).await?;
 
     if user.totp_enabled {
         let challenge_token = super::auth_security::create_challenge(

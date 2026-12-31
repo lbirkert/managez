@@ -35,6 +35,7 @@ tags:
   - name: Providers
   - name: Audit
   - name: Agent bootstrap
+  - name: Configuration
 security:
   - cookieAuth: []
 paths:
@@ -577,6 +578,111 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+  /auth/email/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify an email address with a verification token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        '200':
+          description: Email verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/email/resend:
+    post:
+      tags: [Authentication]
+      summary: Resend the email verification link
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Request accepted (sent only if the account exists and is unverified)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/password/forgot:
+    post:
+      tags: [Authentication]
+      summary: Request a password reset email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Request accepted (sent only if the account exists)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/password/reset:
+    post:
+      tags: [Authentication]
+      summary: Complete a password reset and start a session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 12
+      responses:
+        '200':
+          description: Password updated; session cookie is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /avatars/{kind}/{owner_id}:
     parameters:
       - $ref: '#/components/parameters/AvatarKind'
@@ -1814,12 +1920,156 @@ paths:
               schema:
                 type: string
                 format: binary
-  /server/update:
+  /config/session:
     get:
-      tags: [Server]
-      summary: Check available server updates (server admin only)
+      tags: [Configuration]
+      summary: Check the config access cookie (resets the five-minute idle timer)
+      security: []
+      responses:
+        '200':
+          description: Whether the config dashboard is unlocked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated:
+                    type: boolean
+                  expires_at:
+                    type: string
+                    format: date-time
+                  ttl_seconds:
+                    type: integer
+                    example: 300
+    post:
+      tags: [Configuration]
+      summary: Exchange a server-generated config OTP for a config cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [otp]
+              properties:
+                otp:
+                  type: string
+                  description: Code printed by `mangez-server config-otp` on the server (valid 5 minutes without activity).
+      responses:
+        '200':
+          description: Config session cookie `mangez_config_session` is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authenticated:
+                    type: boolean
+                  expires_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Configuration]
+      summary: End the config session and invalidate the OTP
+      security: []
+      responses:
+        '200':
+          description: Config cookie cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+  /config:
+    get:
+      tags: [Configuration]
+      summary: Read server and mail configuration (admin config session)
       security:
-        - cookieAuth: []
+        - configAuth: []
+      responses:
+        '200':
+          description: Current settings (mail password is never returned)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    $ref: '#/components/schemas/ServerSettings'
+                  current_version:
+                    type: string
+                  app_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Configuration]
+      summary: Update server and mail configuration (admin config session)
+      security:
+        - configAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServerSettingsUpdate'
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    $ref: '#/components/schemas/ServerSettings'
+                  app_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /config/mail/test:
+    post:
+      tags: [Configuration]
+      summary: Send a test email with the saved mail settings (admin config session)
+      security:
+        - configAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Test email sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /config/update:
+    get:
+      tags: [Configuration]
+      summary: Check available server updates (admin config session)
+      security:
+        - configAuth: []
       responses:
         '200':
           description: Current build version and available stable/nightly releases
@@ -1850,13 +2100,11 @@ paths:
                     nullable: true
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
     post:
-      tags: [Server]
-      summary: Trigger a server update via the installed update helper (server admin only)
+      tags: [Configuration]
+      summary: Trigger a server update to latest or a specific release tag (admin config session)
       security:
-        - cookieAuth: []
+        - configAuth: []
       requestBody:
         required: true
         content:
@@ -1867,6 +2115,7 @@ paths:
               properties:
                 tag:
                   type: string
+                  description: Release tag (`v*`) or `main-nightly`.
                   example: main-nightly
       responses:
         '202':
@@ -1886,8 +2135,6 @@ paths:
                     type: string
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
 components:
@@ -1903,6 +2150,10 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
+    configAuth:
+      type: apiKey
+      in: cookie
+      name: mangez_config_session
   parameters:
     ProjectId:
       name: project_id
@@ -2049,7 +2300,7 @@ components:
       enum: [owner, admin, operator, viewer]
     User:
       type: object
-      required: [id, email, display_name, avatar_url, two_factor_enabled, created_at]
+      required: [id, email, display_name, avatar_url, two_factor_enabled, email_verified, created_at]
       properties:
         id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -2062,11 +2313,73 @@ components:
           type: string
         two_factor_enabled:
           type: boolean
-        is_server_admin:
+        email_verified:
           type: boolean
         created_at:
           type: string
           format: date-time
+    ServerSettings:
+      type: object
+      properties:
+        allow_registration:
+          type: boolean
+        require_email_verification:
+          type: boolean
+        app_url:
+          type: string
+        mail:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            host:
+              type: string
+            port:
+              type: integer
+            security:
+              type: string
+              enum: [starttls, tls, none]
+            username:
+              type: string
+            password_set:
+              type: boolean
+            from_email:
+              type: string
+            from_name:
+              type: string
+    ServerSettingsUpdate:
+      type: object
+      required: [allow_registration, require_email_verification, app_url, mail]
+      properties:
+        allow_registration:
+          type: boolean
+        require_email_verification:
+          type: boolean
+        app_url:
+          type: string
+        mail:
+          type: object
+          required: [enabled, host, port, security, username, from_email, from_name]
+          properties:
+            enabled:
+              type: boolean
+            host:
+              type: string
+            port:
+              type: integer
+            security:
+              type: string
+              enum: [starttls, tls, none]
+            username:
+              type: string
+            password:
+              type: string
+              nullable: true
+              description: Omit/null to keep the saved password; empty string clears it.
+            from_email:
+              type: string
+            from_name:
+              type: string
     LoginResult:
       type: object
       required: [user]

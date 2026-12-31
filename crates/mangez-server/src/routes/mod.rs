@@ -1,8 +1,10 @@
 pub mod agents;
 pub mod audit;
 pub mod auth;
+pub mod auth_email;
 pub mod auth_security;
 pub mod avatars;
+pub mod config;
 pub mod health;
 pub mod invitations;
 pub mod projects;
@@ -23,12 +25,27 @@ pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::health))
         .route(
-            "/server/update",
-            get(server_update::get_server_update).post(server_update::trigger_server_update),
+            "/config/session",
+            get(config::session)
+                .post(config::login)
+                .delete(config::logout),
+        )
+        .route(
+            "/config",
+            get(config::get_config).patch(config::update_config),
+        )
+        .route("/config/mail/test", post(config::test_mail))
+        .route(
+            "/config/update",
+            get(config::get_update).post(config::trigger_update),
         )
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/login/2fa", post(auth_security::login_totp))
+        .route("/auth/email/verify", post(auth_email::verify_email))
+        .route("/auth/email/resend", post(auth_email::resend_verification))
+        .route("/auth/password/forgot", post(auth_email::forgot_password))
+        .route("/auth/password/reset", post(auth_email::reset_password))
         .route("/auth/login/options", post(auth_security::login_options))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).patch(auth::update_me))
