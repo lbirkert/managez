@@ -437,9 +437,10 @@ pub async fn login_totp(
         state.config.session_ttl_days * 86_400,
         state.config.cookie_secure,
     );
+    let user_response = UserResponse::load(&state.db, &updated_user).await?;
     Ok(with_session_cookie(
         StatusCode::OK,
-        &json!({ "user": UserResponse::from(&updated_user) }),
+        &json!({ "user": user_response }),
         cookie,
     ))
 }
@@ -823,9 +824,10 @@ pub async fn passkey_login_finish(
         state.config.session_ttl_days * 86_400,
         state.config.cookie_secure,
     );
+    let user_response = UserResponse::load(&state.db, &user).await?;
     Ok(with_session_cookie(
         StatusCode::OK,
-        &json!({ "user": UserResponse::from(&user) }),
+        &json!({ "user": user_response }),
         cookie,
     ))
 }

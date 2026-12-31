@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
-use crate::routes::util::{avatar_url, project_icon_url, slugify, validate_project_name};
+use crate::routes::util::{
+    slugify, validate_project_name, versioned_avatar_url, versioned_project_icon_url,
+};
 use crate::state::AppState;
 
 fn parse_role(role: &str) -> ApiResult<Role> {
@@ -59,7 +61,7 @@ pub async fn list_projects(
                 id: project.id,
                 name: project.name,
                 slug: project.slug,
-                icon_url: project_icon_url(project.id),
+                icon_url: versioned_project_icon_url(&state.db, project.id).await?,
                 role: membership.role,
             });
         }
@@ -138,7 +140,7 @@ pub async fn create_project(
                 "id": project_id.to_string(),
                 "name": name,
                 "slug": slug,
-                "icon_url": project_icon_url(project_id),
+                "icon_url": versioned_project_icon_url(&state.db, project_id).await?,
                 "role": Role::Owner.as_str(),
             }
         })),
@@ -190,7 +192,7 @@ pub async fn update_project(
             "id": updated.id.to_string(),
             "name": updated.name,
             "slug": updated.slug,
-            "icon_url": project_icon_url(updated.id),
+            "icon_url": versioned_project_icon_url(&state.db, updated.id).await?,
         }
     })))
 }
@@ -271,7 +273,7 @@ pub async fn list_members(
                 user_id: user.id,
                 email: user.email.clone(),
                 display_name: user.display_name,
-                avatar_url: avatar_url("user", user.id),
+                avatar_url: versioned_avatar_url(&state.db, "user", user.id).await?,
                 role: membership.role,
                 created_at: membership.created_at,
             });

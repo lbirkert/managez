@@ -1,5 +1,7 @@
 use axum::http::HeaderMap;
+use mangez_db::avatar;
 use md5::{Digest, Md5};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 
 use crate::error::{ApiError, ApiResult};
 
@@ -13,19 +15,34 @@ pub fn identicon_url(seed: &str) -> String {
     format!("https://www.gravatar.com/avatar/{hash}?d=identicon&s=160")
 }
 
-/// Stable public URL for an entity avatar.
-pub fn avatar_url(kind: &str, owner_id: i64) -> String {
-    format!("/api/avatars/{kind}/{owner_id}")
-}
-
 /// Versioned avatar URL used to bypass cached images after an update.
 pub fn avatar_url_version(kind: &str, owner_id: i64, version: i64) -> String {
     format!("/api/avatars/{kind}/{owner_id}?v={version}")
 }
 
-/// Generated default icon for a project, stable across renames.
-pub fn project_icon_url(project_id: i64) -> String {
-    avatar_url("project", project_id)
+/// Avatar URL including the stored avatar version so browsers do not reuse an
+/// older redirect after the avatar was regenerated, uploaded, or reset.
+pub async fn versioned_avatar_url<C: ConnectionTrait>(
+    db: &C,
+    kind: &str,
+    owner_id: i64,
+) -> Result<String, sea_orm::DbErr> {
+    let existing = avatar::Entity::find()
+        .filter(avatar::Column::Kind.eq(kind))
+        .filter(avatar::Column::OwnerId.eq(owner_id))
+        .one(db)
+        .await?;
+    Ok(match existing {
+        Some(row) => avatar_url_version(kind, owner_id, row.updated_at.timestamp_millis()),
+        None => avatar_url_version(kind, owner_id, 0),
+    })
+}
+
+pub async fn versioned_project_icon_url<C: ConnectionTrait>(
+    db: &C,
+    project_id: i64,
+) -> Result<String, sea_orm::DbErr> {
+    versioned_avatar_url(db, "project", project_id).await
 }
 
 pub fn slugify(name: &str, fallback: &str) -> String {

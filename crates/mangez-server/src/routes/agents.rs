@@ -26,7 +26,7 @@ use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::avatars::remove_owner_avatar;
-use crate::routes::util::avatar_url;
+use crate::routes::util::versioned_avatar_url;
 use crate::state::AppState;
 
 fn sanitize_field(raw: &str, fallback: &str, max_len: usize) -> String {
@@ -207,11 +207,12 @@ pub async fn list_agents(
     let mut items = Vec::with_capacity(agents.len());
     for a in agents {
         let online = state.agent_hub.is_online(&a.id).await;
+        let avatar_url = versioned_avatar_url(&state.db, "agent", a.id).await?;
         items.push(json!({
             "id": a.id.to_string(),
             "project_id": a.project_id.to_string(),
             "name": a.name,
-            "avatar_url": avatar_url("agent", a.id),
+            "avatar_url": avatar_url,
             "hostname": a.hostname,
             "os": a.os,
             "arch": a.arch,

@@ -17,7 +17,7 @@ use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::routes::util::{
-    avatar_url, client_meta, project_icon_url, slugify, validate_display_name,
+    client_meta, slugify, validate_display_name, versioned_avatar_url, versioned_project_icon_url,
 };
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
 use crate::state::AppState;
@@ -59,16 +59,19 @@ pub struct UserResponse {
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
-impl From<&user::Model> for UserResponse {
-    fn from(user: &user::Model) -> Self {
-        Self {
+impl UserResponse {
+    pub(crate) async fn load(
+        db: &impl sea_orm::ConnectionTrait,
+        user: &user::Model,
+    ) -> ApiResult<Self> {
+        Ok(Self {
             id: user.id,
             email: user.email.clone(),
             display_name: user.display_name.clone(),
-            avatar_url: avatar_url("user", user.id),
+            avatar_url: versioned_avatar_url(db, "user", user.id).await?,
             two_factor_enabled: user.totp_enabled,
             created_at: user.created_at,
-        }
+        })
     }
 }
 
@@ -201,7 +204,7 @@ pub async fn register(
             "id": user_id.to_string(),
             "email": email,
             "display_name": display_name,
-            "avatar_url": avatar_url("user", user_id),
+            "avatar_url": versioned_avatar_url(&state.db, "user", user_id).await?,
             "two_factor_enabled": false,
             "created_at": now,
         },
@@ -209,7 +212,7 @@ pub async fn register(
             "id": project_id.to_string(),
             "name": project_name,
             "slug": slug,
-            "icon_url": project_icon_url(project_id),
+            "icon_url": versioned_project_icon_url(&state.db, project_id).await?,
             "role": Role::Owner.as_str(),
         }
     });
@@ -293,9 +296,10 @@ pub async fn login(
         state.config.cookie_secure,
     );
 
+    let user_response = UserResponse::load(&state.db, &user).await?;
     Ok(with_session_cookie(
         StatusCode::OK,
-        &json!({ "user": UserResponse::from(&user) }),
+        &json!({ "user": user_response }),
         cookie,
     ))
 }
@@ -342,14 +346,15 @@ pub async fn me(
                 project_id: project.id,
                 project_name: project.name,
                 project_slug: project.slug,
-                icon_url: project_icon_url(project.id),
+                icon_url: versioned_project_icon_url(&state.db, project.id).await?,
                 role: membership.role,
             });
         }
     }
 
+    let user_response = UserResponse::load(&state.db, &auth_session.user).await?;
     Ok(Json(json!({
-        "user": UserResponse::from(&auth_session.user),
+        "user": user_response,
         "projects": items,
     })))
 }
@@ -375,7 +380,8 @@ pub async fn update_me(
     )
     .await;
 
-    Ok(Json(json!({ "user": UserResponse::from(&updated) })))
+    let user_response = UserResponse::load(&state.db, &updated).await?;
+    Ok(Json(json!({ "user": user_response })))
 }
 
 pub async fn change_password(

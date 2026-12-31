@@ -1491,7 +1491,9 @@ body.resizing-sidebar {
 	display: none;
 }
 
-.sidebar-collapsed .sidebar-machine-avatar .entity-avatar {
+.sidebar-collapsed .project-switcher .entity-avatar,
+.sidebar-collapsed .sidebar-machine .entity-avatar,
+.sidebar-collapsed .sidebar-account .entity-avatar {
 	width: 26px;
 	height: 26px;
 	font-size: 0.55rem;

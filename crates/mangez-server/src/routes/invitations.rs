@@ -16,7 +16,7 @@ use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth::with_session_cookie;
-use crate::routes::util::{client_meta, project_icon_url, validate_display_name};
+use crate::routes::util::{client_meta, validate_display_name, versioned_project_icon_url};
 use crate::session::{build_session_cookie, create_session};
 use crate::state::AppState;
 
@@ -51,7 +51,7 @@ pub async fn preview_invitation(
             "project_id": project.id.to_string(),
             "project_name": project.name,
             "project_slug": project.slug,
-            "icon_url": project_icon_url(project.id),
+            "icon_url": versioned_project_icon_url(&state.db, project.id).await?,
             "email": invitation.email,
             "role": invitation.role,
             "expires_at": invitation.expires_at,
