@@ -11,6 +11,9 @@ pub mod id;
 pub mod permissions;
 pub mod provider;
 
+/// Build version (`<crate-version>+<commit-hash>`) embedded at compile time.
+pub const BUILD_VERSION: &str = env!("MANGEZ_BUILD_VERSION");
+
 pub use agent::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, HostInfo,

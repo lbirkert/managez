@@ -45,6 +45,10 @@
 		const match = path.match(/^\/projects\/[^/]+\/machines\/([^/]+)/);
 		return match ? decodeURIComponent(match[1]) : '';
 	});
+	const resourceId = $derived.by(() => {
+		const match = path.match(/^\/projects\/[^/]+\/machines\/[^/]+\/resources\/([^/]+)/);
+		return match ? decodeURIComponent(match[1]) : '';
+	});
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
@@ -281,8 +285,8 @@
 									<div class="sidebar-resource-children">
 										{#each agent.resources as resource (resource.id)}
 											<a
-												class="sidebar-resource"
-												href={`${projectBase}/machines/${agent.id}#resource-${resource.id}`}
+												class={`sidebar-resource${machineId === agent.id && resourceId === resource.id ? ' active' : ''}`}
+												href={`${projectBase}/machines/${agent.id}/resources/${encodeURIComponent(resource.id)}`}
 												title={`${resource.name} · ${resource.state}`}
 											>
 												<span

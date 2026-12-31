@@ -222,11 +222,17 @@ pub async fn list_agents(
         }
     }
 
+    let server_version = mangez_core::BUILD_VERSION;
     let mut items = Vec::with_capacity(agents.len());
     for a in agents {
         let online = state.agent_hub.is_online(&a.id).await;
         let avatar_url = versioned_avatar_url(&state.db, "agent", a.id).await?;
         let resources = resources_by_agent.remove(&a.id).unwrap_or_default();
+        let transient = is_transient_agent(&a);
+        let update_available = !transient
+            && a.agent_version
+                .as_deref()
+                .is_some_and(|version| version != server_version);
         items.push(json!({
             "id": a.id.to_string(),
             "project_id": a.project_id.to_string(),
@@ -236,7 +242,8 @@ pub async fn list_agents(
             "os": a.os,
             "arch": a.arch,
             "agent_version": a.agent_version,
-            "transient": is_transient_agent(&a),
+            "transient": transient,
+            "update_available": update_available,
             "provider_kind": a.provider_kind,
             "provider_version": a.provider_version,
             "provider_info": a.provider_info,
@@ -256,7 +263,10 @@ pub async fn list_agents(
         }));
     }
 
-    Ok(Json(json!({ "agents": items })))
+    Ok(Json(json!({
+        "agents": items,
+        "server_version": server_version,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -671,7 +681,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
     let connected = ServerToAgent::Connected {
         protocol_version: AGENT_PROTOCOL_VERSION,
         heartbeat_interval_seconds: DEFAULT_HEARTBEAT_INTERVAL_SECS,
-        server_version: env!("CARGO_PKG_VERSION").to_owned(),
+        server_version: mangez_core::BUILD_VERSION.to_owned(),
     };
     if let Ok(text) = serde_json::to_string(&connected) {
         if let Err(err) = sink.send(Message::Text(text.into())).await {
@@ -846,6 +856,43 @@ pub async fn connect_terminal(
     Query(query): Query<TerminalQuery>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
+    connect_terminal_inner(state, auth_session, project_id, agent_id, None, query, ws).await
+}
+
+pub async fn connect_resource_terminal(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+    Query(query): Query<TerminalQuery>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    connect_terminal_inner(
+        state,
+        auth_session,
+        project_id,
+        agent_id,
+        Some(resource.resource_id),
+        query,
+        ws,
+    )
+    .await
+}
+
+async fn connect_terminal_inner(
+    state: AppState,
+    auth_session: AuthSession,
+    project_id: i64,
+    agent_id: i64,
+    resource_id: Option<String>,
+    query: TerminalQuery,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
     require_permission(
         &state.db,
         project_id,
@@ -867,12 +914,15 @@ pub async fn connect_terminal(
 
     let cols = query.cols.clamp(10, 500);
     let rows = query.rows.clamp(5, 200);
-    Ok(ws.on_upgrade(move |socket| handle_terminal_socket(state, agent_id, cols, rows, socket)))
+    Ok(ws.on_upgrade(move |socket| {
+        handle_terminal_socket(state, agent_id, resource_id, cols, rows, socket)
+    }))
 }
 
 async fn handle_terminal_socket(
     state: AppState,
     agent_id: i64,
+    resource_id: Option<String>,
     cols: u16,
     rows: u16,
     socket: WebSocket,
@@ -896,6 +946,7 @@ async fn handle_terminal_socket(
         session_id,
         cols,
         rows,
+        resource_id: resource_id.clone(),
     };
     if !state
         .agent_hub
@@ -908,7 +959,7 @@ async fn handle_terminal_socket(
         return;
     }
 
-    tracing::info!(%agent_id, %session_id, cols, rows, "terminal session opened");
+    tracing::info!(%agent_id, %session_id, resource_id = ?resource_id, cols, rows, "terminal session opened");
 
     loop {
         tokio::select! {
@@ -1318,6 +1369,69 @@ pub async fn agent_action(
     ))
 }
 
+pub async fn update_agent(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let agent = agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    if is_transient_agent(&agent) {
+        return Err(ApiError::Conflict(
+            "transient agents cannot be updated; stop and re-enroll the machine".to_owned(),
+        ));
+    }
+    if !state.agent_hub.is_online(&agent_id).await {
+        return Err(ApiError::Conflict("agent is offline".to_owned()));
+    }
+
+    let version = mangez_core::BUILD_VERSION.to_owned();
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::UpdateAgent {
+                version: version.clone(),
+            },
+        )
+        .await
+    {
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "agent.update",
+        Some(agent.id.to_string()),
+        json!({
+            "name": agent.name,
+            "from_version": agent.agent_version,
+            "to_version": version,
+        }),
+    )
+    .await;
+
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "version": version })),
+    ))
+}
+
 fn resource_json(resource: &agent_resource::Model) -> Value {
     json!({
         "id": resource.resource_id,
@@ -1615,7 +1729,7 @@ pub async fn agent_binary_version(Path(target): Path<String>) -> ApiResult<Respo
 
     Ok((
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        env!("CARGO_PKG_VERSION"),
+        mangez_core::BUILD_VERSION,
     )
         .into_response())
 }

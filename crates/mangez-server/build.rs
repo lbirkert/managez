@@ -3,6 +3,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+include!("../../scripts/build_version.rs");
+
 const CRC_TABLE: [u32; 256] = make_crc_table();
 
 const fn make_crc_table() -> [u32; 256] {
@@ -54,7 +56,12 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn write_zip(root: &Path, files: &[PathBuf], destination: &Path) -> std::io::Result<()> {
+fn write_zip(
+    root: &Path,
+    files: &[PathBuf],
+    extra_files: &[(&str, &[u8])],
+    destination: &Path,
+) -> std::io::Result<()> {
     struct CentralEntry {
         name: String,
         crc: u32,
@@ -62,8 +69,7 @@ fn write_zip(root: &Path, files: &[PathBuf], destination: &Path) -> std::io::Res
         offset: u32,
     }
 
-    let mut data = Vec::new();
-    let mut central = Vec::new();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len() + extra_files.len());
     for path in files {
         let relative = path
             .strip_prefix(root)
@@ -73,11 +79,19 @@ fn write_zip(root: &Path, files: &[PathBuf], destination: &Path) -> std::io::Res
             .map(|part| part.as_os_str().to_string_lossy().into_owned())
             .collect::<Vec<_>>()
             .join("/");
-        let contents = fs::read(path)?;
+        entries.push((name, fs::read(path)?));
+    }
+    for (name, contents) in extra_files {
+        entries.push(((*name).to_owned(), contents.to_vec()));
+    }
+
+    let mut data = Vec::new();
+    let mut central = Vec::new();
+    for (name, contents) in &entries {
         let size = u32::try_from(contents.len()).map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::Other, "file too large for zip")
         })?;
-        let crc = crc32(&contents);
+        let crc = crc32(contents);
         let offset = u32::try_from(data.len())
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "archive too large"))?;
         let name_bytes = name.as_bytes();
@@ -97,10 +111,10 @@ fn write_zip(root: &Path, files: &[PathBuf], destination: &Path) -> std::io::Res
         data.extend_from_slice(&name_len.to_le_bytes());
         data.extend_from_slice(&0u16.to_le_bytes());
         data.extend_from_slice(name_bytes);
-        data.extend_from_slice(&contents);
+        data.extend_from_slice(contents);
 
         central.push(CentralEntry {
-            name,
+            name: name.clone(),
             crc,
             size,
             offset,
@@ -161,6 +175,7 @@ fn main() {
         .to_path_buf();
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
 
+    emit_build_version_rerun(&root);
     println!(
         "cargo:rerun-if-changed={}",
         root.join("Cargo.toml").display()
@@ -176,6 +191,8 @@ fn main() {
     }
     collect_files(&root, &root.join("crates"), &mut files);
 
+    let build_version = compute_build_version(&root);
+    let extra = [(".mangez-build-version", build_version.as_bytes())];
     let destination = out_dir.join("agent-source.zip");
-    write_zip(&root, &files, &destination).expect("write agent source zip");
+    write_zip(&root, &files, &extra, &destination).expect("write agent source zip");
 }

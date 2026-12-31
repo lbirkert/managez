@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { X } from '@lucide/svelte';
+	import { Check, Copy, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
@@ -52,6 +52,7 @@
 	let activeAction = $state<'shutdown' | 'reboot' | null>(null);
 	let actionMessage = $state('');
 	let actionError = $state('');
+	let updateBusy = $state(false);
 	let removeBusy = $state(false);
 	let consoleMode = $state<'vnc' | 'terminal' | null>(null);
 	let nameDraft = $state('');
@@ -62,6 +63,8 @@
 	let renameBase = '';
 	let metricsTimer: ReturnType<typeof setInterval> | undefined;
 	let loadedKey = '';
+	let detailsCopied = $state(false);
+	let detailsCopyTimer: ReturnType<typeof setTimeout> | undefined;
 
 	const cpuSeries = $derived(
 		samples.map((sample) => ({ timestamp: sample.recorded_at, value: sample.cpu_percent }))
@@ -124,6 +127,42 @@
 	const resourceHeading = $derived(
 		agent?.provider_kind === 'docker' ? 'Containers' : 'Virtual machines & containers'
 	);
+	const detailLines = $derived.by(() => {
+		if (!agent) return [];
+		const lines: { label: string; value: string }[] = [
+			{ label: 'OS', value: osDisplay },
+			...(hostInfo?.kernel_version ? [{ label: 'Kernel', value: hostInfo.kernel_version }] : []),
+			...(hostInfo?.machine_model
+				? [{ label: 'Machine model', value: hostInfo.machine_model }]
+				: []),
+			{ label: 'Hostname', value: agent.hostname },
+			{ label: 'Platform', value: `${agent.os}/${agent.arch}` },
+			{
+				label: 'Virtualization',
+				value: agent.provider_kind ? providerLabel(agent.provider_kind) : 'None detected'
+			},
+			{ label: 'Agent version', value: agent.agent_version ?? 'unknown' },
+			{ label: 'Machine ID', value: agent.id },
+			{ label: 'Last seen', value: formatDateTime(agent.last_seen_at) },
+			{ label: 'Enrolled', value: formatDateTime(agent.created_at) },
+			{ label: 'CPU', value: cpuDisplay ?? '—' },
+			{ label: 'Memory', value: memoryDisplay ?? '—' },
+			{ label: 'RAM type', value: memoryTypeDisplay ?? 'unknown' }
+		];
+		for (const device of storageDevices) {
+			const parts = [device.name];
+			if (device.model) parts.push(device.model);
+			if (device.kind) parts.push(device.kind);
+			if (device.size_bytes != null) parts.push(formatBytes(device.size_bytes));
+			if (device.mount_point) parts.push(device.mount_point);
+			if (device.file_system) parts.push(device.file_system);
+			lines.push({ label: 'Storage', value: parts.join(' · ') });
+		}
+		return lines;
+	});
+	const detailLinesText = $derived(
+		detailLines.map((line) => `${line.label}: ${line.value}`).join('\n')
+	);
 
 	$effect(() => {
 		const current = agent;
@@ -161,7 +200,19 @@
 	onDestroy(() => {
 		if (metricsTimer) clearInterval(metricsTimer);
 		if (renameTimer) clearTimeout(renameTimer);
+		if (detailsCopyTimer) clearTimeout(detailsCopyTimer);
 	});
+
+	async function copyDetails() {
+		try {
+			await navigator.clipboard.writeText(detailLinesText);
+			detailsCopied = true;
+		} catch {
+			detailsCopied = false;
+		}
+		if (detailsCopyTimer) clearTimeout(detailsCopyTimer);
+		detailsCopyTimer = setTimeout(() => (detailsCopied = false), 2000);
+	}
 
 	async function loadMetrics(silent = false) {
 		if (!projectId || !agentId) return;
@@ -215,6 +266,33 @@
 			actionError = 'API unreachable';
 		} finally {
 			activeAction = null;
+		}
+	}
+
+	async function updateAgent() {
+		if (!agent || !agent.online || agent.transient) return;
+		const confirmed = await confirmAction({
+			title: 'Update agent',
+			message: `Update agent on "${agent.name}"? The agent will restart and fetch the version matching the server.`,
+			confirmLabel: 'Update agent'
+		});
+		if (!confirmed) return;
+		updateBusy = true;
+		actionMessage = '';
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/${agentId}/update`, {
+				method: 'POST'
+			});
+			if (!res.ok) {
+				actionError = await responseError(res, 'Could not update agent');
+				return;
+			}
+			actionMessage = 'Update requested. The agent is restarting.';
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			updateBusy = false;
 		}
 	}
 
@@ -371,6 +449,9 @@
 			<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 				{agent.online ? 'online' : 'offline'}
 			</span>
+			{#if agent.update_available}
+				<span class="badge badge-update">update available</span>
+			{/if}
 			{#if agent.provider_kind}
 				<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
 			{/if}
@@ -406,6 +487,20 @@
 				{activeAction === 'shutdown' ? 'Requesting…' : 'Shutdown'}
 			</button>
 		{/if}
+		{#if canManageAgents && !agent.transient}
+			<button
+				class="secondary"
+				disabled={!agent.online || activeAction != null || updateBusy}
+				title={agent.online
+					? agent.update_available
+						? 'Fetch the server-matching agent version'
+						: 'Re-fetch and restart agent'
+					: 'Agent is offline'}
+				onclick={updateAgent}
+			>
+				{updateBusy ? 'Requesting…' : 'Update agent'}
+			</button>
+		{/if}
 		{#if canManageAgents}
 			<button class="danger secondary" disabled={removeBusy} onclick={removeAgent}>
 				{removeBusy ? 'Removing…' : 'Remove machine'}
@@ -435,49 +530,6 @@
 			<strong>{formatDuration(agent.uptime_seconds)}</strong>
 		</div>
 	</div>
-
-	{#if agent.provider_kind}
-		<div class="card virtualization-card">
-			<div class="card-head">
-				<div>
-					<h3>{providerLabel(agent.provider_kind)}</h3>
-					<p class="muted small">Virtualization host detected by the agent</p>
-				</div>
-				<span class="muted small">
-					{#if agent.provider_version}v{agent.provider_version}{/if}
-				</span>
-			</div>
-			{#if providerInfoFields.length > 0}
-				<div class="meta-grid provider-info-grid">
-					{#each providerInfoFields as field (field.label)}
-						<div>
-							<span class="meta-label">{field.label}</span>
-							<code>{field.value}</code>
-						</div>
-					{/each}
-				</div>
-			{/if}
-			<div class="detail-section">
-				<h4 class="detail-subhead">
-					{resourceHeading} ({agent.resources?.length ?? 0})
-				</h4>
-				{#if agent.resources && agent.resources.length > 0}
-					<VirtualResources
-						projectId={projectId}
-						agentId={agent.id}
-						resources={agent.resources}
-						canControl={canControl}
-						online={agent.online}
-						onchange={() => loadAgents(projectId, true)}
-					/>
-				{:else}
-					<p class="muted small">
-						No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
-					</p>
-				{/if}
-			</div>
-		</div>
-	{/if}
 
 	<section class="section-head">
 		<div>
@@ -544,109 +596,70 @@
 	{/if}
 
 	<div class="card machine-details-card">
-		<h3>Machine details</h3>
-		<div class="detail-section">
-			<h4 class="detail-subhead">Operating system</h4>
-			<div class="meta-grid">
-				<div>
-					<span class="meta-label">OS</span>
-					<code>{osDisplay}</code>
-				</div>
-				{#if hostInfo?.kernel_version}
-					<div>
-						<span class="meta-label">Kernel</span>
-						<code>{hostInfo.kernel_version}</code>
-					</div>
+		<div class="card-head">
+			<h3>Machine details</h3>
+			<button type="button" class="secondary small-btn details-copy" onclick={copyDetails}>
+				{#if detailsCopied}
+					<Check size={13} strokeWidth={2} aria-hidden="true" />
+					Copied
+				{:else}
+					<Copy size={13} strokeWidth={2} aria-hidden="true" />
+					Copy
 				{/if}
-				{#if hostInfo?.machine_model}
-					<div>
-						<span class="meta-label">Machine model</span>
-						<code>{hostInfo.machine_model}</code>
-					</div>
-				{/if}
-				<div>
-					<span class="meta-label">Hostname</span>
-					<code>{agent.hostname}</code>
-				</div>
-				<div>
-					<span class="meta-label">Platform</span>
-					<code>{agent.os}/{agent.arch}</code>
-				</div>
-				<div>
-					<span class="meta-label">Virtualization</span>
-					<code>
-						{agent.provider_kind ? providerLabel(agent.provider_kind) : 'None detected'}
-					</code>
-				</div>
-				<div>
-					<span class="meta-label">Agent version</span>
-					<code>{agent.agent_version ?? 'unknown'}</code>
-				</div>
-				<div>
-					<span class="meta-label">Machine ID</span>
-					<code>{agent.id}</code>
-				</div>
-				<div>
-					<span class="meta-label">Last seen</span>
-					<code>{formatDateTime(agent.last_seen_at)}</code>
-				</div>
-				<div>
-					<span class="meta-label">Enrolled</span>
-					<code>{formatDateTime(agent.created_at)}</code>
-				</div>
-			</div>
+			</button>
 		</div>
-
-		<div class="detail-section">
-			<h4 class="detail-subhead">Hardware</h4>
-			<div class="meta-grid">
-				<div>
-					<span class="meta-label">CPU</span>
-					<code>{cpuDisplay ?? '—'}</code>
+		<dl class="property-list">
+			{#each detailLines as line, index (`${line.label}-${index}`)}
+				<div class="property-row">
+					<dt>{line.label}</dt>
+					<dd>{line.value}</dd>
 				</div>
-				<div>
-					<span class="meta-label">Memory</span>
-					<code>{memoryDisplay ?? '—'}</code>
-				</div>
-				<div>
-					<span class="meta-label">RAM type</span>
-					<code>{memoryTypeDisplay ?? 'unknown'}</code>
-				</div>
-			</div>
-
-			{#if storageDevices.length > 0}
-				<div class="storage-section">
-					<h4 class="detail-subhead">Storage devices</h4>
-					<div class="storage-list">
-						{#each storageDevices as device, index (device.name + '-' + index)}
-							<div class="storage-row">
-								<div class="storage-name">
-									<strong>{device.name}</strong>
-									{#if device.model}
-										<span class="muted small">{device.model}</span>
-									{/if}
-								</div>
-								<div class="storage-meta">
-									{#if device.kind}
-										<span class="badge">{device.kind}</span>
-									{/if}
-									{#if device.mount_point}
-										<code>{device.mount_point}</code>
-									{/if}
-									{#if device.file_system}
-										<span>{device.file_system}</span>
-									{/if}
-								</div>
-								<span class="storage-size">{formatBytes(device.size_bytes)}</span>
-							</div>
-						{/each}
-					</div>
-				</div>
-			{:else}
-				<p class="muted small">No storage device details reported by the agent yet.</p>
-			{/if}
-		</div>
+			{/each}
+		</dl>
 	</div>
+
+	{#if agent.provider_kind}
+		<div class="card virtualization-card">
+			<div class="card-head">
+				<div>
+					<h3>{providerLabel(agent.provider_kind)}</h3>
+					<p class="muted small">Virtualization host detected by the agent</p>
+				</div>
+				<span class="muted small">
+					{#if agent.provider_version}v{agent.provider_version}{/if}
+				</span>
+			</div>
+			{#if providerInfoFields.length > 0}
+				<div class="meta-grid provider-info-grid">
+					{#each providerInfoFields as field (field.label)}
+						<div>
+							<span class="meta-label">{field.label}</span>
+							<code>{field.value}</code>
+						</div>
+					{/each}
+				</div>
+			{/if}
+			<div class="detail-section">
+				<h4 class="detail-subhead">
+					{resourceHeading} ({agent.resources?.length ?? 0})
+				</h4>
+				{#if agent.resources && agent.resources.length > 0}
+					<VirtualResources
+						projectId={projectId}
+						agentId={agent.id}
+						resources={agent.resources}
+						canControl={canControl}
+						online={agent.online}
+						onchange={() => loadAgents(projectId, true)}
+					/>
+				{:else}
+					<p class="muted small">
+						No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
+					</p>
+				{/if}
+			</div>
+		</div>
+	{/if}
 
 	{#if canOpenConsole}
 		<section class="console-panel" aria-label="Machine console">

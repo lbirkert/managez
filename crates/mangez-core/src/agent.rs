@@ -220,6 +220,9 @@ pub enum ServerToAgent {
         session_id: Snowflake,
         cols: u16,
         rows: u16,
+        /// When set, open a console inside a virtualization resource instead of the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource_id: Option<String>,
     },
     /// Raw UTF-8 terminal input to write to the PTY.
     TerminalInput {
@@ -254,6 +257,10 @@ pub enum ServerToAgent {
         action_id: Snowflake,
         resource_id: String,
         action: ResourceAction,
+    },
+    /// Ask the agent to exit so its launcher/service can fetch a fresh build.
+    UpdateAgent {
+        version: String,
     },
     Error {
         message: String,
@@ -335,5 +342,13 @@ mod tests {
         assert!(json.contains("\"type\":\"connected\""));
         let parsed: ServerToAgent = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, connected);
+
+        let update = ServerToAgent::UpdateAgent {
+            version: "0.2.0".to_owned(),
+        };
+        let json = serde_json::to_string(&update).unwrap();
+        assert!(json.contains("\"type\":\"update_agent\""));
+        let parsed: ServerToAgent = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, update);
     }
 }

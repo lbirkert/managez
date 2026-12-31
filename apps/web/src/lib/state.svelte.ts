@@ -30,6 +30,10 @@ export type Me = {
 	projects: ProjectMembership[];
 };
 
+export function resourceHref(projectId: string, agentId: string, resourceId: string) {
+	return `/projects/${projectId}/machines/${agentId}/resources/${encodeURIComponent(resourceId)}`;
+}
+
 export type VirtualResource = {
 	id: string;
 	name: string;
@@ -86,6 +90,7 @@ export type Agent = {
 	status: string;
 	online: boolean;
 	transient: boolean;
+	update_available: boolean;
 	avatar_url?: string;
 	provider_kind?: string | null;
 	provider_version?: string | null;

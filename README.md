@@ -20,8 +20,8 @@ Implemented in the current scaffold:
 - **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
 - **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent from an explicit `--binary`/`--binary-url`, a prebuilt GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never served by or uploaded to the server). The server ships no prebuilt binaries; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
 - **Agent management API + UI** — create enrollment tokens, list/remove pending install links, copy a ready-to-run install or uninstall command, view machines in a compact clickable list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and a machine detail page with inline rename, colored line-chart CPU/RAM/disk histograms (absolute + percentage values), an embedded VNC/console panel, shutdown/reboot actions, and machine removal. The machine detail page also reports exact OS version, kernel, machine model, CPU model/cores, RAM type/speed, storage devices, and provider-specific Docker/Proxmox VE details alongside the child container/VM list. The install command no longer asks for a name; names are assigned at enrollment and edited from the machine page. The UI auto-refreshes every 5 seconds.
-- **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
-- **Virtualization host auto-detection** — each agent probes its host on startup: a Proxmox VE node (`/etc/pve` + `pvesh`) reports VMs and LXC containers from `/cluster/resources` plus version/cluster/node details, while a Docker host reports containers with CPU/memory/disk stats and provider info. Docker endpoints are discovered from `DOCKER_HOST`, per-user Docker Desktop/Colima/OrbStack/Rancher Desktop sockets (including user homes when the agent runs as root), and `/var/run/docker.sock`. Hosts and their children appear nested in the sidebar and machine list; permissions allow Start/Stop/Restart for VMs, containers, and Docker containers. The machine detail page includes a provider info card with the child container/VM list, live state, and controls. Unsupported hosts stay plain standalone machines.
+- **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version. Outdated agents show an **update available** badge and can be updated remotely from the machine page; builds include the commit hash in their version.
+- **Virtualization host auto-detection** — each agent probes its host on startup: a Proxmox VE node (`/etc/pve` + `pvesh`) reports VMs and LXC containers from `/cluster/resources` plus version/cluster/node details, while a Docker host reports containers with CPU/memory/disk stats and provider info. Docker endpoints are discovered from `DOCKER_HOST`, per-user Docker Desktop/Colima/OrbStack/Rancher Desktop sockets (including user homes when the agent runs as root), and `/var/run/docker.sock`. Hosts and their children appear nested in the sidebar and machine list; permissions allow Start/Stop/Restart for VMs, containers, and Docker containers. Each child container/VM has its own resource page with live metrics, Start/Stop/Restart controls, details, and an embedded web console for Docker containers and Proxmox LXC containers. Machine details are a compact copyable `Property: Value` list, and the provider card sits below it. Unsupported hosts stay plain standalone machines.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); uses Ghostty's default macOS terminal font pairing (bundled JetBrains Mono + Symbols Nerd Font symbols-only) for the terminal so Nerd Font glyphs render in shells while UI headings stay on a non-Nerd font, supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **VNC console over the agent tunnel** — the official noVNC v1.7.0 interface embedded directly in the machine page (not a popup), with its standard sidebar (including a **Show local cursor** setting), fullscreen mode and shared clipboard, relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). The embedded console/VNC panel sits at the bottom of the machine page and preserves the remote aspect ratio; a floating **X** button in its top-right corner disconnects and returns to the VNC/Console chooser. When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Supports VNC password prompts and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
@@ -91,7 +91,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
 - **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
 - **Web**: `apps/web` — SvelteKit 3 / Svelte 5 static UI (adapter-static; output in `apps/web/build` with gzip/brotli assets) with a shared monochrome design system in `apps/web/src/theme.css`
-- **Installers**: `scripts/install-agent.sh` (POSIX) and `scripts/install-agent.ps1` (Windows), plus matching uninstall scripts — served by the API and embedded in the server binary; `scripts/install-server.sh` installs the server and bundled web UI on Linux x86_64
+- **Installers**: `scripts/install-agent.sh` (POSIX) and `scripts/install-agent.ps1` (Windows), plus matching uninstall scripts — served by the API and embedded in the server binary; `scripts/install-server.sh` (Linux x86_64) and `scripts/install-server.ps1` (Windows x86_64) install or update the server and bundled web UI
 
 ## Quick start (Docker Compose)
 
@@ -137,7 +137,8 @@ GitHub Actions builds the server and agent for **Linux x86_64** and **Windows x8
   - `mangez-server-windows-x86_64.zip` — `mangez-server.exe`, the static `web/` UI, license, and README
   - `mangez-agent-linux-x86_64` — standalone Linux agent binary for the auto-updating agent launcher
   - `mangez-agent-windows-x86_64.exe` — standalone Windows agent binary
-  - `install-server.sh` — Linux server installer
+  - `install-server.sh` — Linux server installer/updater
+  - `install-server.ps1` — Windows server installer/updater
 
 Create a release with:
 
@@ -172,9 +173,15 @@ What `install-server.sh` does:
 
 Check it with `systemctl status mangez-server` and `journalctl -u mangez-server -f`, then open the `PUBLIC_URL` (default `http://localhost:8080`). On a real server, put HTTPS in front (reverse proxy) and re-run the installer with the `https://` public URL so cookies and passkeys use the right origin.
 
-### Windows server (manual)
+### Windows server install
 
-Unpack `mangez-server-windows-x86_64.zip` and run `mangez-server.exe` with `DATABASE_URL` pointing at PostgreSQL and `WEB_DIR` set to the extracted `web` directory (for example `WEB_DIR=.\web`). The server then serves the UI and API on the same port.
+Run PowerShell as Administrator:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/mangez/releases/latest/download/install-server.ps1')))" -DatabaseUrl 'postgres://mangez:password@localhost:5432/mangez'
+```
+
+`install-server.ps1` downloads `mangez-server-windows-x86_64.zip`, installs to `%ProgramFiles%\mangez`, writes `.env`, and registers the `mangez-server` startup scheduled task. It supports `-Version`, `-Archive`, `-PublicUrl`, `-BindAddr`, `-Prefix`, `-Update` (preserving `.env`), and `-NoService`; PostgreSQL must be available and supplied via `-DatabaseUrl` or `$env:DATABASE_URL`.
 
 ## Local development
 
@@ -278,6 +285,8 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/metrics?minutes=60` | Resource histograms (CPU, memory, disk samples) |
 | POST | `/api/projects/{id}/agents/{aid}/actions` | Send `shutdown` or `reboot` to the agent (requires `resources.control`) |
+| POST | `/api/projects/{id}/agents/{aid}/update` | Ask an online agent to restart and fetch the server-matching version (requires `agents.manage`) |
+| GET | `/api/projects/{id}/agents/{aid}/resources/{rid}/terminal` | WebSocket: container/LXC console through the host agent (requires `console.access`) |
 | POST | `/api/projects/{id}/agents/{aid}/resources/{rid}/actions` | Send `start`, `stop`, or `restart` for a detected VM/container (requires `resources.control`) |
 | POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
@@ -329,7 +338,7 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 1. **Foundation** — workspace, schema, projects + invitations + account/session management + RBAC, agent enrollment + metrics + dashboard, compose stack
 2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics
 3. **Agent console + power** — VNC console over the agent tunnel (implemented), host shutdown/reboot (implemented), start/stop/restart and service control, fuller Cockpit-style host pages (next)
-4. **Agent-managed virtualization** — Docker container and Proxmox VE VM/LXC inventory, metrics, and start/stop/restart via the agent (implemented); container/VM exec console and per-resource pages (next)
+4. **Agent-managed virtualization** — Docker container and Proxmox VE VM/LXC inventory, metrics, start/stop/restart, per-resource pages, and container/LXC console via the agent (implemented)
 5. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
 6. **Proxmox VE direct mode** — API token support, resource inventory, lifecycle actions, shell/VNC console
 7. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests

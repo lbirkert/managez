@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::terminal::TerminalCommand;
 use mangez_core::{
     ResourceAction, ResourceState, VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
 };
@@ -78,6 +79,66 @@ impl VirtualizationManager {
                     provider_version: None,
                     info: Vec::new(),
                     resources: Vec::new(),
+                })
+            }
+        }
+    }
+
+    pub async fn shell_command(&self, resource_id: &str) -> Result<TerminalCommand, String> {
+        let mut inner = self.inner.lock().await;
+        let provider = ensure_provider(&mut inner)
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        if !inner.resources.contains_key(resource_id) {
+            if let Ok(snapshot) = collect_snapshot(&provider).await {
+                inner.resources = snapshot
+                    .resources
+                    .iter()
+                    .cloned()
+                    .map(|resource| (resource.id.clone(), resource))
+                    .collect();
+            }
+        }
+        let resource = inner
+            .resources
+            .get(resource_id)
+            .cloned()
+            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        match provider {
+            DetectedProvider::Docker(client) => {
+                if resource.kind != "container" {
+                    return Err("console is only available for Docker containers".to_owned());
+                }
+                let mut env = Vec::new();
+                if !client.endpoint.is_empty() {
+                    env.push(("DOCKER_HOST".to_owned(), client.endpoint.clone()));
+                }
+                Ok(TerminalCommand {
+                    program: "docker".to_owned(),
+                    args: vec![
+                        "exec".to_owned(),
+                        "-it".to_owned(),
+                        resource.id.clone(),
+                        "sh".to_owned(),
+                        "-c".to_owned(),
+                        "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi"
+                            .to_owned(),
+                    ],
+                    env,
+                })
+            }
+            DetectedProvider::Proxmox => {
+                if resource.kind != "lxc" {
+                    return Err(
+                        "console is only available for Proxmox LXC containers; use VNC for VMs"
+                            .to_owned(),
+                    );
+                }
+                let (_, vmid) = parse_proxmox_resource(&resource)?;
+                Ok(TerminalCommand {
+                    program: "pct".to_owned(),
+                    args: vec!["enter".to_owned(), vmid.to_string()],
+                    env: Vec::new(),
                 })
             }
         }

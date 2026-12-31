@@ -15,10 +15,12 @@ CONFIG_DIR="/etc/mangez"
 VERSION=""
 ARCHIVE=""
 PUBLIC_URL=""
+PUBLIC_URL_CLI=0
 DATABASE_URL_ARG=""
 BIND_ADDR=""
 NO_SERVICE=0
 NO_POSTGRES=0
+UPDATE=0
 
 usage() {
 	cat <<'EOF'
@@ -44,6 +46,9 @@ Options:
                           must be supplied or already present.
   --no-service            Do not create/start a systemd unit (useful for tests
                           or custom process managers).
+  --update                Update an existing installation in place. Preserves
+                          the existing configuration (including custom env
+                          vars) while replacing the binary and web assets.
   -h, --help              Show this help.
 
 Environment:
@@ -79,6 +84,7 @@ while [ "$#" -gt 0 ]; do
 	--public-url)
 		need_value "$@"
 		PUBLIC_URL="$2"
+		PUBLIC_URL_CLI=1
 		shift 2
 		;;
 	--database-url)
@@ -109,6 +115,10 @@ while [ "$#" -gt 0 ]; do
 		NO_SERVICE=1
 		shift
 		;;
+	--update)
+		UPDATE=1
+		shift
+		;;
 	-h | --help)
 		usage
 		exit 0
@@ -126,6 +136,7 @@ if [ "$OS" != "Linux" ] || [ "$ARCH" != "x86_64" ]; then
 fi
 
 ENV_FILE="$CONFIG_DIR/server.env"
+UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
 read_env_value() {
 	[ -f "$ENV_FILE" ] || return 0
@@ -135,13 +146,29 @@ read_env_value() {
 EXISTING_DATABASE_URL="$(read_env_value DATABASE_URL)"
 EXISTING_PUBLIC_URL="$(read_env_value PUBLIC_URL)"
 EXISTING_BIND_ADDR="$(read_env_value BIND_ADDR)"
+EXISTING_COOKIE_SECURE="$(read_env_value COOKIE_SECURE)"
+EXISTING_ALLOWED_ORIGINS="$(read_env_value ALLOWED_ORIGINS)"
+EXISTING_SESSION_TTL="$(read_env_value SESSION_TTL_DAYS)"
+ENV_EXISTS=0
+[ -f "$ENV_FILE" ] && ENV_EXISTS=1
+INSTALL_EXISTS=0
+if [ -x "$PREFIX/mangez-server" ] || [ "$ENV_EXISTS" -eq 1 ] || [ -f "$UNIT_FILE" ]; then
+	INSTALL_EXISTS=1
+fi
+if [ "$UPDATE" -eq 1 ] && [ "$INSTALL_EXISTS" -eq 0 ]; then
+	die "--update requires an existing installation in $PREFIX (or pass without --update for a fresh install)"
+fi
 
 if [ -z "$DATABASE_URL_ARG" ] && [ -n "${DATABASE_URL:-}" ]; then
 	DATABASE_URL_ARG="$DATABASE_URL"
 fi
 DATABASE_URL="${DATABASE_URL_ARG:-$EXISTING_DATABASE_URL}"
-PUBLIC_URL="${PUBLIC_URL:-$EXISTING_PUBLIC_URL}"
-PUBLIC_URL="${PUBLIC_URL:-http://localhost:8080}"
+if [ "$UPDATE" -eq 1 ] && [ "$PUBLIC_URL_CLI" -eq 0 ] && [ -n "$EXISTING_PUBLIC_URL" ]; then
+	PUBLIC_URL="$EXISTING_PUBLIC_URL"
+else
+	PUBLIC_URL="${PUBLIC_URL:-$EXISTING_PUBLIC_URL}"
+	PUBLIC_URL="${PUBLIC_URL:-http://localhost:8080}"
+fi
 PUBLIC_URL="${PUBLIC_URL%/}"
 BIND_ADDR="${BIND_ADDR:-$EXISTING_BIND_ADDR}"
 BIND_ADDR="${BIND_ADDR:-0.0.0.0:8080}"
@@ -194,14 +221,31 @@ if [ ! -f "$EXTRACT_DIR/mangez-server" ] || [ ! -f "$EXTRACT_DIR/web/index.html"
 	die "invalid server package: expected mangez-server and web/index.html"
 fi
 
-log "Installing server to $PREFIX"
+if [ "$UPDATE" -eq 1 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+	if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
+		log "Stopping $SERVICE_NAME before replacing files"
+		systemctl stop "$SERVICE_NAME" || true
+	fi
+fi
+
+if [ "$UPDATE" -eq 1 ]; then
+	log "Updating server in $PREFIX"
+else
+	log "Installing server to $PREFIX"
+fi
 mkdir -p "$PREFIX"
-cp "$EXTRACT_DIR/mangez-server" "$PREFIX/mangez-server"
-chmod 0755 "$PREFIX/mangez-server"
-rm -rf "$PREFIX/web"
-cp -R "$EXTRACT_DIR/web" "$PREFIX/web"
-find "$PREFIX/web" -type d -exec chmod 0755 {} +
-find "$PREFIX/web" -type f -exec chmod 0644 {} +
+cp "$EXTRACT_DIR/mangez-server" "$PREFIX/mangez-server.new"
+chmod 0755 "$PREFIX/mangez-server.new"
+mv -f "$PREFIX/mangez-server.new" "$PREFIX/mangez-server"
+rm -rf "$PREFIX/web.new" "$PREFIX/web.old"
+cp -R "$EXTRACT_DIR/web" "$PREFIX/web.new"
+find "$PREFIX/web.new" -type d -exec chmod 0755 {} +
+find "$PREFIX/web.new" -type f -exec chmod 0644 {} +
+if [ -d "$PREFIX/web" ]; then
+	mv "$PREFIX/web" "$PREFIX/web.old"
+fi
+mv "$PREFIX/web.new" "$PREFIX/web"
+rm -rf "$PREFIX/web.old"
 if [ -f "$EXTRACT_DIR/LICENSE" ]; then
 	cp "$EXTRACT_DIR/LICENSE" "$PREFIX/LICENSE"
 fi
@@ -284,6 +328,29 @@ if [ -z "$DATABASE_URL" ]; then
 	ensure_postgres
 fi
 
+set_env_key() {
+	file="$1"
+	key="$2"
+	value="$3"
+	tmp="$file.tmp.$$"
+	KEY="$key" VALUE="$value" awk '
+		BEGIN { done = 0 }
+		index($0, ENVIRON["KEY"] "=") == 1 {
+			if (!done) {
+				print ENVIRON["KEY"] "=" ENVIRON["VALUE"]
+				done = 1
+			}
+			next
+		}
+		{ print }
+		END {
+			if (!done) print ENVIRON["KEY"] "=" ENVIRON["VALUE"]
+		}
+	' "$file" > "$tmp"
+	cat "$tmp" > "$file"
+	rm -f "$tmp"
+}
+
 log "Writing configuration to $ENV_FILE"
 mkdir -p "$CONFIG_DIR"
 if [ -f "$ENV_FILE" ]; then
@@ -294,7 +361,29 @@ https://*) COOKIE_SECURE=true ;;
 *) COOKIE_SECURE=false ;;
 esac
 umask 077
-cat > "$ENV_FILE" <<EOF
+if [ "$UPDATE" -eq 1 ] && [ "$ENV_EXISTS" -eq 1 ]; then
+	NEW_ENV="$WORK_DIR/server.env.new"
+	cp "$ENV_FILE" "$NEW_ENV"
+	set_env_key "$NEW_ENV" DATABASE_URL "$DATABASE_URL"
+	set_env_key "$NEW_ENV" BIND_ADDR "$BIND_ADDR"
+	if [ -z "$EXISTING_SESSION_TTL" ]; then
+		set_env_key "$NEW_ENV" SESSION_TTL_DAYS 14
+	fi
+	if [ "$PUBLIC_URL_CLI" -eq 1 ] || [ -z "$EXISTING_COOKIE_SECURE" ]; then
+		set_env_key "$NEW_ENV" COOKIE_SECURE "$COOKIE_SECURE"
+	fi
+	if [ -z "$EXISTING_ALLOWED_ORIGINS" ]; then
+		set_env_key "$NEW_ENV" ALLOWED_ORIGINS "$PUBLIC_URL"
+	elif [ "$PUBLIC_URL_CLI" -eq 1 ] && [ "$EXISTING_ALLOWED_ORIGINS" = "$EXISTING_PUBLIC_URL" ] && [ "$PUBLIC_URL" != "$EXISTING_PUBLIC_URL" ]; then
+		set_env_key "$NEW_ENV" ALLOWED_ORIGINS "$PUBLIC_URL"
+	fi
+	if [ "$PUBLIC_URL_CLI" -eq 1 ] || [ -z "$EXISTING_PUBLIC_URL" ]; then
+		set_env_key "$NEW_ENV" PUBLIC_URL "$PUBLIC_URL"
+	fi
+	set_env_key "$NEW_ENV" WEB_DIR "$PREFIX/web"
+	cat "$NEW_ENV" > "$ENV_FILE"
+else
+	cat > "$ENV_FILE" <<EOF
 DATABASE_URL=$DATABASE_URL
 BIND_ADDR=$BIND_ADDR
 SESSION_TTL_DAYS=14
@@ -303,11 +392,16 @@ ALLOWED_ORIGINS=$PUBLIC_URL
 PUBLIC_URL=$PUBLIC_URL
 WEB_DIR=$PREFIX/web
 EOF
+fi
 chmod 0600 "$ENV_FILE"
 umask 022
 
 if [ "$NO_SERVICE" -eq 1 ]; then
-	log "Installed files without a service."
+	if [ "$UPDATE" -eq 1 ]; then
+		log "Updated files without a service."
+	else
+		log "Installed files without a service."
+	fi
 	echo "Run manually with:"
 	echo "  set -a; . '$ENV_FILE'; set +a; '$PREFIX/mangez-server'"
 	echo "Then open $PUBLIC_URL"
@@ -329,7 +423,6 @@ chown -R root:root "$PREFIX"
 chown root:mangez "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
-UNIT_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 log "Installing systemd unit $UNIT_FILE"
 cat > "$UNIT_FILE" <<EOF
 [Unit]
@@ -358,8 +451,15 @@ EOF
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
 systemctl restart "$SERVICE_NAME"
-
-log "mangez server installed and started"
+if [ "$UPDATE" -eq 1 ]; then
+	sleep 1
+	if ! systemctl is-active --quiet "$SERVICE_NAME"; then
+		die "$SERVICE_NAME failed to start after update; inspect: journalctl -u $SERVICE_NAME -n 100 --no-pager"
+	fi
+	log "mangez server updated and restarted"
+else
+	log "mangez server installed and started"
+fi
 echo "Open: $PUBLIC_URL"
 echo "Logs: journalctl -u $SERVICE_NAME -f"
 echo "Config: $ENV_FILE"

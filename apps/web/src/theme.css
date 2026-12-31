@@ -422,6 +422,11 @@ textarea:disabled {
 	background: var(--color-offline);
 }
 
+.badge-update {
+	border-color: var(--text);
+	color: var(--text);
+}
+
 .error,
 .ok {
 	margin: 0;

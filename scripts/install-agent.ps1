@@ -111,6 +111,15 @@ function Try-Download([string]$Url, [string]$Destination) {
     return $false
 }
 
+function Test-BinaryVersion([string]$Path, [string]$Expected) {
+    try {
+        $output = (& $Path --version 2>$null | Out-String)
+        return $output.Contains($Expected)
+    } catch {
+        return $false
+    }
+}
+
 function Build-FromServerSource([string]$Destination, [string]$WorkRoot, [string]$Version) {
     $cargo = Get-Command cargo -ErrorAction SilentlyContinue
     if (-not $cargo) {
@@ -136,7 +145,10 @@ function Build-FromServerSource([string]$Destination, [string]$WorkRoot, [string
         $built = Join-Path $buildTarget 'release\mangez-agent.exe'
         if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
             Copy-Item -Force $built $Destination
-            return $true
+            if (Test-BinaryVersion $Destination $Version) {
+                return $true
+            }
+            Remove-Item -Force -ErrorAction SilentlyContinue $Destination
         }
     } catch {
     }
@@ -166,13 +178,20 @@ try {
         }
     } else {
         $downloaded = $false
+        $releaseVersion = $version.Split('+')[0]
         if (-not [string]::IsNullOrWhiteSpace($releaseBase)) {
-            foreach ($asset in @("mangez-agent-$fullTarget.exe", "mangez-agent-$fullTarget")) {
-                if (Try-Download "$($releaseBase.TrimEnd('/'))/v$version/$asset" $tmpBin) {
-                    Write-Host "Downloaded mangez-agent $version ($fullTarget) from release."
-                    $downloaded = $true
-                    break
+            foreach ($base in @("$($releaseBase.TrimEnd('/'))/v$releaseVersion", "$($releaseBase.TrimEnd('/'))/main-nightly")) {
+                foreach ($asset in @("mangez-agent-$fullTarget.exe", "mangez-agent-$fullTarget")) {
+                    if (Try-Download "$base/$asset" $tmpBin) {
+                        if (Test-BinaryVersion $tmpBin $version) {
+                            Write-Host "Downloaded mangez-agent $version ($fullTarget) from release."
+                            $downloaded = $true
+                            break
+                        }
+                        Remove-Item -Force -ErrorAction SilentlyContinue $tmpBin
+                    }
                 }
+                if ($downloaded) { break }
             }
         }
 
@@ -221,9 +240,6 @@ if ($agentArgs.Count -eq 0) {
     $agentArgs = @('run', '--config', $ConfigPath)
 }
 
-$WorkDir = Join-Path ([IO.Path]::GetTempPath()) ('mangez-agent-run-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
-
 function Try-Download([string]$Url, [string]$Destination) {
     Remove-Item -Force -ErrorAction SilentlyContinue $Destination
     try {
@@ -237,62 +253,95 @@ function Try-Download([string]$Url, [string]$Destination) {
     return $false
 }
 
-try {
-    $version = ''
+function Test-BinaryVersion([string]$Path, [string]$Expected) {
     try {
-        $version = (Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/agent/version/$Target" -TimeoutSec 15).Content.ToString().Trim()
+        $output = (& $Path --version 2>$null | Out-String)
+        return $output.Contains($Expected)
     } catch {
+        return $false
     }
-    if ($version -notmatch '^[0-9A-Za-z._+-]+$') {
-        $version = ''
-    }
-    if (-not $version) {
-        Write-Error "mangez-agent: could not determine agent version from $ServerUrl"
-        exit 1
-    }
+}
 
-    $bin = Join-Path $WorkDir "mangez-agent-$Target-$version.exe"
-    $downloaded = $false
-    if ($ReleaseBase) {
-        foreach ($asset in @("mangez-agent-$Target.exe", "mangez-agent-$Target")) {
-            if (Try-Download "$($ReleaseBase.TrimEnd('/'))/v$version/$asset" $bin) {
-                $downloaded = $true
-                break
+while ($true) {
+    $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ('mangez-agent-run-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
+    $agentExit = 1
+    try {
+        $version = ''
+        try {
+            $version = (Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/api/agent/version/$Target" -TimeoutSec 15).Content.ToString().Trim()
+        } catch {
+        }
+        if ($version -notmatch '^[0-9A-Za-z._+-]+$') {
+            $version = ''
+        }
+        if (-not $version) {
+            Write-Error "mangez-agent: could not determine agent version from $ServerUrl"
+            $agentExit = 1
+            break
+        }
+
+        $bin = Join-Path $WorkDir "mangez-agent-$Target-$version.exe"
+        $downloaded = $false
+        $releaseVersion = $version.Split('+')[0]
+        if ($ReleaseBase) {
+            foreach ($base in @("$($ReleaseBase.TrimEnd('/'))/v$releaseVersion", "$($ReleaseBase.TrimEnd('/'))/main-nightly")) {
+                foreach ($asset in @("mangez-agent-$Target.exe", "mangez-agent-$Target")) {
+                    if (Try-Download "$base/$asset" $bin) {
+                        if (Test-BinaryVersion $bin $version) {
+                            $downloaded = $true
+                            break
+                        }
+                        Remove-Item -Force -ErrorAction SilentlyContinue $bin
+                    }
+                }
+                if ($downloaded) { break }
             }
         }
-    }
-    if (-not $downloaded) {
-        $cargo = Get-Command cargo -ErrorAction SilentlyContinue
-        if ($cargo) {
-            $archive = Join-Path $WorkDir 'source.zip'
-            if (Try-Download "$ServerUrl/api/agent/source.zip" $archive) {
-                $src = Join-Path $WorkDir 'src'
-                New-Item -ItemType Directory -Force -Path $src | Out-Null
-                try {
-                    Expand-Archive -Path $archive -DestinationPath $src -Force
-                    $buildTarget = Join-Path $WorkDir 'cargo-target'
-                    $env:CARGO_TARGET_DIR = $buildTarget
-                    & cargo build --quiet --release --manifest-path (Join-Path $src 'Cargo.toml') -p mangez-agent 2>$null
-                    $built = Join-Path $buildTarget 'release\mangez-agent.exe'
-                    if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
-                        Copy-Item -Force $built $bin
-                        $downloaded = $true
+        if (-not $downloaded) {
+            $cargo = Get-Command cargo -ErrorAction SilentlyContinue
+            if ($cargo) {
+                $archive = Join-Path $WorkDir 'source.zip'
+                if (Try-Download "$ServerUrl/api/agent/source.zip" $archive) {
+                    $src = Join-Path $WorkDir 'src'
+                    New-Item -ItemType Directory -Force -Path $src | Out-Null
+                    try {
+                        Expand-Archive -Path $archive -DestinationPath $src -Force
+                        $buildTarget = Join-Path $WorkDir 'cargo-target'
+                        $env:CARGO_TARGET_DIR = $buildTarget
+                        & cargo build --quiet --release --manifest-path (Join-Path $src 'Cargo.toml') -p mangez-agent 2>$null
+                        $built = Join-Path $buildTarget 'release\mangez-agent.exe'
+                        if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
+                            Copy-Item -Force $built $bin
+                            if (Test-BinaryVersion $bin $version) {
+                                $downloaded = $true
+                            } else {
+                                Remove-Item -Force -ErrorAction SilentlyContinue $bin
+                            }
+                        }
+                    } catch {
                     }
-                } catch {
                 }
             }
         }
+        if (-not $downloaded) {
+            Write-Error "mangez-agent: failed to obtain agent $version for $Target from $ServerUrl"
+            $agentExit = 1
+            break
+        }
+        $env:MANGEZ_AGENT_LAUNCHER = '1'
+        & $bin @agentArgs
+        $agentExit = $LASTEXITCODE
+    } finally {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $WorkDir
     }
-    if (-not $downloaded) {
-        Write-Error "mangez-agent: failed to obtain agent $version for $Target from $ServerUrl"
-        exit 1
+    if ($agentExit -eq 75) {
+        Write-Host 'mangez-agent: update requested; fetching a fresh agent binary...'
+        continue
     }
-    & $bin @agentArgs
-    $code = $LASTEXITCODE
-    exit $code
-} finally {
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $WorkDir
+    exit $agentExit
 }
+exit $agentExit
 '@
 
 $launcherContent = $launcherTemplate.

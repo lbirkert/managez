@@ -2,7 +2,6 @@
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
-	import VirtualResources from '#lib/VirtualResources.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
@@ -13,6 +12,7 @@
 		loadAgents,
 		projectState,
 		providerLabel,
+		resourceHref,
 		responseError,
 		session,
 		usagePercent
@@ -42,7 +42,6 @@
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
 	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
-	const canControl = $derived(project ? ['owner', 'admin', 'operator'].includes(project.role) : false);
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
@@ -322,6 +321,9 @@
 									{#if agent.transient}
 										<span class="badge">transient</span>
 									{/if}
+									{#if agent.update_available}
+										<span class="badge badge-update">update available</span>
+									{/if}
 									{#if agent.provider_kind}
 										<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
 									{/if}
@@ -388,14 +390,93 @@
 						</div>
 					</a>
 					{#if agent.resources && agent.resources.length > 0}
-						<VirtualResources
-							projectId={projectId}
-							agentId={agent.id}
-							resources={agent.resources}
-							canControl={canControl}
-							online={agent.online}
-							onchange={() => loadAgents(projectId, true)}
-						/>
+						<div class="resource-list">
+							{#each agent.resources as resource (resource.id)}
+								<a
+									class={`agent-row resource-row ${resource.state === 'running' ? 'online' : 'offline'}`}
+									href={resourceHref(projectId, agent.id, resource.id)}
+								>
+									<div class="agent-row-main">
+										<div class="agent-row-title">
+											<Avatar name={resource.name} size={26} />
+											<h3>{resource.name}</h3>
+											<span class="badge-line">
+												<span class="badge">{resource.kind}</span>
+												<span
+													class={`badge ${resource.state === 'running' ? 'badge-online' : resource.state === 'stopped' ? 'badge-offline' : ''}`}
+												>
+													{resource.state}
+												</span>
+											</span>
+										</div>
+										<p class="muted small">
+											{#if resource.image}{resource.image}{/if}
+											{#if resource.node}{resource.image ? ' · ' : ''}{resource.node}{/if}
+											{#if resource.node || resource.image}
+												·
+											{/if}
+											{providerLabel(agent.provider_kind)}
+											{#if resource.uptime_seconds != null}
+												· Uptime {formatDuration(resource.uptime_seconds)}
+											{/if}
+										</p>
+									</div>
+									<div class="metrics agent-row-metrics">
+										<div class="metric">
+											<div class="metric-label">
+												<span>CPU</span>
+												<span>
+													{resource.cpu_percent != null
+														? `${resource.cpu_percent.toFixed(1)}%`
+														: '—'}
+												</span>
+											</div>
+											<div class="bar">
+												<span
+													style={`width: ${usagePercent(resource.cpu_percent, 100)}%`}
+												></span>
+											</div>
+										</div>
+										<div class="metric">
+											<div class="metric-label">
+												<span>Memory</span>
+												<span>
+													{formatBytes(resource.memory_used_bytes)} / {formatBytes(
+														resource.memory_total_bytes
+													)}
+												</span>
+											</div>
+											<div class="bar">
+												<span
+													style={`width: ${usagePercent(
+														resource.memory_used_bytes,
+														resource.memory_total_bytes
+													)}%`}
+												></span>
+											</div>
+										</div>
+										<div class="metric">
+											<div class="metric-label">
+												<span>Disk</span>
+												<span>
+													{formatBytes(resource.disk_used_bytes)} / {formatBytes(
+														resource.disk_total_bytes
+													)}
+												</span>
+											</div>
+											<div class="bar">
+												<span
+													style={`width: ${usagePercent(
+														resource.disk_used_bytes,
+														resource.disk_total_bytes
+													)}%`}
+												></span>
+											</div>
+										</div>
+									</div>
+								</a>
+							{/each}
+						</div>
 					{/if}
 				</div>
 			{/each}

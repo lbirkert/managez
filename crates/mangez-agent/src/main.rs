@@ -27,7 +27,7 @@ use crate::virtualization::VirtualizationManager;
 use crate::vnc::VncManager;
 
 #[derive(Debug, Parser)]
-#[command(name = "mangez-agent", version, about = "mangez host agent")]
+#[command(name = "mangez-agent", version = mangez_core::BUILD_VERSION, about = "mangez host agent")]
 struct Cli {
     /// Path to the agent config file.
     #[arg(
@@ -167,7 +167,7 @@ async fn enroll_remote(
         hostname: hostname.clone(),
         os: std::env::consts::OS.to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
-        agent_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        agent_version: Some(mangez_core::BUILD_VERSION.to_owned()),
         transient,
     };
 
@@ -251,17 +251,24 @@ async fn run_agent_config(config: &AgentConfig) -> Result<()> {
     tracing::info!(
         server = %config.server_url,
         agent_id = %config.agent_id,
-        version = env!("CARGO_PKG_VERSION"),
+        version = mangez_core::BUILD_VERSION,
         "starting mangez-agent"
     );
 
-    tokio::select! {
+    let result = tokio::select! {
         result = run_loop(config) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
             Ok(())
         }
+    };
+    if let Err(err) = &result
+        && err.downcast_ref::<RestartForUpdate>().is_some()
+    {
+        tracing::info!(error = %err, "exiting so the launcher can fetch a fresh agent");
+        std::process::exit(75);
     }
+    result
 }
 
 async fn run_loop(config: &AgentConfig) -> Result<()> {
@@ -366,7 +373,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                 heartbeat_interval_seconds,
                                 server_version,
                             }) => {
-                                let own_version = env!("CARGO_PKG_VERSION");
+                                let own_version = mangez_core::BUILD_VERSION;
                                 if !server_version.is_empty() && server_version != own_version {
                                     tracing::info!(
                                         %server_version,
@@ -390,8 +397,23 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                 session_id,
                                 cols,
                                 rows,
+                                resource_id,
                             }) => {
-                                if let Err(err) = terminals.open(session_id, cols, rows) {
+                                let command = match resource_id.as_deref() {
+                                    Some(resource_id) => match virtualization.shell_command(resource_id).await {
+                                        Ok(command) => Some(command),
+                                        Err(err) => {
+                                            tracing::warn!(%session_id, %resource_id, error = %err, "failed to resolve resource console");
+                                            let _ = event_tx.send(AgentToServer::TerminalClosed {
+                                                session_id,
+                                                reason: Some(err),
+                                            });
+                                            continue;
+                                        }
+                                    },
+                                    None => None,
+                                };
+                                if let Err(err) = terminals.open(session_id, cols, rows, command) {
                                     tracing::warn!(%session_id, error = %err, "failed to open terminal");
                                     let _ = event_tx.send(AgentToServer::TerminalClosed {
                                         session_id,
@@ -465,6 +487,16 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                         snapshot,
                                     });
                                 });
+                            }
+                            Ok(ServerToAgent::UpdateAgent { version }) => {
+                                tracing::info!(
+                                    target_version = %version,
+                                    own_version = mangez_core::BUILD_VERSION,
+                                    "server requested an agent update; restarting"
+                                );
+                                return Err(anyhow::Error::new(RestartForUpdate(format!(
+                                    "server requested agent update to {version}"
+                                ))));
                             }
                             Ok(ServerToAgent::Error { message }) => {
                                 bail!("server reported error: {message}");

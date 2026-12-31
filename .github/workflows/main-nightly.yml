@@ -43,6 +43,7 @@ jobs:
           tar -C dist/bundle -czf dist/mangez-server-linux-x86_64.tar.gz .
           cp target/release/mangez-agent dist/mangez-agent-linux-x86_64
           cp scripts/install-server.sh dist/install-server.sh
+          cp scripts/install-server.ps1 dist/install-server.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64-assets
@@ -114,4 +115,18 @@ jobs:
 
             Commit: ${{ github.sha }}
             Triggered by: ${{ github.actor }}
+
+            ## Install the server
+
+            Linux x86_64:
+            ```sh
+            curl -fsSL https://github.com/lbirkert/mangez/releases/download/main-nightly/install-server.sh | sudo sh
+            ```
+
+            Windows x86_64 (run PowerShell as Administrator):
+            ```powershell
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/mangez/releases/download/main-nightly/install-server.ps1')))" -DatabaseUrl 'postgres://mangez:password@localhost:5432/mangez'
+            ```
+
+            The Windows installer accepts `-DatabaseUrl` (or `$env:DATABASE_URL`), installs the server bundle, writes `.env`, and registers the `mangez-server` startup scheduled task. Run `install-server.ps1 -Help` for all options.
           files: dist/*

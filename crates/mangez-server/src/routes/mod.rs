@@ -151,8 +151,16 @@ pub fn build_router(state: AppState) -> Router {
             post(agents::agent_action),
         )
         .route(
+            "/projects/{project_id}/agents/{agent_id}/update",
+            post(agents::update_agent),
+        )
+        .route(
             "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/actions",
             post(agents::virtual_resource_action),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/terminal",
+            get(agents::connect_resource_terminal),
         )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))

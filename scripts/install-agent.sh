@@ -223,6 +223,15 @@ case "$VERSION" in
 		exit 1
 		;;
 esac
+RELEASE_VERSION="${VERSION%%+*}"
+
+binary_version_matches() {
+	OUTPUT="$("$1" --version 2>/dev/null || true)"
+	case "$OUTPUT" in
+		*"$VERSION"*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 
 try_download() {
 	rm -f "$TMP_BIN"
@@ -273,6 +282,25 @@ build_from_server_source() {
 		return 1
 	fi
 	cp "$BUILT" "$TMP_BIN"
+	chmod 0755 "$TMP_BIN"
+	if ! binary_version_matches "$TMP_BIN"; then
+		echo "error: compiled agent version does not match server version $VERSION" >&2
+		rm -f "$TMP_BIN"
+		return 1
+	fi
+}
+
+try_release_download() {
+	for release_base in "${RELEASE_BASE_URL%/}/v${RELEASE_VERSION}" "${RELEASE_BASE_URL%/}/main-nightly"; do
+		if try_download "$release_base/mangez-agent-${FULL_TARGET}"; then
+			chmod 0755 "$TMP_BIN" 2>/dev/null || true
+			if binary_version_matches "$TMP_BIN"; then
+				return 0
+			fi
+			rm -f "$TMP_BIN"
+		fi
+	done
+	return 1
 }
 
 if [ -n "$BINARY" ]; then
@@ -287,7 +315,7 @@ elif [ -n "$BINARY_URL" ]; then
 		exit 1
 	fi
 else
-	if [ -n "$RELEASE_BASE_URL" ] && try_download "${RELEASE_BASE_URL%/}/v${VERSION}/mangez-agent-${FULL_TARGET}"; then
+	if [ -n "$RELEASE_BASE_URL" ] && try_release_download; then
 		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
 	elif build_from_server_source; then
 		:
@@ -348,9 +376,11 @@ if [ "\$#" -eq 0 ]; then
 	set -- run --config "\$CONFIG_PATH"
 fi
 
-WORK_DIR="\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-agent-run.XXXXXX")"
+WORK_DIR=""
 cleanup() {
-	rm -rf "\$WORK_DIR"
+	if [ -n "\$WORK_DIR" ]; then
+		rm -rf "\$WORK_DIR"
+	fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -376,16 +406,14 @@ http_file() {
 	fi
 }
 
-VERSION="\$(http_text "\$SERVER_URL/api/agent/version/\$TARGET" || true)"
-case "\$VERSION" in
-	''|*[!0-9A-Za-z._+-]*)
-		echo "mangez-agent: could not determine agent version from \$SERVER_URL" >&2
-		exit 1
-		;;
-esac
+binary_version_matches() {
+	OUTPUT="\$("\$1" --version 2>/dev/null || true)"
+	case "\$OUTPUT" in
+		*"\$VERSION"*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 
-BIN="\$WORK_DIR/mangez-agent"
-BUILD_PATH=""
 build_source() {
 	if ! command -v cargo >/dev/null 2>&1; then
 		return 1
@@ -412,17 +440,60 @@ build_source() {
 	return 1
 }
 
-if [ -n "\$RELEASE_BASE_URL" ] && http_file "\${RELEASE_BASE_URL%/}/v\$VERSION/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
-	:
-elif rm -f "\$BIN" && build_source; then
-	:
-fi
-if [ ! -s "\$BIN" ]; then
-	echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
-	exit 1
-fi
-chmod 0755 "\$BIN"
-"\$BIN" "\$@"
+while :; do
+	WORK_DIR="\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-agent-run.XXXXXX")"
+	BIN="\$WORK_DIR/mangez-agent"
+	VERSION="\$(http_text "\$SERVER_URL/api/agent/version/\$TARGET" || true)"
+	case "\$VERSION" in
+		''|*[!0-9A-Za-z._+-]*)
+			echo "mangez-agent: could not determine agent version from \$SERVER_URL" >&2
+			exit 1
+			;;
+	esac
+
+	RELEASE_VERSION="\${VERSION%%+*}"
+	downloaded=0
+	if [ -n "\$RELEASE_BASE_URL" ]; then
+		for release_base in "\${RELEASE_BASE_URL%/}/v\$RELEASE_VERSION" "\${RELEASE_BASE_URL%/}/main-nightly"; do
+			if http_file "\$release_base/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
+				chmod 0755 "\$BIN" 2>/dev/null || true
+				if binary_version_matches "\$BIN"; then
+					downloaded=1
+					break
+				fi
+				rm -f "\$BIN"
+			fi
+		done
+	fi
+	if [ "\$downloaded" -eq 0 ]; then
+		rm -f "\$BIN"
+		if build_source && [ -s "\$BIN" ]; then
+			chmod 0755 "\$BIN" 2>/dev/null || true
+			if binary_version_matches "\$BIN"; then
+				downloaded=1
+			else
+				rm -f "\$BIN"
+			fi
+		fi
+	fi
+	if [ "\$downloaded" -eq 0 ] || [ ! -s "\$BIN" ]; then
+		echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
+		exit 1
+	fi
+	chmod 0755 "\$BIN"
+
+	set +e
+	MANGEZ_AGENT_LAUNCHER=1 "\$BIN" "\$@"
+	AGENT_EXIT="\$?"
+	set -e
+	rm -rf "\$WORK_DIR"
+	WORK_DIR=""
+	if [ "\$AGENT_EXIT" -eq 75 ]; then
+		echo "mangez-agent: update requested; fetching a fresh agent binary..." >&2
+		continue
+	fi
+	exit "\$AGENT_EXIT"
+done
 EOF
 mkdir -p "$(dirname "$BIN_PATH")"
 if command -v install >/dev/null 2>&1; then

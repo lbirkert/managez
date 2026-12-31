@@ -8,6 +8,12 @@ use mangez_core::AgentToServer;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::mpsc::UnboundedSender;
 
+pub struct TerminalCommand {
+    pub program: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
 struct TerminalSession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
@@ -27,7 +33,13 @@ impl TerminalManager {
         }
     }
 
-    pub fn open(&mut self, session_id: i64, cols: u16, rows: u16) -> Result<()> {
+    pub fn open(
+        &mut self,
+        session_id: i64,
+        cols: u16,
+        rows: u16,
+        custom: Option<TerminalCommand>,
+    ) -> Result<()> {
         if self.sessions.contains_key(&session_id) {
             return Err(anyhow!("terminal session already exists"));
         }
@@ -42,7 +54,18 @@ impl TerminalManager {
             .openpty(size)
             .map_err(|err| anyhow!("failed to open pty: {err}"))?;
 
-        let mut command = CommandBuilder::new(resolve_shell());
+        let mut command = if let Some(custom) = custom {
+            let mut builder = CommandBuilder::new(custom.program);
+            for arg in custom.args {
+                builder.arg(arg);
+            }
+            for (key, value) in custom.env {
+                builder.env(key, value);
+            }
+            builder
+        } else {
+            CommandBuilder::new(resolve_shell())
+        };
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         if let Some(home) = std::env::var_os("HOME") {
@@ -190,7 +213,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut manager = TerminalManager::new(tx);
         let session_id = mangez_core::next_id();
-        manager.open(session_id, 80, 24).expect("open pty");
+        manager.open(session_id, 80, 24, None).expect("open pty");
         manager.input(session_id, "printf 'mangez-terminal-ok\\n'\n");
 
         let mut output = String::new();

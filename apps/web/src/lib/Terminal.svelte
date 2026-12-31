@@ -6,9 +6,10 @@
 	type Props = {
 		projectId: string;
 		agentId: string;
+		resourceId?: string;
 	};
 
-	let { projectId, agentId }: Props = $props();
+	let { projectId, agentId, resourceId = '' }: Props = $props();
 
 	let container: HTMLDivElement;
 	let status = $state('connecting');
@@ -24,7 +25,9 @@
 		const base = PUBLIC_API_URL || window.location.origin;
 		const url = new URL(base, window.location.origin);
 		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-		url.pathname = `/api/projects/${projectId}/agents/${agentId}/terminal`;
+		url.pathname = resourceId
+			? `/api/projects/${projectId}/agents/${agentId}/resources/${encodeURIComponent(resourceId)}/terminal`
+			: `/api/projects/${projectId}/agents/${agentId}/terminal`;
 		url.search = new URLSearchParams({ cols: String(cols), rows: String(rows) }).toString();
 		return url.toString();
 	}

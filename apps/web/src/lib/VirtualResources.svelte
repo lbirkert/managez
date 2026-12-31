@@ -3,6 +3,7 @@
 		api,
 		formatBytes,
 		formatDuration,
+		resourceHref,
 		responseError,
 		usagePercent,
 		type VirtualResource
@@ -69,7 +70,9 @@
 				<div class="virtual-resource-main">
 					<div class="virtual-resource-title">
 						<span class="badge">{resource.kind}</span>
-						<strong>{resource.name}</strong>
+						<a class="virtual-resource-link" href={resourceHref(projectId, agentId, resource.id)}>
+							<strong>{resource.name}</strong>
+						</a>
 						<span class={stateClass(resource.state)}>{resource.state}</span>
 						{#if resource.node}
 							<span class="muted small">{resource.node}</span>
