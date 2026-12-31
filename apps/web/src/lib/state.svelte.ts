@@ -30,13 +30,17 @@ export type Me = {
 	projects: ProjectMembership[];
 };
 
-export function resourceHref(projectId: string, agentId: string, resourceId: string) {
-	return `/projects/${projectId}/machines/${agentId}/resources/${encodeURIComponent(resourceId)}`;
+export function machineHref(projectId: string, machineId: string) {
+	return `/projects/${projectId}/machines/${encodeURIComponent(machineId)}`;
 }
 
 export type VirtualResource = {
 	id: string;
+	agent_id: string;
+	resource_id: string;
 	name: string;
+	reported_name?: string;
+	avatar_url?: string;
 	kind: string;
 	state: string;
 	status?: string | null;
@@ -183,6 +187,13 @@ export function setProjectIcon(projectId: string, iconUrl: string) {
 export function setAgentAvatar(agentId: string, avatarUrl: string) {
 	const agent = projectState.agents.find((item) => item.id === agentId);
 	if (agent) agent.avatar_url = avatarUrl;
+}
+
+export function setResourceAvatar(resourceId: string, avatarUrl: string) {
+	for (const agent of projectState.agents) {
+		const resource = agent.resources?.find((item) => item.id === resourceId);
+		if (resource) resource.avatar_url = avatarUrl;
+	}
 }
 
 export async function logout() {

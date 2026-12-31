@@ -45,10 +45,9 @@
 		const match = path.match(/^\/projects\/[^/]+\/machines\/([^/]+)/);
 		return match ? decodeURIComponent(match[1]) : '';
 	});
-	const resourceId = $derived.by(() => {
-		const match = path.match(/^\/projects\/[^/]+\/machines\/[^/]+\/resources\/([^/]+)/);
-		return match ? decodeURIComponent(match[1]) : '';
-	});
+	const machineCount = $derived(
+		agents.reduce((sum, agent) => sum + 1 + (agent.resources?.length ?? 0), 0)
+	);
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
@@ -254,7 +253,7 @@
 				>
 					<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
 					<span class="sidebar-label">Machines</span>
-					<span class="nav-count">{agents.length}</span>
+					<span class="nav-count">{machineCount}</span>
 				</a>
 
 				<div class="sidebar-tree-children" aria-label="Project machines">
@@ -264,42 +263,42 @@
 						</p>
 					{:else}
 						{#each agents as agent (agent.id)}
-							<div class="sidebar-machine-group">
+							<a
+								class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
+								href={`${projectBase}/machines/${agent.id}`}
+								title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
+							>
+								<span class="sidebar-machine-avatar">
+									<Avatar name={agent.name} url={agent.avatar_url} size={20} />
+									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+								</span>
+								<span class="sidebar-machine-name">{agent.name}</span>
+								{#if agent.online && agent.cpu_percent != null}
+									<span class="sidebar-machine-meta">
+										{Math.round(agent.cpu_percent)}%
+									</span>
+								{/if}
+							</a>
+							{#each agent.resources ?? [] as resource (resource.id)}
 								<a
-									class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
-									href={`${projectBase}/machines/${agent.id}`}
-									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
+									class={`sidebar-item sidebar-machine${machineId === resource.id ? ' active' : ''}`}
+									href={`${projectBase}/machines/${resource.id}`}
+									title={`${resource.name} · ${resource.state}`}
 								>
 									<span class="sidebar-machine-avatar">
-										<Avatar name={agent.name} url={agent.avatar_url} size={20} />
-										<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+										<Avatar name={resource.name} url={resource.avatar_url} size={20} />
+										<span
+											class={resource.state === 'running' ? 'status-dot active' : 'status-dot'}
+										></span>
 									</span>
-									<span class="sidebar-machine-name">{agent.name}</span>
-									{#if agent.online && agent.cpu_percent != null}
+									<span class="sidebar-machine-name">{resource.name}</span>
+									{#if agent.online && resource.cpu_percent != null}
 										<span class="sidebar-machine-meta">
-											{Math.round(agent.cpu_percent)}%
+											{Math.round(resource.cpu_percent)}%
 										</span>
 									{/if}
 								</a>
-								{#if agent.resources && agent.resources.length > 0}
-									<div class="sidebar-resource-children">
-										{#each agent.resources as resource (resource.id)}
-											<a
-												class={`sidebar-resource${machineId === agent.id && resourceId === resource.id ? ' active' : ''}`}
-												href={`${projectBase}/machines/${agent.id}/resources/${encodeURIComponent(resource.id)}`}
-												title={`${resource.name} · ${resource.state}`}
-											>
-												<span
-													class={resource.state === 'running'
-														? 'status-dot active'
-														: 'status-dot'}
-												></span>
-												<span class="sidebar-resource-name">{resource.name}</span>
-											</a>
-										{/each}
-									</div>
-								{/if}
-							</div>
+							{/each}
 						{/each}
 					{/if}
 				</div>

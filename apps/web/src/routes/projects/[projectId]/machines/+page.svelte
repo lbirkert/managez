@@ -12,9 +12,10 @@
 		loadAgents,
 		projectState,
 		providerLabel,
-		resourceHref,
 		responseError,
 		session,
+		type Agent,
+		type VirtualResource,
 		usagePercent
 	} from '#lib/state.svelte.js';
 
@@ -45,26 +46,90 @@
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
-	const onlineAgents = $derived(agents.filter((agent) => agent.online));
-	const avgCpu = $derived.by(() => {
-		const values = onlineAgents
-			.map((agent) => agent.cpu_percent)
-			.filter((value): value is number => value != null);
-		if (values.length === 0) return null;
-		return values.reduce((sum, value) => sum + value, 0) / values.length;
+	type MachineRow = {
+		key: string;
+		isAgent: boolean;
+		agent: Agent;
+		resource: VirtualResource | null;
+		online: boolean;
+		name: string;
+		avatarUrl: string | undefined;
+		cpu: number | null;
+		memoryUsed: number | null;
+		memoryTotal: number | null;
+		diskUsed: number | null;
+		diskTotal: number | null;
+		href: string;
+	};
+	const machineRows = $derived.by<MachineRow[]>(() =>
+		agents.flatMap((agent) => {
+			const rows: MachineRow[] = [
+				{
+					key: `agent-${agent.id}`,
+					isAgent: true,
+					agent,
+					resource: null,
+					online: agent.online,
+					name: agent.name,
+					avatarUrl: agent.avatar_url,
+					cpu: agent.cpu_percent,
+					memoryUsed: agent.memory_used_bytes,
+					memoryTotal: agent.memory_total_bytes,
+					diskUsed: agent.disk_used_bytes,
+					diskTotal: agent.disk_total_bytes,
+					href: `/projects/${projectId}/machines/${agent.id}`
+				}
+			];
+			for (const resource of agent.resources ?? []) {
+				rows.push({
+					key: `resource-${resource.id}`,
+					isAgent: false,
+					agent,
+					resource,
+					online: agent.online && resource.state === 'running',
+					name: resource.name,
+					avatarUrl: resource.avatar_url,
+					cpu: resource.cpu_percent ?? null,
+					memoryUsed: resource.memory_used_bytes ?? null,
+					memoryTotal: resource.memory_total_bytes ?? null,
+					diskUsed: resource.disk_used_bytes ?? null,
+					diskTotal: resource.disk_total_bytes ?? null,
+					href: `/projects/${projectId}/machines/${resource.id}`
+				});
+			}
+			return rows;
+		})
+	);
+	const machineStats = $derived.by(() => {
+		let online = 0;
+		let cpuCount = 0;
+		let cpuSum = 0;
+		let memoryUsed = 0;
+		let memoryTotal = 0;
+		let diskUsed = 0;
+		let diskTotal = 0;
+		for (const row of machineRows) {
+			if (!row.online) continue;
+			online += 1;
+			if (row.cpu != null) {
+				cpuSum += row.cpu;
+				cpuCount += 1;
+			}
+			memoryUsed += row.memoryUsed ?? 0;
+			memoryTotal += row.memoryTotal ?? 0;
+			diskUsed += row.diskUsed ?? 0;
+			diskTotal += row.diskTotal ?? 0;
+		}
+		return {
+			online,
+			total: machineRows.length,
+			avgCpu: cpuCount > 0 ? cpuSum / cpuCount : null,
+			memoryUsed,
+			memoryTotal,
+			diskUsed,
+			diskTotal
+		};
 	});
-	const memoryUsed = $derived(
-		onlineAgents.reduce((sum, agent) => sum + (agent.memory_used_bytes ?? 0), 0)
-	);
-	const memoryTotal = $derived(
-		onlineAgents.reduce((sum, agent) => sum + (agent.memory_total_bytes ?? 0), 0)
-	);
-	const diskUsed = $derived(
-		onlineAgents.reduce((sum, agent) => sum + (agent.disk_used_bytes ?? 0), 0)
-	);
-	const diskTotal = $derived(
-		onlineAgents.reduce((sum, agent) => sum + (agent.disk_total_bytes ?? 0), 0)
-	);
 
 	let enrollMinutes = $state(60);
 	let tokenBusy = $state(false);
@@ -261,19 +326,19 @@
 	<div class="overview-grid" aria-label="Live fleet overview">
 		<div class="stat-card">
 			<span class="stat-label">Machines online</span>
-			<strong>{onlineAgents.length} / {agents.length}</strong>
+			<strong>{machineStats.online} / {machineStats.total}</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Average CPU</span>
-			<strong>{avgCpu != null ? `${avgCpu.toFixed(1)}%` : '—'}</strong>
+			<strong>{machineStats.avgCpu != null ? `${machineStats.avgCpu.toFixed(1)}%` : '—'}</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Memory (online)</span>
-			<strong>{formatBytes(memoryUsed)} / {formatBytes(memoryTotal)}</strong>
+			<strong>{formatBytes(machineStats.memoryUsed)} / {formatBytes(machineStats.memoryTotal)}</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Disk (online)</span>
-			<strong>{formatBytes(diskUsed)} / {formatBytes(diskTotal)}</strong>
+			<strong>{formatBytes(machineStats.diskUsed)} / {formatBytes(machineStats.diskTotal)}</strong>
 		</div>
 	</div>
 
@@ -307,178 +372,93 @@
 		</div>
 	{:else}
 		<div class="agents-list">
-			{#each agents as agent (agent.id)}
-				<div class="agent-group">
-					<a class={`agent-row ${agent.online ? 'online' : 'offline'}`} href={`/projects/${projectId}/machines/${agent.id}`}>
-						<div class="agent-row-main">
-							<div class="agent-row-title">
-								<Avatar name={agent.name} url={agent.avatar_url} size={30} />
-								<h3>{agent.name}</h3>
-								<span class="badge-line">
-									<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
-										{agent.online ? 'online' : 'offline'}
-									</span>
-									{#if agent.transient}
-										<span class="badge">transient</span>
-									{/if}
-									{#if agent.update_available}
-										<span class="badge badge-update">update available</span>
-									{/if}
-									{#if agent.provider_kind}
-										<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
-									{/if}
+			{#each machineRows as row (row.key)}
+				<a class={`agent-row ${row.online ? 'online' : 'offline'}`} href={row.href}>
+					<div class="agent-row-main">
+						<div class="agent-row-title">
+							<Avatar name={row.name} url={row.avatarUrl} size={30} />
+							<h3>{row.name}</h3>
+							<span class="badge-line">
+								<span class={`badge ${row.online ? 'badge-online' : 'badge-offline'}`}>
+									{row.isAgent
+										? row.agent.online
+											? 'online'
+											: 'offline'
+										: row.resource?.state}
 								</span>
-							</div>
-							<p class="muted small">
-								{agent.hostname} · {agent.os}/{agent.arch}
-								{#if agent.agent_version}· v{agent.agent_version}{/if}
-							</p>
-							<p class="muted small">
-								Last seen {formatRelative(agent.last_seen_at)} · Uptime
-								{formatDuration(agent.uptime_seconds)}
-							</p>
+								{#if row.isAgent && row.agent.transient}
+									<span class="badge">transient</span>
+								{/if}
+								{#if row.isAgent && row.agent.update_available}
+									<span class="badge badge-update">update available</span>
+								{/if}
+								{#if row.isAgent && row.agent.provider_kind}
+									<span class="badge badge-provider">{providerLabel(row.agent.provider_kind)}</span>
+								{/if}
+								{#if !row.isAgent && row.resource}
+									<span class="badge">{row.resource.kind}</span>
+									{#if row.agent.provider_kind}
+										<span class="badge badge-provider">
+											{providerLabel(row.agent.provider_kind)}
+										</span>
+									{/if}
+								{/if}
+							</span>
 						</div>
+						{#if row.isAgent}
+							<p class="muted small">
+								{row.agent.hostname} · {row.agent.os}/{row.agent.arch}
+								{#if row.agent.agent_version}· v{row.agent.agent_version}{/if}
+							</p>
+							<p class="muted small">
+								Last seen {formatRelative(row.agent.last_seen_at)} · Uptime
+								{formatDuration(row.agent.uptime_seconds)}
+							</p>
+						{:else if row.resource}
+							<p class="muted small">
+								{#if row.resource.image}{row.resource.image}{/if}
+								{#if row.resource.node}
+									{row.resource.image ? ' · ' : ''}{row.resource.node}
+								{/if}
+								{#if row.resource.uptime_seconds != null}
+									· Uptime {formatDuration(row.resource.uptime_seconds)}
+								{/if}
+							</p>
+							<p class="muted small">Host: {row.agent.name}</p>
+						{/if}
+					</div>
 
 					<div class="metrics agent-row-metrics">
 						<div class="metric">
 							<div class="metric-label">
 								<span>CPU</span>
-								<span>
-									{agent.cpu_percent != null ? `${agent.cpu_percent.toFixed(1)}%` : '—'}
-								</span>
+								<span>{row.cpu != null ? `${row.cpu.toFixed(1)}%` : '—'}</span>
 							</div>
 							<div class="bar">
-								<span style={`width: ${usagePercent(agent.cpu_percent, 100)}%`}></span>
+								<span style={`width: ${usagePercent(row.cpu, 100)}%`}></span>
 							</div>
 						</div>
 						<div class="metric">
 							<div class="metric-label">
 								<span>Memory</span>
-								<span>
-									{formatBytes(agent.memory_used_bytes)} / {formatBytes(
-										agent.memory_total_bytes
-									)}
-								</span>
+								<span>{formatBytes(row.memoryUsed)} / {formatBytes(row.memoryTotal)}</span>
 							</div>
 							<div class="bar">
-								<span
-									style={`width: ${usagePercent(
-										agent.memory_used_bytes,
-										agent.memory_total_bytes
-									)}%`}
-								></span>
+								<span style={`width: ${usagePercent(row.memoryUsed, row.memoryTotal)}%`}>
+								</span>
 							</div>
 						</div>
 						<div class="metric">
 							<div class="metric-label">
 								<span>Disk</span>
-								<span>
-									{formatBytes(agent.disk_used_bytes)} / {formatBytes(
-										agent.disk_total_bytes
-									)}
-								</span>
+								<span>{formatBytes(row.diskUsed)} / {formatBytes(row.diskTotal)}</span>
 							</div>
 							<div class="bar">
-								<span
-									style={`width: ${usagePercent(
-										agent.disk_used_bytes,
-										agent.disk_total_bytes
-									)}%`}
-								></span>
+								<span style={`width: ${usagePercent(row.diskUsed, row.diskTotal)}%`}></span>
 							</div>
 						</div>
-						</div>
-					</a>
-					{#if agent.resources && agent.resources.length > 0}
-						<div class="resource-list">
-							{#each agent.resources as resource (resource.id)}
-								<a
-									class={`agent-row resource-row ${resource.state === 'running' ? 'online' : 'offline'}`}
-									href={resourceHref(projectId, agent.id, resource.id)}
-								>
-									<div class="agent-row-main">
-										<div class="agent-row-title">
-											<Avatar name={resource.name} size={26} />
-											<h3>{resource.name}</h3>
-											<span class="badge-line">
-												<span class="badge">{resource.kind}</span>
-												<span
-													class={`badge ${resource.state === 'running' ? 'badge-online' : resource.state === 'stopped' ? 'badge-offline' : ''}`}
-												>
-													{resource.state}
-												</span>
-											</span>
-										</div>
-										<p class="muted small">
-											{#if resource.image}{resource.image}{/if}
-											{#if resource.node}{resource.image ? ' · ' : ''}{resource.node}{/if}
-											{#if resource.node || resource.image}
-												·
-											{/if}
-											{providerLabel(agent.provider_kind)}
-											{#if resource.uptime_seconds != null}
-												· Uptime {formatDuration(resource.uptime_seconds)}
-											{/if}
-										</p>
-									</div>
-									<div class="metrics agent-row-metrics">
-										<div class="metric">
-											<div class="metric-label">
-												<span>CPU</span>
-												<span>
-													{resource.cpu_percent != null
-														? `${resource.cpu_percent.toFixed(1)}%`
-														: '—'}
-												</span>
-											</div>
-											<div class="bar">
-												<span
-													style={`width: ${usagePercent(resource.cpu_percent, 100)}%`}
-												></span>
-											</div>
-										</div>
-										<div class="metric">
-											<div class="metric-label">
-												<span>Memory</span>
-												<span>
-													{formatBytes(resource.memory_used_bytes)} / {formatBytes(
-														resource.memory_total_bytes
-													)}
-												</span>
-											</div>
-											<div class="bar">
-												<span
-													style={`width: ${usagePercent(
-														resource.memory_used_bytes,
-														resource.memory_total_bytes
-													)}%`}
-												></span>
-											</div>
-										</div>
-										<div class="metric">
-											<div class="metric-label">
-												<span>Disk</span>
-												<span>
-													{formatBytes(resource.disk_used_bytes)} / {formatBytes(
-														resource.disk_total_bytes
-													)}
-												</span>
-											</div>
-											<div class="bar">
-												<span
-													style={`width: ${usagePercent(
-														resource.disk_used_bytes,
-														resource.disk_total_bytes
-													)}%`}
-												></span>
-											</div>
-										</div>
-									</div>
-								</a>
-							{/each}
-						</div>
-					{/if}
-				</div>
+					</div>
+				</a>
 			{/each}
 		</div>
 	{/if}

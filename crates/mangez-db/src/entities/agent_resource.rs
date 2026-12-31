@@ -9,6 +9,7 @@ pub struct Model {
     pub agent_id: i64,
     pub resource_id: String,
     pub name: String,
+    pub display_name: Option<String>,
     pub kind: String,
     pub state: String,
     pub status: Option<String>,

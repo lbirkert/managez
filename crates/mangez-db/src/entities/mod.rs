@@ -2,6 +2,7 @@ pub mod agent;
 pub mod agent_enrollment_token;
 pub mod agent_metric;
 pub mod agent_resource;
+pub mod agent_resource_metric;
 pub mod audit_event;
 pub mod auth_challenge;
 pub mod avatar;

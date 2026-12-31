@@ -123,6 +123,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/projects/{project_id}/agents", get(agents::list_agents))
         .route(
+            "/projects/{project_id}/machines/{machine_id}",
+            patch(agents::rename_machine),
+        )
+        .route(
+            "/projects/{project_id}/machines/{machine_id}/metrics",
+            get(agents::get_machine_metrics),
+        )
+        .route(
             "/projects/{project_id}/agents/enrollment-tokens",
             get(agents::list_enrollment_tokens).post(agents::create_enrollment_token),
         )

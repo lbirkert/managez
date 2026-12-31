@@ -3,7 +3,7 @@
 	import { api, responseError } from '#lib/state.svelte.js';
 
 	type Props = {
-		kind: 'user' | 'project' | 'agent';
+		kind: 'user' | 'project' | 'agent' | 'resource';
 		ownerId: string;
 		name: string;
 		url?: string | null;

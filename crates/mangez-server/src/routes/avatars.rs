@@ -7,7 +7,7 @@ use base64::Engine as _;
 use chrono::Utc;
 use mangez_auth::{generate_opaque_token, normalize_email};
 use mangez_core::{Permission, next_id};
-use mangez_db::{agent, avatar, project, user};
+use mangez_db::{agent, agent_resource, avatar, project, user};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +26,7 @@ fn kind_name(kind: &str) -> ApiResult<&'static str> {
         "user" => Ok("user"),
         "project" => Ok("project"),
         "agent" => Ok("agent"),
+        "resource" => Ok("resource"),
         _ => Err(ApiError::NotFound),
     }
 }
@@ -67,6 +68,24 @@ async fn authorize_owner(
             .await?;
             Ok(())
         }
+        "resource" => {
+            let resource = agent_resource::Entity::find_by_id(owner_id)
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            let agent = agent::Entity::find_by_id(resource.agent_id)
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            require_permission(
+                &state.db,
+                agent.project_id,
+                auth_session.user.id,
+                Permission::AgentsManage,
+            )
+            .await?;
+            Ok(())
+        }
         _ => Err(ApiError::NotFound),
     }
 }
@@ -93,6 +112,13 @@ async fn default_seed(state: &AppState, kind: &str, owner_id: i64) -> ApiResult<
                 .await?
                 .ok_or(ApiError::NotFound)?;
             Ok(format!("mangez-agent:{owner_id}"))
+        }
+        "resource" => {
+            agent_resource::Entity::find_by_id(owner_id)
+                .one(&state.db)
+                .await?
+                .ok_or(ApiError::NotFound)?;
+            Ok(format!("mangez-resource:{owner_id}"))
         }
         _ => Err(ApiError::NotFound),
     }

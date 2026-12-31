@@ -8,7 +8,6 @@
 	import MetricChart from '#lib/MetricChart.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import Terminal from '#lib/Terminal.svelte';
-	import VirtualResources from '#lib/VirtualResources.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
 		api,
@@ -22,20 +21,61 @@
 		responseError,
 		session,
 		setAgentAvatar,
+		setResourceAvatar,
 		usagePercent,
 		type MetricSample
 	} from '#lib/state.svelte.js';
 
 	const projectId = $derived(page.params.projectId ?? '');
-	const agentId = $derived(page.params.agentId ?? '');
+	const machineId = $derived(page.params.agentId ?? '');
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
-	const agent = $derived(agents.find((item) => item.id === agentId) ?? null);
+	const hostAgent = $derived(agents.find((item) => item.id === machineId) ?? null);
+	const resourceHost = $derived.by(() => {
+		for (const item of agents) {
+			const found = item.resources?.find((entry) => entry.id === machineId);
+			if (found) return { agent: item, resource: found };
+		}
+		return null;
+	});
+	const agent = $derived(hostAgent ?? resourceHost?.agent ?? null);
+	const resource = $derived(resourceHost?.resource ?? null);
+	const isResource = $derived(resource != null);
 	const loaded = $derived(projectState.loadedProjectId === projectId);
+
+	const machineName = $derived(resource ? resource.name : agent?.name ?? '');
+	const machineAvatar = $derived(resource ? resource.avatar_url : agent?.avatar_url);
+	const machineOnline = $derived(
+		resource ? Boolean(agent?.online) && resource.state === 'running' : Boolean(agent?.online)
+	);
+	const currentCpu = $derived(resource ? (resource.cpu_percent ?? null) : (agent?.cpu_percent ?? null));
+	const currentMemoryUsed = $derived(
+		resource ? (resource.memory_used_bytes ?? null) : (agent?.memory_used_bytes ?? null)
+	);
+	const currentMemoryTotal = $derived(
+		resource ? (resource.memory_total_bytes ?? null) : (agent?.memory_total_bytes ?? null)
+	);
+	const currentDiskUsed = $derived(
+		resource ? (resource.disk_used_bytes ?? null) : (agent?.disk_used_bytes ?? null)
+	);
+	const currentDiskTotal = $derived(
+		resource ? (resource.disk_total_bytes ?? null) : (agent?.disk_total_bytes ?? null)
+	);
+	const currentUptime = $derived(
+		resource ? (resource.uptime_seconds ?? null) : (agent?.uptime_seconds ?? null)
+	);
+	const resourceConsoleSupported = $derived(
+		Boolean(
+			resource &&
+				agent &&
+				((agent.provider_kind === 'docker' && resource.kind === 'container') ||
+					(agent.provider_kind === 'proxmox' && resource.kind === 'lxc'))
+		)
+	);
 
 	const canOpenConsole = $derived(
 		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
@@ -50,6 +90,7 @@
 	let metricsError = $state('');
 	let lastMetricsAt = $state('');
 	let activeAction = $state<'shutdown' | 'reboot' | null>(null);
+	let activeResourceAction = $state<'start' | 'stop' | 'restart' | null>(null);
 	let actionMessage = $state('');
 	let actionError = $state('');
 	let updateBusy = $state(false);
@@ -129,6 +170,48 @@
 	);
 	const detailLines = $derived.by(() => {
 		if (!agent) return [];
+		if (resource) {
+			const lines: { label: string; value: string }[] = [
+				{ label: 'Name', value: resource.name },
+				...(resource.reported_name && resource.reported_name !== resource.name
+					? [{ label: 'Reported name', value: resource.reported_name }]
+					: []),
+				{ label: 'Type', value: resource.kind },
+				{ label: 'State', value: resource.state },
+				...(resource.status ? [{ label: 'Status', value: resource.status }] : []),
+				{
+					label: 'Virtualization',
+					value: agent.provider_kind
+						? `${providerLabel(agent.provider_kind)}${agent.provider_version ? ` ${agent.provider_version}` : ''}`
+						: 'None detected'
+				},
+				{ label: 'Host', value: agent.name },
+				{ label: 'Host ID', value: agent.id },
+				{ label: 'Provider resource ID', value: resource.resource_id },
+				{ label: 'Machine ID', value: resource.id },
+				...(resource.image ? [{ label: 'Image', value: resource.image }] : []),
+				...(resource.node ? [{ label: 'Node', value: resource.node }] : []),
+				...(resource.vmid != null ? [{ label: 'VMID', value: String(resource.vmid) }] : []),
+				{ label: 'CPU', value: currentCpu != null ? `${currentCpu.toFixed(1)}%` : '—' },
+				{
+					label: 'Memory',
+					value:
+						currentMemoryUsed != null || currentMemoryTotal != null
+							? `${formatBytes(currentMemoryUsed)} / ${formatBytes(currentMemoryTotal)}`
+							: '—'
+				},
+				{
+					label: 'Disk',
+					value:
+						currentDiskUsed != null || currentDiskTotal != null
+							? `${formatBytes(currentDiskUsed)} / ${formatBytes(currentDiskTotal)}`
+							: '—'
+				},
+				{ label: 'Uptime', value: formatDuration(currentUptime) },
+				{ label: 'Host last seen', value: formatDateTime(agent.last_seen_at) }
+			];
+			return lines;
+		}
 		const lines: { label: string; value: string }[] = [
 			{ label: 'OS', value: osDisplay },
 			...(hostInfo?.kernel_version ? [{ label: 'Kernel', value: hostInfo.kernel_version }] : []),
@@ -165,21 +248,21 @@
 	);
 
 	$effect(() => {
-		const current = agent;
-		if (!current) return;
+		const currentName = resource ? resource.name : agent?.name;
+		if (!currentName) return;
 		if (!renameFocused) {
-			if (renameBase !== current.name) {
-				renameBase = current.name;
-				nameDraft = current.name;
+			if (renameBase !== currentName) {
+				renameBase = currentName;
+				nameDraft = currentName;
 			}
 		} else {
-			renameBase = current.name;
+			renameBase = currentName;
 		}
 	});
 
 	$effect(() => {
-		const key = `${projectId}/${agentId}`;
-		if (!projectId || !agentId || loadedKey === key) return;
+		const key = `${projectId}/${machineId}`;
+		if (!projectId || !machineId || loadedKey === key) return;
 		loadedKey = key;
 		samples = [];
 		metricsError = '';
@@ -215,13 +298,13 @@
 	}
 
 	async function loadMetrics(silent = false) {
-		if (!projectId || !agentId) return;
+		if (!projectId || !machineId) return;
 		if (!silent) metricsLoading = true;
 		metricsError = '';
-		const requestedKey = `${projectId}/${agentId}`;
+		const requestedKey = `${projectId}/${machineId}`;
 		try {
 			const res = await api(
-				`/api/projects/${projectId}/agents/${agentId}/metrics?minutes=60`
+				`/api/projects/${projectId}/machines/${machineId}/metrics?minutes=60`
 			);
 			if (requestedKey !== loadedKey) return;
 			if (!res.ok) {
@@ -253,7 +336,7 @@
 		actionMessage = '';
 		actionError = '';
 		try {
-			const res = await api(`/api/projects/${projectId}/agents/${agentId}/actions`, {
+			const res = await api(`/api/projects/${projectId}/agents/${agent.id}/actions`, {
 				method: 'POST',
 				body: JSON.stringify({ action })
 			});
@@ -269,6 +352,29 @@
 		}
 	}
 
+	async function runResourceAction(action: 'start' | 'stop' | 'restart') {
+		if (!agent || !resource || !agent.online) return;
+		activeResourceAction = action;
+		actionMessage = '';
+		actionError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agent.id}/resources/${encodeURIComponent(resource.resource_id)}/actions`,
+				{ method: 'POST', body: JSON.stringify({ action }) }
+			);
+			if (!res.ok) {
+				actionError = await responseError(res, `Could not ${action} machine`);
+				return;
+			}
+			actionMessage = `${action.charAt(0).toUpperCase() + action.slice(1)} requested.`;
+			await loadAgents(projectId, true);
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			activeResourceAction = null;
+		}
+	}
+
 	async function updateAgent() {
 		if (!agent || !agent.online || agent.transient) return;
 		const confirmed = await confirmAction({
@@ -281,7 +387,7 @@
 		actionMessage = '';
 		actionError = '';
 		try {
-			const res = await api(`/api/projects/${projectId}/agents/${agentId}/update`, {
+			const res = await api(`/api/projects/${projectId}/agents/${agent.id}/update`, {
 				method: 'POST'
 			});
 			if (!res.ok) {
@@ -305,14 +411,15 @@
 	}
 
 	async function saveRename() {
-		if (!agent || !projectId || !agentId || renameBusy || !canManageAgents) return;
+		if (!agent || !projectId || !machineId || renameBusy || !canManageAgents) return;
 		if (renameTimer) {
 			clearTimeout(renameTimer);
 			renameTimer = undefined;
 		}
+		const currentName = resource ? resource.name : agent.name;
 		const nextName = nameDraft.trim();
-		if (nextName === agent.name) {
-			nameDraft = agent.name;
+		if (nextName === currentName) {
+			nameDraft = currentName;
 			renameError = '';
 			return;
 		}
@@ -327,7 +434,7 @@
 		renameBusy = true;
 		renameError = '';
 		try {
-			const res = await api(`/api/projects/${projectId}/agents/${agentId}`, {
+			const res = await api(`/api/projects/${projectId}/machines/${machineId}`, {
 				method: 'PATCH',
 				body: JSON.stringify({ name: nextName })
 			});
@@ -351,7 +458,7 @@
 			renameTimer = undefined;
 		}
 		if (!nameDraft.trim()) {
-			nameDraft = agent?.name ?? '';
+			nameDraft = machineName;
 			renameError = '';
 			return;
 		}
@@ -364,14 +471,14 @@
 			event.currentTarget instanceof HTMLElement && event.currentTarget.blur();
 		} else if (event.key === 'Escape') {
 			event.preventDefault();
-			nameDraft = agent?.name ?? '';
+			nameDraft = machineName;
 			renameError = '';
 			if (event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
 		}
 	}
 
 	async function removeAgent() {
-		if (!agent) return;
+		if (!agent || isResource) return;
 		const confirmed = await confirmAction({
 			title: 'Remove machine',
 			message: `Remove machine "${agent.name}" from mangez?`,
@@ -382,7 +489,7 @@
 		removeBusy = true;
 		actionError = '';
 		try {
-			const res = await api(`/api/projects/${projectId}/agents/${agentId}`, {
+			const res = await api(`/api/projects/${projectId}/agents/${agent.id}`, {
 				method: 'DELETE'
 			});
 			if (!res.ok && res.status !== 204) {
@@ -416,7 +523,7 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
-			<Avatar name={agent.name} url={agent.avatar_url} size={38} />
+			<Avatar name={machineName} url={machineAvatar} size={38} />
 			<div class="machine-ident">
 				<div class="machine-name-line">
 					{#if canManageAgents}
@@ -439,17 +546,20 @@
 							onkeydown={handleNameKeydown}
 						/>
 					{:else}
-						<h2>{agent.name}</h2>
+						<h2>{machineName}</h2>
 					{/if}
 				</div>
 				{#if renameError}
 					<p class="error small">{renameError}</p>
 				{/if}
 			</div>
-			<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
-				{agent.online ? 'online' : 'offline'}
+			<span class={`badge ${machineOnline ? 'badge-online' : 'badge-offline'}`}>
+				{resource ? resource.state : agent.online ? 'online' : 'offline'}
 			</span>
-			{#if agent.update_available}
+			{#if resource}
+				<span class="badge">{resource.kind}</span>
+			{/if}
+			{#if agent.update_available && !isResource}
 				<span class="badge badge-update">update available</span>
 			{/if}
 			{#if agent.provider_kind}
@@ -469,65 +579,94 @@
 	{/if}
 
 	<div class="machine-toolbar">
-		{#if canControl}
-			<button
-				class="secondary"
-				disabled={!agent.online || activeAction != null}
-				title={agent.online ? 'Reboot machine' : 'Agent is offline'}
-				onclick={() => runAction('reboot')}
-			>
-				{activeAction === 'reboot' ? 'Requesting…' : 'Reboot'}
-			</button>
-			<button
-				class="danger"
-				disabled={!agent.online || activeAction != null}
-				title={agent.online ? 'Shut down machine' : 'Agent is offline'}
-				onclick={() => runAction('shutdown')}
-			>
-				{activeAction === 'shutdown' ? 'Requesting…' : 'Shutdown'}
-			</button>
-		{/if}
-		{#if canManageAgents && !agent.transient}
-			<button
-				class="secondary"
-				disabled={!agent.online || activeAction != null || updateBusy}
-				title={agent.online
-					? agent.update_available
-						? 'Fetch the server-matching agent version'
-						: 'Re-fetch and restart agent'
-					: 'Agent is offline'}
-				onclick={updateAgent}
-			>
-				{updateBusy ? 'Requesting…' : 'Update agent'}
-			</button>
-		{/if}
-		{#if canManageAgents}
-			<button class="danger secondary" disabled={removeBusy} onclick={removeAgent}>
-				{removeBusy ? 'Removing…' : 'Remove machine'}
-			</button>
+		{#if isResource && resource}
+			{#if canControl}
+				<button
+					class="secondary"
+					disabled={!agent.online || activeResourceAction != null || resource.state === 'running'}
+					title={agent.online ? 'Start machine' : 'Host agent is offline'}
+					onclick={() => runResourceAction('start')}
+				>
+					{activeResourceAction === 'start' ? 'Requesting…' : 'Start'}
+				</button>
+				<button
+					class="secondary"
+					disabled={!agent.online || activeResourceAction != null || resource.state === 'stopped'}
+					title={agent.online ? 'Stop machine' : 'Host agent is offline'}
+					onclick={() => runResourceAction('stop')}
+				>
+					{activeResourceAction === 'stop' ? 'Requesting…' : 'Stop'}
+				</button>
+				<button
+					class="secondary"
+					disabled={!agent.online || activeResourceAction != null}
+					title={agent.online ? 'Restart machine' : 'Host agent is offline'}
+					onclick={() => runResourceAction('restart')}
+				>
+					{activeResourceAction === 'restart' ? 'Requesting…' : 'Restart'}
+				</button>
+			{/if}
+		{:else}
+			{#if canControl}
+				<button
+					class="secondary"
+					disabled={!agent.online || activeAction != null}
+					title={agent.online ? 'Reboot machine' : 'Agent is offline'}
+					onclick={() => runAction('reboot')}
+				>
+					{activeAction === 'reboot' ? 'Requesting…' : 'Reboot'}
+				</button>
+				<button
+					class="danger"
+					disabled={!agent.online || activeAction != null}
+					title={agent.online ? 'Shut down machine' : 'Agent is offline'}
+					onclick={() => runAction('shutdown')}
+				>
+					{activeAction === 'shutdown' ? 'Requesting…' : 'Shutdown'}
+				</button>
+			{/if}
+			{#if canManageAgents && !agent.transient}
+				<button
+					class="secondary"
+					disabled={!agent.online || activeAction != null || updateBusy}
+					title={agent.online
+						? agent.update_available
+							? 'Fetch the server-matching agent version'
+							: 'Re-fetch and restart agent'
+						: 'Agent is offline'}
+					onclick={updateAgent}
+				>
+					{updateBusy ? 'Requesting…' : 'Update agent'}
+				</button>
+			{/if}
+			{#if canManageAgents}
+				<button class="danger secondary" disabled={removeBusy} onclick={removeAgent}>
+					{removeBusy ? 'Removing…' : 'Remove machine'}
+				</button>
+			{/if}
 		{/if}
 	</div>
 
 	<div class="overview-grid" aria-label="Current machine metrics">
 		<div class="stat-card">
 			<span class="stat-label">CPU</span>
-			<strong>{agent.cpu_percent != null ? `${agent.cpu_percent.toFixed(1)}%` : '—'}</strong>
+			<strong>{currentCpu != null ? `${currentCpu.toFixed(1)}%` : '—'}</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Memory</span>
 			<strong>
-				{formatBytes(agent.memory_used_bytes)} / {formatBytes(agent.memory_total_bytes)}
+				{formatBytes(currentMemoryUsed)} / {formatBytes(currentMemoryTotal)}
 			</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Disk</span>
 			<strong>
-				{formatBytes(agent.disk_used_bytes)} / {formatBytes(agent.disk_total_bytes)}
+				{formatBytes(currentDiskUsed)} / {formatBytes(currentDiskTotal)}
 			</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Uptime</span>
-			<strong>{formatDuration(agent.uptime_seconds)}</strong>
+			<strong>{formatDuration(currentUptime)}</strong>
 		</div>
 	</div>
 
@@ -585,13 +724,23 @@
 	{#if canManageAgents}
 		<div class="card">
 			<h3>Machine avatar</h3>
-			<AvatarControls
-				kind="agent"
-				ownerId={agent.id}
-				name={agent.name}
-				url={agent.avatar_url}
-				onchange={(url) => setAgentAvatar(agent.id, url)}
-			/>
+			{#if resource}
+				<AvatarControls
+					kind="resource"
+					ownerId={resource.id}
+					name={machineName}
+					url={resource.avatar_url}
+					onchange={(url) => setResourceAvatar(resource.id, url)}
+				/>
+			{:else}
+				<AvatarControls
+					kind="agent"
+					ownerId={agent.id}
+					name={agent.name}
+					url={agent.avatar_url}
+					onchange={(url) => setAgentAvatar(agent.id, url)}
+				/>
+			{/if}
 		</div>
 	{/if}
 
@@ -618,7 +767,7 @@
 		</dl>
 	</div>
 
-	{#if agent.provider_kind}
+	{#if !isResource && agent.provider_kind}
 		<div class="card virtualization-card">
 			<div class="card-head">
 				<div>
@@ -639,46 +788,40 @@
 					{/each}
 				</div>
 			{/if}
-			<div class="detail-section">
-				<h4 class="detail-subhead">
-					{resourceHeading} ({agent.resources?.length ?? 0})
-				</h4>
-				{#if agent.resources && agent.resources.length > 0}
-					<VirtualResources
-						projectId={projectId}
-						agentId={agent.id}
-						resources={agent.resources}
-						canControl={canControl}
-						online={agent.online}
-						onchange={() => loadAgents(projectId, true)}
-					/>
-				{:else}
-					<p class="muted small">
-						No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
-					</p>
-				{/if}
-			</div>
+			{#if !agent.resources || agent.resources.length === 0}
+				<p class="muted small">
+					No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
+				</p>
+			{/if}
 		</div>
 	{/if}
 
-	{#if canOpenConsole}
+	{#if canOpenConsole && (!resource || resourceConsoleSupported)}
 		<section class="console-panel" aria-label="Machine console">
 			{#if consoleMode === null}
 				<div class="console-idle">
+					{#if !resource}
+						<button
+							type="button"
+							class="console-launch"
+							disabled={!machineOnline}
+							title={machineOnline ? 'Open VNC console' : 'Machine is offline'}
+							onclick={() => (consoleMode = 'vnc')}
+						>
+							VNC
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="console-launch"
-						disabled={!agent.online}
-						title={agent.online ? 'Open VNC console' : 'Agent is offline'}
-						onclick={() => (consoleMode = 'vnc')}
-					>
-						VNC
-					</button>
-					<button
-						type="button"
-						class="console-launch"
-						disabled={!agent.online}
-						title={agent.online ? 'Open web terminal' : 'Agent is offline'}
+						disabled={!machineOnline}
+						title={machineOnline
+							? resource
+								? 'Open container console'
+								: 'Open web terminal'
+							: resource
+								? 'Machine is not running'
+								: 'Agent is offline'}
 						onclick={() => (consoleMode = 'terminal')}
 					>
 						Console
@@ -695,7 +838,15 @@
 					>
 						<X size={14} strokeWidth={2} aria-hidden="true" />
 					</button>
-					{#if consoleMode === 'vnc'}
+					{#if resource}
+						{#if agent && resource}
+							<Terminal
+								projectId={projectId}
+								agentId={agent.id}
+								resourceId={resource.resource_id}
+							/>
+						{/if}
+					{:else if consoleMode === 'vnc'}
 						<Vnc projectId={projectId} agentId={agent.id} agentName={agent.name} />
 					{:else}
 						<Terminal projectId={projectId} agentId={agent.id} />

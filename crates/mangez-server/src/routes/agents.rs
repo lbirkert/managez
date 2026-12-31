@@ -13,7 +13,9 @@ use mangez_core::{
     ResourceAction, ServerToAgent, VirtualizationInfoField, VirtualizationSnapshot, next_id,
     short_suffix,
 };
-use mangez_db::{agent, agent_enrollment_token, agent_metric, agent_resource};
+use mangez_db::{
+    agent, agent_enrollment_token, agent_metric, agent_resource, agent_resource_metric,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
     TransactionTrait,
@@ -218,7 +220,7 @@ pub async fn list_agents(
             resources_by_agent
                 .entry(resource.agent_id)
                 .or_default()
-                .push(resource_json(&resource));
+                .push(resource_json(&state.db, &resource).await?);
         }
     }
 
@@ -464,6 +466,97 @@ pub async fn rename_agent(
 
     Ok(Json(json!({
         "id": agent_id.to_string(),
+        "name": new_name,
+    })))
+}
+
+pub async fn rename_machine(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, machine_id)): Path<(i64, i64)>,
+    Json(payload): Json<RenameAgentRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let payload_name = payload.name.trim();
+    if payload_name.is_empty() || payload_name.chars().count() > 100 {
+        return Err(ApiError::Validation(
+            "machine name must be between 1 and 100 characters".to_owned(),
+        ));
+    }
+    let new_name = sanitize_field(payload_name, "machine", 100);
+    let now = Utc::now().fixed_offset();
+
+    if let Some(current) = agent::Entity::find()
+        .filter(agent::Column::Id.eq(machine_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+    {
+        let conflict = agent::Entity::find()
+            .filter(agent::Column::ProjectId.eq(project_id))
+            .filter(agent::Column::Name.eq(&new_name))
+            .filter(agent::Column::Id.ne(machine_id))
+            .one(&state.db)
+            .await?;
+        if conflict.is_some() {
+            return Err(ApiError::Conflict(
+                "a machine with this name already exists".to_owned(),
+            ));
+        }
+        let mut active: agent::ActiveModel = current.into();
+        active.name = Set(new_name.clone());
+        active.updated_at = Set(now);
+        active.update(&state.db).await?;
+        audit(
+            &state.db,
+            Some(project_id),
+            Some(auth_session.user.id),
+            "agent.rename",
+            Some(machine_id.to_string()),
+            json!({ "name": new_name }),
+        )
+        .await;
+        return Ok(Json(json!({
+            "id": machine_id.to_string(),
+            "name": new_name,
+        })));
+    }
+
+    let resource = agent_resource::Entity::find_by_id(machine_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let host = agent::Entity::find()
+        .filter(agent::Column::Id.eq(resource.agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let mut active: agent_resource::ActiveModel = resource.into();
+    active.display_name = Set(Some(new_name.clone()));
+    active.updated_at = Set(now);
+    active.update(&state.db).await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "resource.rename",
+        Some(machine_id.to_string()),
+        json!({ "name": new_name, "agent": host.name }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": machine_id.to_string(),
         "name": new_name,
     })))
 }
@@ -1312,6 +1405,94 @@ pub async fn get_agent_metrics(
     })))
 }
 
+pub async fn get_machine_metrics(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, machine_id)): Path<(i64, i64)>,
+    Query(query): Query<AgentMetricsQuery>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsRead,
+    )
+    .await?;
+
+    let minutes = query.minutes.unwrap_or(60).clamp(5, 24 * 60);
+    let cutoff = (Utc::now() - Duration::minutes(minutes)).fixed_offset();
+
+    if agent::Entity::find()
+        .filter(agent::Column::Id.eq(machine_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .is_some()
+    {
+        let samples = agent_metric::Entity::find()
+            .filter(agent_metric::Column::AgentId.eq(machine_id))
+            .filter(agent_metric::Column::RecordedAt.gte(cutoff))
+            .order_by_asc(agent_metric::Column::RecordedAt)
+            .all(&state.db)
+            .await?;
+        let items: Vec<Value> = samples
+            .into_iter()
+            .map(|sample| {
+                json!({
+                    "recorded_at": sample.recorded_at,
+                    "cpu_percent": sample.cpu_percent,
+                    "memory_used_bytes": sample.memory_used_bytes,
+                    "memory_total_bytes": sample.memory_total_bytes,
+                    "disk_used_bytes": sample.disk_used_bytes,
+                    "disk_total_bytes": sample.disk_total_bytes,
+                })
+            })
+            .collect();
+        return Ok(Json(json!({
+            "machine_id": machine_id.to_string(),
+            "minutes": minutes,
+            "samples": items,
+        })));
+    }
+
+    let resource = agent_resource::Entity::find_by_id(machine_id)
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    agent::Entity::find()
+        .filter(agent::Column::Id.eq(resource.agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let samples = agent_resource_metric::Entity::find()
+        .filter(agent_resource_metric::Column::ResourceId.eq(machine_id))
+        .filter(agent_resource_metric::Column::RecordedAt.gte(cutoff))
+        .order_by_asc(agent_resource_metric::Column::RecordedAt)
+        .all(&state.db)
+        .await?;
+    let items: Vec<Value> = samples
+        .into_iter()
+        .map(|sample| {
+            json!({
+                "recorded_at": sample.recorded_at,
+                "cpu_percent": sample.cpu_percent.unwrap_or(0.0),
+                "memory_used_bytes": sample.memory_used_bytes.unwrap_or(0),
+                "memory_total_bytes": sample.memory_total_bytes.unwrap_or(0),
+                "disk_used_bytes": sample.disk_used_bytes.unwrap_or(0),
+                "disk_total_bytes": sample.disk_total_bytes.unwrap_or(0),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "machine_id": machine_id.to_string(),
+        "minutes": minutes,
+        "samples": items,
+    })))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AgentActionRequest {
     pub action: String,
@@ -1432,10 +1613,24 @@ pub async fn update_agent(
     ))
 }
 
-fn resource_json(resource: &agent_resource::Model) -> Value {
-    json!({
-        "id": resource.resource_id,
-        "name": resource.name,
+async fn resource_json(
+    db: &DatabaseConnection,
+    resource: &agent_resource::Model,
+) -> Result<Value, sea_orm::DbErr> {
+    let avatar_url = versioned_avatar_url(db, "resource", resource.id).await?;
+    let display_name = resource
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&resource.name);
+    Ok(json!({
+        "id": resource.id.to_string(),
+        "agent_id": resource.agent_id.to_string(),
+        "resource_id": resource.resource_id,
+        "name": display_name,
+        "reported_name": resource.name,
+        "avatar_url": avatar_url,
         "kind": resource.kind,
         "state": resource.state,
         "status": resource.status,
@@ -1448,7 +1643,7 @@ fn resource_json(resource: &agent_resource::Model) -> Value {
         "node": resource.node,
         "image": resource.image,
         "vmid": resource.vmid,
-    })
+    }))
 }
 
 fn truncate_field(raw: &str, max_len: usize) -> String {
@@ -1534,46 +1729,116 @@ async fn sync_virtualization(
     .update(db)
     .await?;
 
-    agent_resource::Entity::delete_many()
+    let existing_resources = agent_resource::Entity::find()
         .filter(agent_resource::Column::AgentId.eq(agent_id))
-        .exec(db)
+        .all(db)
         .await?;
+    let mut existing_by_provider_id: std::collections::HashMap<String, agent_resource::Model> =
+        existing_resources
+            .iter()
+            .cloned()
+            .map(|resource| (resource.resource_id.clone(), resource))
+            .collect();
+    let mut seen_ids = std::collections::HashSet::new();
 
     for resource in &snapshot.resources {
         let resource_id = truncate_field(&resource.id, 200);
-        if resource_id.is_empty() {
+        if resource_id.is_empty() || !seen_ids.insert(resource_id.clone()) {
             continue;
         }
-        agent_resource::ActiveModel {
-            id: Set(next_id()),
-            agent_id: Set(agent_id),
-            resource_id: Set(resource_id),
-            name: Set(truncate_field(&resource.name, 200)),
-            kind: Set(truncate_field(&resource.kind, 32)),
-            state: Set(resource.state.as_str().to_owned()),
-            status: Set(resource
-                .status
-                .as_deref()
-                .map(|status| truncate_field(status, 200))),
-            cpu_percent: Set(resource.cpu_percent.map(|value| value as f64)),
-            memory_used_bytes: Set(resource.memory_used_bytes.map(clamp_i64)),
-            memory_total_bytes: Set(resource.memory_total_bytes.map(clamp_i64)),
-            disk_used_bytes: Set(resource.disk_used_bytes.map(clamp_i64)),
-            disk_total_bytes: Set(resource.disk_total_bytes.map(clamp_i64)),
-            uptime_seconds: Set(resource.uptime_seconds.map(clamp_i64)),
-            node: Set(resource
-                .node
-                .as_deref()
-                .map(|node| truncate_field(node, 100))),
-            image: Set(resource
-                .image
-                .as_deref()
-                .map(|image| truncate_field(image, 200))),
-            vmid: Set(resource.vmid.map(|vmid| vmid as i64)),
-            updated_at: Set(now),
+        let reported_name = truncate_field(&resource.name, 200);
+        let kind = truncate_field(&resource.kind, 32);
+        let state = resource.state.as_str().to_owned();
+        let status = resource
+            .status
+            .as_deref()
+            .map(|status| truncate_field(status, 200));
+        let cpu_percent = resource.cpu_percent.map(|value| value as f64);
+        let memory_used_bytes = resource.memory_used_bytes.map(clamp_i64);
+        let memory_total_bytes = resource.memory_total_bytes.map(clamp_i64);
+        let disk_used_bytes = resource.disk_used_bytes.map(clamp_i64);
+        let disk_total_bytes = resource.disk_total_bytes.map(clamp_i64);
+        let uptime_seconds = resource.uptime_seconds.map(clamp_i64);
+        let node = resource
+            .node
+            .as_deref()
+            .map(|node| truncate_field(node, 100));
+        let image = resource
+            .image
+            .as_deref()
+            .map(|image| truncate_field(image, 200));
+        let vmid = resource.vmid.map(|vmid| vmid as i64);
+
+        let stored = if let Some(existing) = existing_by_provider_id.remove(&resource_id) {
+            let mut active: agent_resource::ActiveModel = existing.into();
+            active.agent_id = Set(agent_id);
+            active.resource_id = Set(resource_id.clone());
+            active.name = Set(reported_name);
+            active.kind = Set(kind);
+            active.state = Set(state);
+            active.status = Set(status);
+            active.cpu_percent = Set(cpu_percent);
+            active.memory_used_bytes = Set(memory_used_bytes);
+            active.memory_total_bytes = Set(memory_total_bytes);
+            active.disk_used_bytes = Set(disk_used_bytes);
+            active.disk_total_bytes = Set(disk_total_bytes);
+            active.uptime_seconds = Set(uptime_seconds);
+            active.node = Set(node);
+            active.image = Set(image);
+            active.vmid = Set(vmid);
+            active.updated_at = Set(now);
+            active.update(db).await?
+        } else {
+            agent_resource::ActiveModel {
+                id: Set(next_id()),
+                agent_id: Set(agent_id),
+                resource_id: Set(resource_id.clone()),
+                name: Set(reported_name),
+                display_name: Set(None),
+                kind: Set(kind),
+                state: Set(state),
+                status: Set(status),
+                cpu_percent: Set(cpu_percent),
+                memory_used_bytes: Set(memory_used_bytes),
+                memory_total_bytes: Set(memory_total_bytes),
+                disk_used_bytes: Set(disk_used_bytes),
+                disk_total_bytes: Set(disk_total_bytes),
+                uptime_seconds: Set(uptime_seconds),
+                node: Set(node),
+                image: Set(image),
+                vmid: Set(vmid),
+                updated_at: Set(now),
+            }
+            .insert(db)
+            .await?
+        };
+
+        if cpu_percent.is_some()
+            || memory_used_bytes.is_some()
+            || memory_total_bytes.is_some()
+            || disk_used_bytes.is_some()
+            || disk_total_bytes.is_some()
+        {
+            agent_resource_metric::ActiveModel {
+                id: Set(next_id()),
+                resource_id: Set(stored.id),
+                recorded_at: Set(now),
+                cpu_percent: Set(cpu_percent),
+                memory_used_bytes: Set(memory_used_bytes),
+                memory_total_bytes: Set(memory_total_bytes),
+                disk_used_bytes: Set(disk_used_bytes),
+                disk_total_bytes: Set(disk_total_bytes),
+            }
+            .insert(db)
+            .await?;
         }
-        .insert(db)
-        .await?;
+    }
+
+    for stale in existing_by_provider_id.into_values() {
+        agent_resource::Entity::delete_by_id(stale.id)
+            .exec(db)
+            .await?;
+        let _ = remove_owner_avatar(db, "resource", stale.id).await;
     }
     Ok(())
 }
