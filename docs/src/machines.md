@@ -55,8 +55,8 @@ calls the Docker Engine API.
 When `/etc/pve` and `pvesh` are present, the agent reports the provider as
 `proxmox`. It queries cluster resources and node status and reports QEMU VMs
 and LXC containers as virtual resources. Actions call the corresponding
-Proxmox status API. Containers/VMs that support it get a resource console
-inside the machine page.
+Proxmox status API. LXC containers get a terminal console and QEMU VMs get
+VNC through a temporary Proxmox `vncproxy` inside their machine page.
 
 The legacy `providers` API endpoints remain for direct provider connections,
 but the primary Docker/Proxmox experience is agent-driven.
@@ -72,6 +72,10 @@ The Machines tab shows one flat list of machines. Each row displays:
   details for workloads;
 - last seen and uptime;
 - CPU, memory and disk usage bars.
+
+Disk metrics ignore pseudo/virtual filesystems (overlayfs, tmpfs, cgroups,
+fuse.lxcfs and similar) and deduplicate bind mounts by device, so container
+hosts report real storage capacity rather than inflated mount totals.
 
 Clicking a row opens the machine page. The sidebar always shows the project's
 machines, with the same active/selection styling as other sidebar entries.

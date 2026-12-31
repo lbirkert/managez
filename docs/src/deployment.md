@@ -85,6 +85,13 @@ service. Use `--update` to update an existing installation while preserving
 its configuration. Other flags include `--public-url`, `--database-url`,
 `--bind-addr`, `--prefix`, `--config-dir`, `--no-postgres` and `--no-service`.
 
+For systemd installations the installer also sets up `/usr/local/lib/mangez-update`
+and a narrow sudoers rule. The oldest account (`is_server_admin`) can then use
+**User settings → Server update** in the web UI to compare against the latest
+stable and main-nightly releases and trigger an in-place update. The helper uses
+`systemd-run` so the updater survives the server restart and invokes the same
+installer with `--update`, preserving configuration.
+
 ### Windows
 
 ```powershell

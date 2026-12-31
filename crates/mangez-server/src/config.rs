@@ -16,6 +16,14 @@ pub struct Config {
     pub webauthn_rp_id: Option<String>,
     /// Optional directory containing the static web frontend build.
     pub web_dir: Option<PathBuf>,
+    /// Root helper installed by install-server.sh for web-triggered updates.
+    pub update_helper: PathBuf,
+    /// GitHub repository used to check for server releases.
+    pub release_repo: String,
+    /// Optional GitHub API base URL (useful for testing/self-hosted proxies).
+    pub release_api_url: String,
+    /// Optional GitHub token used when checking releases.
+    pub github_token: Option<String>,
 }
 
 impl Config {
@@ -58,6 +66,27 @@ impl Config {
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
+        let update_helper = env::var("MANGEZ_UPDATE_HELPER")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/usr/local/lib/mangez-update"));
+        let release_repo = env::var("MANGEZ_RELEASE_REPO")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "lbirkert/mangez".to_owned());
+        let release_api_url = env::var("MANGEZ_RELEASE_API_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_owned())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "https://api.github.com".to_owned());
+        let github_token = env::var("GITHUB_TOKEN")
+            .ok()
+            .or_else(|| env::var("MANGEZ_GITHUB_TOKEN").ok())
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
         Ok(Self {
             bind_addr,
             database_url,
@@ -68,6 +97,10 @@ impl Config {
             webauthn_origins,
             webauthn_rp_id,
             web_dir,
+            update_helper,
+            release_repo,
+            release_api_url,
+            github_token,
         })
     }
 }

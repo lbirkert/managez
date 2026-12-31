@@ -2,6 +2,7 @@ mod config;
 mod hostinfo;
 mod metrics;
 mod power;
+mod rfb_proxy;
 mod terminal;
 mod update;
 mod virtualization;
@@ -354,6 +355,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
         config.vnc_target.clone(),
         config.vnc_auto,
         config.vnc_password.clone(),
+        virtualization.clone(),
     );
 
     loop {
@@ -464,8 +466,11 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                             Ok(ServerToAgent::TerminalClose { session_id }) => {
                                 terminals.close(&session_id);
                             }
-                            Ok(ServerToAgent::VncOpen { session_id }) => {
-                                if let Err(err) = vnc.open(session_id) {
+                            Ok(ServerToAgent::VncOpen {
+                                session_id,
+                                resource_id,
+                            }) => {
+                                if let Err(err) = vnc.open(session_id, resource_id) {
                                     tracing::warn!(%session_id, error = %err, "failed to open VNC session");
                                     let _ = event_tx.send(AgentToServer::VncClosed {
                                         session_id,

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -10,6 +11,51 @@ use sysinfo::{Disks, System};
 /// 1 TB Mac).
 pub(crate) fn is_internal_apfs_mount(mount_point: &Path, file_system: &str) -> bool {
     file_system.eq_ignore_ascii_case("apfs") && mount_point.starts_with("/System/Volumes")
+}
+
+/// Filesystems that are virtual, container overlays, or kernel pseudo-filesystems.
+/// Counting them duplicates the backing disk or reports nonsensical sizes (for
+/// example Docker overlay mounts on a 240 GB host).
+fn is_virtual_file_system(file_system: &str) -> bool {
+    let fs = file_system.trim().to_ascii_lowercase();
+    matches!(
+        fs.as_str(),
+        "overlay"
+            | "aufs"
+            | "tmpfs"
+            | "devtmpfs"
+            | "proc"
+            | "sysfs"
+            | "cgroup"
+            | "cgroup2"
+            | "devpts"
+            | "debugfs"
+            | "tracefs"
+            | "securityfs"
+            | "pstore"
+            | "bpf"
+            | "autofs"
+            | "mqueue"
+            | "hugetlbfs"
+            | "configfs"
+            | "fusectl"
+            | "ramfs"
+            | "rpc_pipefs"
+            | "nfsd"
+            | "nsfs"
+            | "squashfs"
+            | "efivarfs"
+            | "binfmt_misc"
+            | "selinuxfs"
+            | "fuse.lxcfs"
+            | "fuse.gvfsd-fuse"
+            | "fuse.portal"
+    )
+}
+
+/// Decide whether a mounted filesystem should be excluded from host disk totals.
+pub(crate) fn should_skip_disk(mount_point: &Path, file_system: &str) -> bool {
+    is_internal_apfs_mount(mount_point, file_system) || is_virtual_file_system(file_system)
 }
 
 /// Collects CPU, memory and disk usage for the local host.
@@ -40,10 +86,18 @@ impl MetricsCollector {
 
         let mut disk_total_bytes = 0u64;
         let mut disk_available_bytes = 0u64;
+        let mut seen_devices = HashSet::new();
         for disk in &self.disks {
             let file_system = disk.file_system().to_string_lossy();
-            if is_internal_apfs_mount(disk.mount_point(), &file_system) {
+            if should_skip_disk(disk.mount_point(), &file_system) {
                 continue;
+            }
+            // The same block device can be bind-mounted at multiple paths. Only
+            // count its capacity once (device ID matches stat.st_dev on Unix).
+            if let Some(device_id) = disk.id() {
+                if !seen_devices.insert(device_id) {
+                    continue;
+                }
             }
             disk_total_bytes = disk_total_bytes.saturating_add(disk.total_space());
             disk_available_bytes = disk_available_bytes.saturating_add(disk.available_space());
@@ -62,6 +116,16 @@ impl MetricsCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_virtual_and_container_filesystems() {
+        assert!(should_skip_disk(Path::new("/mnt/overlay"), "overlay"));
+        assert!(should_skip_disk(Path::new("/run"), "tmpfs"));
+        assert!(should_skip_disk(Path::new("/var/lib/lxcfs"), "fuse.lxcfs"));
+        assert!(!should_skip_disk(Path::new("/"), "ext4"));
+        assert!(!should_skip_disk(Path::new("/data"), "xfs"));
+        assert!(!should_skip_disk(Path::new("/mnt/nas"), "nfs4"));
+    }
 
     #[test]
     fn ignores_internal_apfs_volumes() {

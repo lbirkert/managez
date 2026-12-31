@@ -10,9 +10,11 @@ use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
+use crate::rfb_proxy::{self, BrowserIo};
+use crate::virtualization::VirtualizationManager;
 use crate::vnc_provision::{VncEndpoint, VncProvisioner};
 
-enum VncCommand {
+pub(crate) enum VncCommand {
     Data(Vec<u8>),
     Close,
 }
@@ -25,6 +27,7 @@ pub struct VncManager {
     auto_provision: bool,
     vnc_password: Option<String>,
     provisioner: Arc<Mutex<VncProvisioner>>,
+    virtualization: VirtualizationManager,
 }
 
 impl VncManager {
@@ -33,6 +36,7 @@ impl VncManager {
         default_target: String,
         auto_provision: bool,
         vnc_password: Option<String>,
+        virtualization: VirtualizationManager,
     ) -> Self {
         Self {
             default_target,
@@ -41,10 +45,11 @@ impl VncManager {
             auto_provision,
             vnc_password,
             provisioner: Arc::new(Mutex::new(VncProvisioner::new())),
+            virtualization,
         }
     }
 
-    pub fn open(&mut self, session_id: i64) -> Result<()> {
+    pub fn open(&mut self, session_id: i64, resource_id: Option<String>) -> Result<()> {
         if self.sessions.contains_key(&session_id) {
             return Err(anyhow!("VNC session already exists"));
         }
@@ -57,16 +62,31 @@ impl VncManager {
         let auto_provision = self.auto_provision;
         let vnc_password = self.vnc_password.clone();
         let provisioner = self.provisioner.clone();
+        let virtualization = self.virtualization.clone();
 
         tokio::spawn(async move {
-            let stream = match connect_stream(
-                &target,
-                auto_provision,
-                vnc_password.as_deref(),
-                provisioner,
-            )
-            .await
-            {
+            let connected = match resource_id.as_deref() {
+                Some(resource_id) => {
+                    open_proxmox_vnc(
+                        &virtualization,
+                        resource_id,
+                        session_id,
+                        &mut command_rx,
+                        &outbound,
+                    )
+                    .await
+                }
+                None => {
+                    connect_stream(
+                        &target,
+                        auto_provision,
+                        vnc_password.as_deref(),
+                        provisioner,
+                    )
+                    .await
+                }
+            };
+            let stream = match connected {
                 Ok(stream) => stream,
                 Err(reason) => {
                     let _ = outbound.send(AgentToServer::VncClosed {
@@ -153,6 +173,25 @@ fn bounded_reason(reason: &str) -> String {
     format!("{}...", &reason[..end])
 }
 
+async fn open_proxmox_vnc(
+    virtualization: &VirtualizationManager,
+    resource_id: &str,
+    session_id: i64,
+    command_rx: &mut mpsc::UnboundedReceiver<VncCommand>,
+    outbound: &UnboundedSender<AgentToServer>,
+) -> Result<TcpStream, String> {
+    let endpoint = virtualization.vnc_endpoint(resource_id).await?;
+    let stream = tokio::time::timeout(
+        Duration::from_secs(5),
+        TcpStream::connect(&endpoint.address),
+    )
+    .await
+    .map_err(|_| format!("VNC proxy {}: timed out", endpoint.address))?
+    .map_err(|err| format!("VNC proxy {}: {}", endpoint.address, connect_error(&err)))?;
+    let mut browser = BrowserIo::new(command_rx, outbound, session_id);
+    rfb_proxy::proxy_handshake(stream, endpoint.password.as_deref(), &mut browser).await
+}
+
 fn connect_error(err: &std::io::Error) -> String {
     match err.kind() {
         std::io::ErrorKind::ConnectionRefused => "connection refused".to_owned(),
@@ -233,9 +272,9 @@ mod tests {
         });
 
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let mut manager = VncManager::new(tx, target, false, None);
+        let mut manager = VncManager::new(tx, target, false, None, VirtualizationManager::new());
         let session_id = mangez_core::next_id();
-        manager.open(session_id).expect("open vnc");
+        manager.open(session_id, None).expect("open vnc");
 
         let banner = tokio::time::timeout(Duration::from_secs(5), async {
             loop {

@@ -27,6 +27,8 @@ resources the agent chooses an appropriate program:
   needed);
 - Proxmox LXC: `pct enter <vmid>`.
 
+Proxmox QEMU VMs have no terminal; use VNC instead.
+
 Messages are JSON text frames:
 
 ```json
@@ -53,12 +55,20 @@ under `/novnc/`. It connects to:
 
 ```text
 /api/projects/{project_id}/agents/{agent_id}/vnc
+/api/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/vnc
 ```
 
-The WebSocket carries raw binary RFB frames between the browser and the
-agent's local VNC server. Credentials are collected by the standard noVNC
-dialog when the remote server requests them (macOS Screen Sharing commonly
-needs the host username and password).
+For host machines the WebSocket carries raw binary RFB frames between the
+browser and the agent's local VNC server. Credentials are collected by the
+standard noVNC dialog when the remote server requests them (macOS Screen
+Sharing commonly needs the host username and password).
+
+For Proxmox QEMU VMs the agent creates a temporary Proxmox VNC proxy with
+`pvesh create /nodes/{node}/qemu/{vmid}/vncproxy --websocket 1`, authenticates
+to that proxy with its one-time VNC password over a DES challenge, performs a
+plain no-auth RFB handshake with the browser, and then relays the framebuffer
+stream. Proxmox LXC containers and Docker containers use the terminal console
+instead.
 
 ### macOS notes
 

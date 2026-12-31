@@ -56,6 +56,7 @@ pub struct UserResponse {
     pub display_name: String,
     pub avatar_url: String,
     pub two_factor_enabled: bool,
+    pub is_server_admin: bool,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
@@ -70,6 +71,7 @@ impl UserResponse {
             display_name: user.display_name.clone(),
             avatar_url: versioned_avatar_url(db, "user", user.id).await?,
             two_factor_enabled: user.totp_enabled,
+            is_server_admin: user.is_server_admin,
             created_at: user.created_at,
         })
     }
@@ -127,6 +129,7 @@ pub async fn register(
     let user_id = next_id();
 
     let txn = state.db.begin().await?;
+    let is_first_user = user::Entity::find().one(&txn).await?.is_none();
 
     let base_slug = slugify(project_name, "project");
     let mut slug = base_slug.clone();
@@ -156,6 +159,7 @@ pub async fn register(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        is_server_admin: Set(is_first_user),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
         totp_enabled: Set(false),
@@ -206,6 +210,7 @@ pub async fn register(
             "display_name": display_name,
             "avatar_url": versioned_avatar_url(&state.db, "user", user_id).await?,
             "two_factor_enabled": false,
+            "is_server_admin": is_first_user,
             "created_at": now,
         },
         "project": {

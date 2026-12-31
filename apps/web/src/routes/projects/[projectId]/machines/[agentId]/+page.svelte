@@ -70,7 +70,7 @@
 	const currentUptime = $derived(
 		resource ? (resource.uptime_seconds ?? null) : (agent?.uptime_seconds ?? null)
 	);
-	const resourceConsoleSupported = $derived(
+	const resourceSupportsTerminal = $derived(
 		Boolean(
 			resource &&
 				agent &&
@@ -78,6 +78,12 @@
 					(agent.provider_kind === 'proxmox' && resource.kind === 'lxc'))
 		)
 	);
+	const resourceSupportsVnc = $derived(
+		Boolean(resource && agent && agent.provider_kind === 'proxmox' && resource.kind === 'vm')
+	);
+	const vncAvailable = $derived(!resource || resourceSupportsVnc);
+	const terminalAvailable = $derived(!resource || resourceSupportsTerminal);
+	const resourceConsoleSupported = $derived(vncAvailable || terminalAvailable);
 
 	type InstallMode = 'system' | 'user' | 'transient' | 'transient-root';
 	type InstallTarget = {
@@ -942,7 +948,7 @@
 		<section class="console-panel" aria-label="Machine console">
 			{#if consoleMode === null}
 				<div class="console-idle">
-					{#if !resource}
+					{#if vncAvailable}
 						<button
 							type="button"
 							class="console-launch"
@@ -953,21 +959,23 @@
 							VNC
 						</button>
 					{/if}
-					<button
-						type="button"
-						class="console-launch"
-						disabled={!machineOnline}
-						title={machineOnline
-							? resource
-								? 'Open container console'
-								: 'Open web terminal'
-							: resource
-								? 'Machine is not running'
-								: 'Agent is offline'}
-						onclick={() => (consoleMode = 'terminal')}
-					>
-						Console
-					</button>
+					{#if terminalAvailable}
+						<button
+							type="button"
+							class="console-launch"
+							disabled={!machineOnline}
+							title={machineOnline
+								? resource
+									? 'Open container console'
+									: 'Open web terminal'
+								: resource
+									? 'Machine is not running'
+									: 'Agent is offline'}
+							onclick={() => (consoleMode = 'terminal')}
+						>
+							Console
+						</button>
+					{/if}
 				</div>
 			{:else}
 				<div class="console-embed">
@@ -980,18 +988,19 @@
 					>
 						<X size={14} strokeWidth={2} aria-hidden="true" />
 					</button>
-					{#if resource}
-						{#if agent && resource}
-							<Terminal
-								projectId={projectId}
-								agentId={agent.id}
-								resourceId={resource.resource_id}
-							/>
-						{/if}
-					{:else if consoleMode === 'vnc'}
-						<Vnc projectId={projectId} agentId={agent.id} agentName={agent.name} />
+					{#if consoleMode === 'vnc'}
+						<Vnc
+							projectId={projectId}
+							agentId={agent.id}
+							agentName={agent.name}
+							resourceId={resource?.resource_id ?? ''}
+						/>
 					{:else}
-						<Terminal projectId={projectId} agentId={agent.id} />
+						<Terminal
+							projectId={projectId}
+							agentId={agent.id}
+							resourceId={resource?.resource_id ?? ''}
+						/>
 					{/if}
 				</div>
 			{/if}

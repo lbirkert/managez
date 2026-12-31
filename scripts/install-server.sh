@@ -30,8 +30,8 @@ Usage:
   install-server.sh [options]
 
 Options:
-  --version VERSION       Install a specific release (e.g. 0.1.0 or v0.1.0).
-                          Defaults to the latest GitHub release.
+  --version VERSION       Install a specific release (e.g. 0.1.0, v0.1.0 or
+                          main-nightly). Defaults to the latest GitHub release.
   --archive PATH          Install from a local mangez-server-linux-x86_64.tar.gz
                           bundle instead of downloading from GitHub.
   --public-url URL        Public URL where users and agents reach the server
@@ -201,8 +201,12 @@ if [ -n "$ARCHIVE" ]; then
 	PACKAGE_ARCHIVE="$ARCHIVE"
 else
 	if [ -n "$VERSION" ]; then
-		VERSION="${VERSION#v}"
-		URL="${RELEASE_BASE_URL%/}/v${VERSION}/${ASSET_NAME}"
+		case "$VERSION" in
+		main-nightly) RELEASE_TAG="main-nightly" ;;
+		v*) RELEASE_TAG="$VERSION" ;;
+		*) RELEASE_TAG="v$VERSION" ;;
+		esac
+		URL="${RELEASE_BASE_URL%/}/${RELEASE_TAG}/${ASSET_NAME}"
 	else
 		URL="${RELEASE_BASE_URL%/}/latest/download/${ASSET_NAME}"
 	fi
@@ -423,6 +427,62 @@ chown -R root:root "$PREFIX"
 chown root:mangez "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
+UPDATE_HELPER="/usr/local/lib/mangez-update"
+SUDOERS_FILE="/etc/sudoers.d/mangez-update"
+log "Installing web update helper $UPDATE_HELPER"
+mkdir -p "$(dirname "$UPDATE_HELPER")"
+cat > "$UPDATE_HELPER" <<EOF
+#!/bin/sh
+# Triggered by the mangez server (as root via sudo) to update itself.
+set -eu
+TAG="\${1:?usage: mangez-update TAG}"
+case "\$TAG" in
+main-nightly) ;;
+v*)
+	case "\$TAG" in
+	v|*[!0-9A-Za-z._+-]*) echo "invalid update tag: \$TAG" >&2; exit 2 ;;
+	esac
+	;;
+*) echo "invalid update tag: \$TAG" >&2; exit 2 ;;
+esac
+HELPER="$UPDATE_HELPER"
+PREFIX="$PREFIX"
+CONFIG_DIR="$CONFIG_DIR"
+RELEASE_BASE_URL="${RELEASE_BASE_URL%/}"
+if [ "\${2:-}" != "--apply" ]; then
+	if ! command -v systemd-run >/dev/null 2>&1; then
+		echo "systemd-run is required for self-updates" >&2
+		exit 1
+	fi
+	exec systemd-run --quiet --collect --unit "mangez-update-\$(date +%s)" /bin/sh "\$HELPER" "\$TAG" --apply
+fi
+WORK_DIR=\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-update.XXXXXX")
+cleanup() { rm -rf "\$WORK_DIR"; }
+trap cleanup EXIT INT TERM
+SCRIPT="\$WORK_DIR/install-server.sh"
+URL="\$RELEASE_BASE_URL/\$TAG/install-server.sh"
+echo "==> Downloading \$URL"
+if command -v curl >/dev/null 2>&1; then
+	curl -fsSL "\$URL" -o "\$SCRIPT"
+elif command -v wget >/dev/null 2>&1; then
+	wget -qO "\$SCRIPT" "\$URL"
+else
+	echo "curl or wget is required" >&2
+	exit 1
+fi
+sh "\$SCRIPT" --update --version "\$TAG" --prefix "\$PREFIX" --config-dir "\$CONFIG_DIR"
+EOF
+chmod 0755 "$UPDATE_HELPER"
+mkdir -p /etc/sudoers.d
+cat > "$SUDOERS_FILE" <<EOF
+mangez ALL=(root) NOPASSWD: $UPDATE_HELPER main-nightly
+mangez ALL=(root) NOPASSWD: $UPDATE_HELPER v*
+EOF
+chmod 0440 "$SUDOERS_FILE"
+if command -v visudo >/dev/null 2>&1; then
+	visudo -cf "$SUDOERS_FILE" >/dev/null || die "invalid sudoers rule in $SUDOERS_FILE"
+fi
+
 log "Installing systemd unit $UNIT_FILE"
 cat > "$UNIT_FILE" <<EOF
 [Unit]
@@ -439,7 +499,6 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$PREFIX/mangez-server
 Restart=always
 RestartSec=5
-NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true

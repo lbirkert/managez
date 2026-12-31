@@ -240,6 +240,9 @@ pub enum ServerToAgent {
     },
     VncOpen {
         session_id: Snowflake,
+        /// When set, open a console inside a virtualization resource instead of the host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource_id: Option<String>,
     },
     /// Base64-encoded RFB bytes from the browser to write to the VNC socket.
     VncInput {

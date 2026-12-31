@@ -64,7 +64,7 @@ fn collect_sysinfo_disks() -> Vec<StorageDevice> {
     let mut devices = Vec::new();
     for disk in &disks {
         let file_system = disk.file_system().to_string_lossy().to_string();
-        if crate::metrics::is_internal_apfs_mount(disk.mount_point(), &file_system) {
+        if crate::metrics::should_skip_disk(disk.mount_point(), &file_system) {
             continue;
         }
         let name = disk.name().to_string_lossy().to_string();

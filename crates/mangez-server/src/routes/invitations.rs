@@ -188,6 +188,7 @@ pub async fn register_with_invitation(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        is_server_admin: Set(false),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
         totp_enabled: Set(false),

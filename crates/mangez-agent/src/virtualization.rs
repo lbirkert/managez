@@ -23,6 +23,12 @@ pub struct VirtualizationManager {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// Local VNC endpoint created from a Proxmox `vncproxy` call.
+pub struct VncProxyEndpoint {
+    pub address: String,
+    pub password: Option<String>,
+}
+
 struct Inner {
     provider: Option<DetectedProvider>,
     resources: HashMap<String, VirtualResource>,
@@ -141,6 +147,73 @@ impl VirtualizationManager {
                     env: Vec::new(),
                 })
             }
+        }
+    }
+
+    /// Opens a Proxmox VNC proxy for a QEMU VM and returns its local address
+    /// (with the password the proxy expects).
+    pub async fn vnc_endpoint(&self, resource_id: &str) -> Result<VncProxyEndpoint, String> {
+        let mut inner = self.inner.lock().await;
+        let provider = ensure_provider(&mut inner)
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        if !inner.resources.contains_key(resource_id) {
+            if let Ok(snapshot) = collect_snapshot(&provider).await {
+                inner.resources = snapshot
+                    .resources
+                    .iter()
+                    .cloned()
+                    .map(|resource| (resource.id.clone(), resource))
+                    .collect();
+            }
+        }
+        let resource = inner
+            .resources
+            .get(resource_id)
+            .cloned()
+            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        match provider {
+            DetectedProvider::Proxmox => {
+                if resource.kind != "vm" {
+                    return Err("VNC is only available for Proxmox VMs".to_owned());
+                }
+                let (resource_type, vmid) = parse_proxmox_resource(&resource)?;
+                if resource_type != "qemu" {
+                    return Err("VNC is only available for Proxmox QEMU VMs".to_owned());
+                }
+                let node = resource
+                    .node
+                    .as_deref()
+                    .ok_or_else(|| "Proxmox resource is missing its node".to_owned())?;
+                let path = format!("/nodes/{node}/qemu/{vmid}/vncproxy");
+                let value = run_proxmox_command(&[
+                    "create",
+                    &path,
+                    "--websocket",
+                    "1",
+                    "--output-format",
+                    "json",
+                ])
+                .await?;
+                let port = value["port"]
+                    .as_u64()
+                    .map(|port| port as u16)
+                    .or_else(|| {
+                        value["port"]
+                            .as_str()
+                            .and_then(|port| port.parse::<u16>().ok())
+                    })
+                    .ok_or_else(|| "Proxmox vncproxy response did not include a port".to_owned())?;
+                let password = value["password"]
+                    .as_str()
+                    .filter(|password| !password.is_empty())
+                    .map(str::to_owned);
+                Ok(VncProxyEndpoint {
+                    address: format!("127.0.0.1:{port}"),
+                    password,
+                })
+            }
+            DetectedProvider::Docker(_) => Err("VNC is only available for Proxmox VMs".to_owned()),
         }
     }
 

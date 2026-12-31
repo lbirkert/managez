@@ -11,6 +11,7 @@ pub struct Model {
     pub password_hash: Option<String>,
     pub display_name: String,
     pub is_active: bool,
+    pub is_server_admin: bool,
     #[serde(skip_serializing)]
     pub totp_secret: Option<String>,
     #[serde(skip_serializing)]

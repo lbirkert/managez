@@ -1714,6 +1714,82 @@ paths:
               schema:
                 type: string
                 format: binary
+  /server/update:
+    get:
+      tags: [Server]
+      summary: Check available server updates (server admin only)
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Current build version and available stable/nightly releases
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current_version:
+                    type: string
+                  current_commit:
+                    type: string
+                    nullable: true
+                  can_update:
+                    type: boolean
+                  helper_path:
+                    type: string
+                  stable:
+                    type: object
+                    nullable: true
+                    additionalProperties: true
+                  nightly:
+                    type: object
+                    nullable: true
+                    additionalProperties: true
+                  check_error:
+                    type: string
+                    nullable: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Server]
+      summary: Trigger a server update via the installed update helper (server admin only)
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tag]
+              properties:
+                tag:
+                  type: string
+                  example: main-nightly
+      responses:
+        '202':
+          description: Update scheduled; the server will restart
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  tag:
+                    type: string
+                  version:
+                    type: string
+                  message:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     cookieAuth:
@@ -1885,6 +1961,8 @@ components:
         avatar_url:
           type: string
         two_factor_enabled:
+          type: boolean
+        is_server_admin:
           type: boolean
         created_at:
           type: string

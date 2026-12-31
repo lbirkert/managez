@@ -7,6 +7,7 @@ pub mod health;
 pub mod invitations;
 pub mod projects;
 pub mod providers;
+pub mod server_update;
 pub mod util;
 
 use axum::Router;
@@ -21,6 +22,10 @@ use crate::state::AppState;
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::health))
+        .route(
+            "/server/update",
+            get(server_update::get_server_update).post(server_update::trigger_server_update),
+        )
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/login/2fa", post(auth_security::login_totp))
@@ -173,6 +178,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/terminal",
             get(agents::connect_resource_terminal),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/vnc",
+            get(agents::connect_resource_vnc),
         )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))

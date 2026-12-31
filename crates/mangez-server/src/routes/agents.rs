@@ -1161,6 +1161,40 @@ pub async fn connect_vnc(
     Path((project_id, agent_id)): Path<(i64, i64)>,
     ws: WebSocketUpgrade,
 ) -> ApiResult<Response> {
+    connect_vnc_inner(state, auth_session, project_id, agent_id, None, ws).await
+}
+
+pub async fn connect_resource_vnc(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    connect_vnc_inner(
+        state,
+        auth_session,
+        project_id,
+        agent_id,
+        Some(resource.resource_id),
+        ws,
+    )
+    .await
+}
+
+async fn connect_vnc_inner(
+    state: AppState,
+    auth_session: AuthSession,
+    project_id: i64,
+    agent_id: i64,
+    resource_id: Option<String>,
+    ws: WebSocketUpgrade,
+) -> ApiResult<Response> {
     require_permission(
         &state.db,
         project_id,
@@ -1180,10 +1214,15 @@ pub async fn connect_vnc(
         return Err(ApiError::Conflict("agent is offline".to_owned()));
     }
 
-    Ok(ws.on_upgrade(move |socket| handle_vnc_socket(state, agent_id, socket)))
+    Ok(ws.on_upgrade(move |socket| handle_vnc_socket(state, agent_id, resource_id, socket)))
 }
 
-async fn handle_vnc_socket(state: AppState, agent_id: i64, socket: WebSocket) {
+async fn handle_vnc_socket(
+    state: AppState,
+    agent_id: i64,
+    resource_id: Option<String>,
+    socket: WebSocket,
+) {
     let (mut sink, mut stream) = socket.split();
 
     let Some(connection_id) = state.agent_hub.connection_id(&agent_id).await else {
@@ -1198,7 +1237,10 @@ async fn handle_vnc_socket(state: AppState, agent_id: i64, socket: WebSocket) {
         .register(session_id, agent_id, connection_id, event_tx)
         .await;
 
-    let open = ServerToAgent::VncOpen { session_id };
+    let open = ServerToAgent::VncOpen {
+        session_id,
+        resource_id,
+    };
     if !state
         .agent_hub
         .send_on_connection(&agent_id, connection_id, &open)
