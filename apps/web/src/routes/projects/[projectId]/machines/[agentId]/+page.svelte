@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { Pencil } from '@lucide/svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
@@ -46,8 +47,11 @@
 	let actionMessage = $state('');
 	let actionError = $state('');
 	let removeBusy = $state(false);
-	let terminalOpen = $state(false);
-	let vncOpen = $state(false);
+	let consoleMode = $state<'vnc' | 'terminal' | null>(null);
+	let editingName = $state(false);
+	let nameDraft = $state('');
+	let renameBusy = $state(false);
+	let renameError = $state('');
 	let metricsTimer: ReturnType<typeof setInterval> | undefined;
 	let loadedKey = '';
 
@@ -76,6 +80,9 @@
 		metricsError = '';
 		actionMessage = '';
 		actionError = '';
+		editingName = false;
+		renameError = '';
+		consoleMode = null;
 		if (projectState.loadedProjectId !== projectId) {
 			void loadAgents(projectId);
 		}
@@ -139,6 +146,41 @@
 		}
 	}
 
+	function startRename() {
+		if (!agent) return;
+		nameDraft = agent.name;
+		renameError = '';
+		editingName = true;
+	}
+
+	async function renameAgent(event: SubmitEvent) {
+		event.preventDefault();
+		if (!agent || !projectId || !agentId) return;
+		const nextName = nameDraft.trim();
+		if (!nextName) {
+			renameError = 'Machine name cannot be empty.';
+			return;
+		}
+		renameBusy = true;
+		renameError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/${agentId}`, {
+				method: 'PATCH',
+				body: JSON.stringify({ name: nextName })
+			});
+			if (!res.ok) {
+				renameError = await responseError(res, 'Could not rename machine');
+				return;
+			}
+			await loadAgents(projectId, true);
+			editingName = false;
+		} catch {
+			renameError = 'API unreachable';
+		} finally {
+			renameBusy = false;
+		}
+	}
+
 	async function removeAgent() {
 		if (!agent) return;
 		if (!window.confirm(`Remove machine "${agent.name}" from mangez?`)) return;
@@ -179,8 +221,50 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
-			<div>
-				<h2>{agent.name}</h2>
+			<div class="machine-ident">
+				{#if editingName}
+					<form class="machine-rename-form" onsubmit={renameAgent}>
+						<input
+							type="text"
+							maxlength="100"
+							aria-label="Machine name"
+							bind:value={nameDraft}
+							required
+						/>
+						<button type="submit" class="small-btn" disabled={renameBusy}>
+							{renameBusy ? 'Saving…' : 'Save'}
+						</button>
+						<button
+							type="button"
+							class="secondary small-btn"
+							disabled={renameBusy}
+							onclick={() => {
+								editingName = false;
+								renameError = '';
+							}}
+						>
+							Cancel
+						</button>
+					</form>
+				{:else}
+					<div class="machine-name-line">
+						<h2>{agent.name}</h2>
+						{#if canManageAgents}
+							<button
+								type="button"
+								class="secondary small-btn machine-rename-btn"
+								title="Rename machine"
+								aria-label="Rename machine"
+								onclick={startRename}
+							>
+								<Pencil size={14} />
+							</button>
+						{/if}
+					</div>
+				{/if}
+				{#if renameError}
+					<p class="error small">{renameError}</p>
+				{/if}
 				<p class="muted small">
 					{agent.hostname} · {agent.os}/{agent.arch}
 					{#if agent.agent_version}· v{agent.agent_version}{/if}
@@ -203,24 +287,6 @@
 	{/if}
 
 	<div class="machine-toolbar">
-		{#if canOpenConsole}
-			<button
-				class="secondary"
-				disabled={!agent.online}
-				title={agent.online ? 'Open web terminal' : 'Agent is offline'}
-				onclick={() => (terminalOpen = true)}
-			>
-				Open console
-			</button>
-			<button
-				class="secondary"
-				disabled={!agent.online}
-				title={agent.online ? 'Open VNC console' : 'Agent is offline'}
-				onclick={() => (vncOpen = true)}
-			>
-				Open VNC
-			</button>
-		{/if}
 		{#if canControl}
 			<button
 				class="secondary"
@@ -245,6 +311,69 @@
 			</button>
 		{/if}
 	</div>
+
+	{#if canOpenConsole}
+		<section class="console-panel" aria-label="Machine console">
+			{#if consoleMode === null}
+				<div class="console-idle">
+					<button
+						type="button"
+						class="console-launch"
+						disabled={!agent.online}
+						title={agent.online ? 'Open VNC console' : 'Agent is offline'}
+						onclick={() => (consoleMode = 'vnc')}
+					>
+						VNC
+					</button>
+					<button
+						type="button"
+						class="console-launch"
+						disabled={!agent.online}
+						title={agent.online ? 'Open web terminal' : 'Agent is offline'}
+						onclick={() => (consoleMode = 'terminal')}
+					>
+						Console
+					</button>
+				</div>
+			{:else}
+				<div class="console-bar">
+					<div class="console-tabs" role="group" aria-label="Console mode">
+						<button
+							type="button"
+							class={consoleMode === 'vnc' ? 'active' : ''}
+							aria-pressed={consoleMode === 'vnc'}
+							onclick={() => (consoleMode = 'vnc')}
+						>
+							VNC
+						</button>
+						<button
+							type="button"
+							class={consoleMode === 'terminal' ? 'active' : ''}
+							aria-pressed={consoleMode === 'terminal'}
+							onclick={() => (consoleMode = 'terminal')}
+						>
+							Console
+						</button>
+					</div>
+					<button
+						type="button"
+						class="console-close"
+						aria-label="Close console"
+						onclick={() => (consoleMode = null)}
+					>
+						Close
+					</button>
+				</div>
+				<div class="console-embed">
+					{#if consoleMode === 'vnc'}
+						<Vnc projectId={projectId} agentId={agent.id} agentName={agent.name} />
+					{:else}
+						<Terminal projectId={projectId} agentId={agent.id} />
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{/if}
 
 	<div class="overview-grid" aria-label="Current machine metrics">
 		<div class="stat-card">
@@ -349,22 +478,4 @@
 			</div>
 		</div>
 	</div>
-{/if}
-
-{#if agent && terminalOpen}
-	<Terminal
-		projectId={projectId}
-		agentId={agent.id}
-		agentName={agent.name}
-		onclose={() => (terminalOpen = false)}
-	/>
-{/if}
-
-{#if agent && vncOpen}
-	<Vnc
-		projectId={projectId}
-		agentId={agent.id}
-		agentName={agent.name}
-		onclose={() => (vncOpen = false)}
-	/>
 {/if}

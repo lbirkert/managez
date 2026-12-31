@@ -91,7 +91,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/projects/{project_id}/agents/{agent_id}",
-            delete(agents::delete_agent),
+            patch(agents::rename_agent).delete(agents::delete_agent),
         )
         .route(
             "/projects/{project_id}/agents/{agent_id}/terminal",

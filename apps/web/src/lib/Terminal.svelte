@@ -6,11 +6,9 @@
 	type Props = {
 		projectId: string;
 		agentId: string;
-		agentName: string;
-		onclose: () => void;
 	};
 
-	let { projectId, agentId, agentName, onclose }: Props = $props();
+	let { projectId, agentId }: Props = $props();
 
 	let container: HTMLDivElement;
 	let status = $state('connecting');
@@ -31,12 +29,12 @@
 		return url.toString();
 	}
 
-	function handleWindowResize() {
+	function fitTerminal() {
 		if (!fitAddon) return;
 		try {
 			fitAddon.fit();
 		} catch {
-			// ignore transient layout errors while the modal is closing
+			// ignore transient layout errors while the panel is resizing
 		}
 	}
 
@@ -78,7 +76,7 @@
 
 				ws.onopen = () => {
 					status = 'connected';
-					handleWindowResize();
+					window.setTimeout(fitTerminal, 0);
 					term?.focus();
 				};
 
@@ -109,6 +107,7 @@
 				};
 
 				ws.onerror = () => {
+					status = 'error';
 					if (!error) error = 'Terminal connection failed';
 				};
 
@@ -129,9 +128,9 @@
 					}
 				});
 
-				resizeObserver = new ResizeObserver(() => handleWindowResize());
+				resizeObserver = new ResizeObserver(() => fitTerminal());
 				resizeObserver.observe(container);
-				window.addEventListener('resize', handleWindowResize);
+				window.addEventListener('resize', fitTerminal);
 			} catch (err) {
 				error = err instanceof Error ? err.message : 'Failed to initialize terminal';
 				status = 'error';
@@ -142,7 +141,7 @@
 	onDestroy(() => {
 		disposed = true;
 		resizeObserver?.disconnect();
-		window.removeEventListener('resize', handleWindowResize);
+		window.removeEventListener('resize', fitTerminal);
 		if (socket) {
 			if (socket.readyState === WebSocket.OPEN) {
 				socket.send(JSON.stringify({ type: 'close' }));
@@ -153,20 +152,11 @@
 	});
 </script>
 
-<div class="modal-overlay" role="dialog" aria-modal="true" aria-label={`Terminal for ${agentName}`}>
-	<div class="modal">
-		<header class="modal-header">
-			<div class="modal-title">
-				<strong>{agentName}</strong>
-				<span class="muted small">terminal · {status}</span>
-			</div>
-			<div class="inline-actions">
-				{#if error}
-					<span class="error small">{error}</span>
-				{/if}
-				<button class="btn btn-secondary btn-sm" onclick={onclose}>Close</button>
-			</div>
-		</header>
-		<div class="modal-body" bind:this={container}></div>
-	</div>
+<div class="terminal-embed" aria-label="Web terminal">
+	<div class="terminal-container" bind:this={container}></div>
+	{#if error}
+		<span class="terminal-error">{error}</span>
+	{:else if status === 'closed'}
+		<span class="terminal-error">Terminal session closed</span>
+	{/if}
 </div>

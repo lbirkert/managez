@@ -597,6 +597,13 @@ textarea:disabled {
 	background: var(--border-strong);
 }
 
+.segment-divider {
+	align-self: stretch;
+	width: 2px;
+	margin: 0 2px;
+	background: var(--border-strong);
+}
+
 .segment {
 	min-height: 28px;
 	padding: 0.35rem 0.65rem;

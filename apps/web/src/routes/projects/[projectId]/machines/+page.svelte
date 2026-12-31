@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
-	import Terminal from '#lib/Terminal.svelte';
-	import Vnc from '#lib/Vnc.svelte';
 	import {
 		api,
 		apiBase,
@@ -13,8 +11,7 @@
 		projectState,
 		responseError,
 		session,
-		usagePercent,
-		type Agent
+		usagePercent
 	} from '#lib/state.svelte.js';
 
 	type InstallMode = 'system' | 'user' | 'transient' | 'transient-root';
@@ -30,7 +27,6 @@
 	type IssuedToken = {
 		id: string;
 		token: string;
-		name: string | null;
 		expires_at: string;
 		created_at?: string;
 		install_command: string | null;
@@ -42,9 +38,6 @@
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
 	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
-	const canOpenConsole = $derived(
-		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
-	);
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
@@ -69,7 +62,6 @@
 		onlineAgents.reduce((sum, agent) => sum + (agent.disk_total_bytes ?? 0), 0)
 	);
 
-	let enrollName = $state('');
 	let enrollMinutes = $state(60);
 	let tokenBusy = $state(false);
 	let issuedToken = $state<IssuedToken | null>(null);
@@ -81,9 +73,6 @@
 	let selectedInstallMode = $state<InstallMode>('system');
 	let tokenError = $state('');
 	let copyStatus = $state('');
-	let deleteError = $state('');
-	let terminalAgent = $state<Agent | null>(null);
-	let vncAgent = $state<Agent | null>(null);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 	let pendingProjectId = '';
 
@@ -107,16 +96,12 @@
 		const base = installBase;
 		if (activeInstallTarget.target === 'windows') {
 			const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-			let command = `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/install.ps1`)}))) -Token ${psQuote(issuedToken.token)} -Mode ${psQuote(selectedInstallMode)}`;
-			if (issuedToken.name) command += ` -Name ${psQuote(issuedToken.name)}`;
-			return command + '"';
+			return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/install.ps1`)}))) -Token ${psQuote(issuedToken.token)} -Mode ${psQuote(selectedInstallMode)}"`;
 		}
 		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 		const runner =
 			selectedInstallMode === 'system' || selectedInstallMode === 'transient-root' ? 'sudo sh' : 'sh';
-		let command = `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --token ${quote(issuedToken.token)} --mode ${selectedInstallMode}`;
-		if (issuedToken.name) command += ` --name ${quote(issuedToken.name)}`;
-		return command;
+		return `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --token ${quote(issuedToken.token)} --mode ${selectedInstallMode}`;
 	});
 	const uninstallCommand = $derived.by(() => {
 		const base = installBase;
@@ -197,10 +182,7 @@
 		try {
 			const res = await api(`/api/projects/${projectId}/agents/enrollment-tokens`, {
 				method: 'POST',
-				body: JSON.stringify({
-					name: enrollName.trim() || undefined,
-					expires_in_minutes: enrollMinutes
-				})
+				body: JSON.stringify({ expires_in_minutes: enrollMinutes })
 			});
 			if (!res.ok) {
 				tokenError = await responseError(res, 'Request failed');
@@ -210,7 +192,6 @@
 			const targets = issuedToken.install_commands ?? [];
 			selectedInstallTarget = targets[0]?.target ?? '';
 			selectedInstallMode = 'system';
-			enrollName = '';
 			await loadPendingTokens();
 		} catch {
 			tokenError = 'API unreachable';
@@ -227,8 +208,7 @@
 	}
 
 	async function deletePendingToken(token: IssuedToken) {
-		const label = token.name || 'unnamed machine';
-		if (!window.confirm(`Remove pending add link for ${label}?`)) return;
+		if (!window.confirm('Remove this pending add link?')) return;
 		pendingBusyId = token.id;
 		pendingError = '';
 		try {
@@ -246,23 +226,6 @@
 			pendingError = 'API unreachable';
 		} finally {
 			pendingBusyId = null;
-		}
-	}
-
-	async function deleteAgent(agent: Agent) {
-		if (!window.confirm(`Remove machine "${agent.name}" from mangez?`)) return;
-		deleteError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/agents/${agent.id}`, {
-				method: 'DELETE'
-			});
-			if (!res.ok && res.status !== 204) {
-				deleteError = await responseError(res, 'Delete failed');
-				return;
-			}
-			await loadAgents(projectId, true);
-		} catch {
-			deleteError = 'API unreachable';
 		}
 	}
 
@@ -323,9 +286,6 @@
 	{#if projectState.error}
 		<p class="error">{projectState.error}</p>
 	{/if}
-	{#if deleteError}
-		<p class="error">{deleteError}</p>
-	{/if}
 
 	{#if agents.length === 0 && !projectState.loading}
 		<div class="card empty">
@@ -338,14 +298,10 @@
 	{:else}
 		<div class="agents-list">
 			{#each agents as agent (agent.id)}
-				<article class={`agent-row ${agent.online ? 'online' : 'offline'}`}>
+				<a class={`agent-row ${agent.online ? 'online' : 'offline'}`} href={`/projects/${projectId}/machines/${agent.id}`}>
 					<div class="agent-row-main">
 						<div class="agent-row-title">
-							<h3>
-								<a class="agent-link" href={`/projects/${projectId}/machines/${agent.id}`}>
-									{agent.name}
-								</a>
-							</h3>
+							<h3>{agent.name}</h3>
 							<span class="badge-line">
 								<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 									{agent.online ? 'online' : 'offline'}
@@ -414,36 +370,7 @@
 							</div>
 						</div>
 					</div>
-
-					<div class="agent-actions">
-						<a class="btn small-btn" href={`/projects/${projectId}/machines/${agent.id}`}>
-							Open
-						</a>
-						{#if canOpenConsole}
-							<button
-								class="secondary small-btn"
-								disabled={!agent.online}
-								title={agent.online ? 'Open web terminal' : 'Agent is offline'}
-								onclick={() => (terminalAgent = agent)}
-							>
-								Terminal
-							</button>
-							<button
-								class="secondary small-btn"
-								disabled={!agent.online}
-								title={agent.online ? 'Open VNC console' : 'Agent is offline'}
-								onclick={() => (vncAgent = agent)}
-							>
-								VNC
-							</button>
-						{/if}
-						{#if canManageAgents}
-							<button class="danger small-btn" onclick={() => deleteAgent(agent)}>
-								Remove
-							</button>
-						{/if}
-					</div>
-				</article>
+				</a>
 			{/each}
 		</div>
 	{/if}
@@ -457,15 +384,6 @@
 			</p>
 			<form class="enroll-form" onsubmit={createEnrollmentToken}>
 				<div class="form-row">
-					<label>
-						Machine name (optional)
-						<input
-							type="text"
-							maxlength="100"
-							placeholder="e.g. web-1"
-							bind:value={enrollName}
-						/>
-					</label>
 					<label>
 						Token expires in
 						<select bind:value={enrollMinutes}>
@@ -503,7 +421,7 @@
 						{#each pendingTokens as token (token.id)}
 							<div class="pending-row">
 								<div class="pending-main">
-									<strong>{token.name || 'Unnamed machine'}</strong>
+									<strong>Enrollment link</strong>
 									<span class="muted small">
 										Expires {formatRelative(token.expires_at)} · {token.token}
 									</span>
@@ -546,40 +464,30 @@
 						</p>
 					{/if}
 					{#if installTargets.length > 0}
-						<div class="target-picker">
-							<span class="target-picker-label">Target machine</span>
-							<div class="segmented" role="group" aria-label="Target machine">
-								{#each installTargets as target (target.target)}
-									<button
-										type="button"
-										class={`segment${selectedInstallTarget === target.target ? ' active' : ''}`}
-										aria-pressed={selectedInstallTarget === target.target}
-										title={`Install on ${target.label}`}
-										onclick={() => (selectedInstallTarget = target.target)}
-									>
-										{target.label}
-									</button>
-								{/each}
-							</div>
-						</div>
-						<div class="target-picker">
-							<span class="target-picker-label">Run mode</span>
-							<div class="segmented" role="group" aria-label="Run mode">
-								{#each installModes as installMode (installMode.value)}
-									<button
-										type="button"
-										class={`segment${selectedInstallMode === installMode.value ? ' active' : ''}`}
-										aria-pressed={selectedInstallMode === installMode.value}
-										title={installMode.hint}
-										onclick={() => (selectedInstallMode = installMode.value)}
-									>
-										{installMode.label}
-									</button>
-								{/each}
-							</div>
-							<p class="muted small target-picker-hint">
-								{installModes.find((item) => item.value === selectedInstallMode)?.hint}
-							</p>
+						<div class="segmented install-options" role="group" aria-label="Install target and run mode">
+							{#each installTargets as target (target.target)}
+								<button
+									type="button"
+									class={`segment${selectedInstallTarget === target.target ? ' active' : ''}`}
+									aria-pressed={selectedInstallTarget === target.target}
+									title={`Install on ${target.label}`}
+									onclick={() => (selectedInstallTarget = target.target)}
+								>
+									{target.label}
+								</button>
+							{/each}
+							<span class="segment-divider" aria-hidden="true"></span>
+							{#each installModes as installMode (installMode.value)}
+								<button
+									type="button"
+									class={`segment${selectedInstallMode === installMode.value ? ' active' : ''}`}
+									aria-pressed={selectedInstallMode === installMode.value}
+									title={installMode.hint}
+									onclick={() => (selectedInstallMode = installMode.value)}
+								>
+									{installMode.label}
+								</button>
+							{/each}
 						</div>
 					{/if}
 					<pre class="command">{installCommand}</pre>
@@ -616,22 +524,4 @@
 			Your role can view machines but does not have permission to enroll or remove them.
 		</p>
 	{/if}
-{/if}
-
-{#if terminalAgent}
-	<Terminal
-		projectId={projectId}
-		agentId={terminalAgent.id}
-		agentName={terminalAgent.name}
-		onclose={() => (terminalAgent = null)}
-	/>
-{/if}
-
-{#if vncAgent}
-	<Vnc
-		projectId={projectId}
-		agentId={vncAgent.id}
-		agentName={vncAgent.name}
-		onclose={() => (vncAgent = null)}
-	/>
 {/if}

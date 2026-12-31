@@ -67,26 +67,17 @@ fn powershell_single_quote(value: &str) -> String {
 fn build_install_command(
     public_url: Option<&str>,
     token: &str,
-    name: Option<&str>,
     target: &str,
     mode: &str,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
-    let mut command = if target == "windows" {
+    let command = if target == "windows" {
         let qbase = powershell_single_quote(base);
         let qtoken = powershell_single_quote(token);
         let qmode = powershell_single_quote(mode);
-        let mut command = format!(
+        format!(
             "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -Token {qtoken} -Mode {qmode}\""
-        );
-        if let Some(name) = name {
-            // Insert before the closing quote of -Command.
-            let suffix = format!(" -Name {}", powershell_single_quote(name));
-            command.truncate(command.len() - 1);
-            command.push_str(&suffix);
-            command.push('"');
-        }
-        command
+        )
     } else {
         let qbase = shell_single_quote(base);
         let qtoken = shell_single_quote(token);
@@ -95,15 +86,11 @@ fn build_install_command(
         } else {
             "sh"
         };
-        let mut command = format!(
+        format!(
             "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --token {qtoken} --mode {mode}"
-        );
-        if let Some(name) = name {
-            command.push_str(&format!(" --name {}", shell_single_quote(name)));
-        }
-        command
+        )
     };
-    Some(std::mem::take(&mut command))
+    Some(command)
 }
 
 /// Target families shown in the UI. The installer detects the concrete OS and
@@ -130,18 +117,14 @@ fn install_target_entries() -> Vec<(&'static str, &'static str, bool)> {
         .collect()
 }
 
-fn enrollment_install_commands(
-    public_url: Option<&str>,
-    token: &str,
-    name: Option<&str>,
-) -> Vec<Value> {
+fn enrollment_install_commands(public_url: Option<&str>, token: &str) -> Vec<Value> {
     install_target_entries()
         .iter()
         .map(|(target, label, available)| {
             let commands = serde_json::Map::from_iter(INSTALL_MODES.iter().map(|mode| {
                 (
                     (*mode).to_owned(),
-                    json!(build_install_command(public_url, token, name, target, mode)),
+                    json!(build_install_command(public_url, token, target, mode)),
                 )
             }));
             json!({
@@ -159,13 +142,11 @@ fn enrollment_token_json(
     public_url: Option<&str>,
 ) -> Value {
     let token = record.token.as_deref().unwrap_or("");
-    let install_commands = enrollment_install_commands(public_url, token, record.name.as_deref());
-    let install_command =
-        build_install_command(public_url, token, record.name.as_deref(), "unix", "system");
+    let install_commands = enrollment_install_commands(public_url, token);
+    let install_command = build_install_command(public_url, token, "unix", "system");
     json!({
         "id": record.id.to_string(),
         "token": token,
-        "name": record.name,
         "expires_at": record.expires_at,
         "created_at": record.created_at,
         "install_command": install_command,
@@ -253,8 +234,6 @@ pub async fn list_agents(
 #[derive(Debug, Deserialize)]
 pub struct CreateEnrollmentTokenRequest {
     #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
     pub expires_in_minutes: Option<i64>,
 }
 
@@ -273,18 +252,6 @@ pub async fn create_enrollment_token(
     )
     .await?;
 
-    let name = match payload.name.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.len() > 100 {
-                return Err(ApiError::Validation(
-                    "agent name must be between 1 and 100 characters".to_owned(),
-                ));
-            }
-            Some(sanitize_field(trimmed, "agent", 100))
-        }
-        None => None,
-    };
     let minutes = payload.expires_in_minutes.unwrap_or(60);
     if !(1..=24 * 60).contains(&minutes) {
         return Err(ApiError::Validation(
@@ -299,7 +266,7 @@ pub async fn create_enrollment_token(
     let record = agent_enrollment_token::ActiveModel {
         id: Set(next_id()),
         project_id: Set(project_id),
-        name: Set(name.clone()),
+        name: Set(None),
         token_hash: Set(hash_opaque_token(&token)),
         token: Set(Some(token.clone())),
         created_by: Set(Some(auth_session.user.id)),
@@ -316,7 +283,7 @@ pub async fn create_enrollment_token(
         Some(auth_session.user.id),
         "agent.enrollment_token.create",
         Some(record.id.to_string()),
-        json!({ "name": name, "expires_at": expires_at }),
+        json!({ "expires_at": expires_at }),
     )
     .await;
 
@@ -389,11 +356,78 @@ pub async fn delete_enrollment_token(
         Some(auth_session.user.id),
         "agent.enrollment_token.delete",
         Some(record.id.to_string()),
-        json!({ "name": record.name }),
+        json!({}),
     )
     .await;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameAgentRequest {
+    pub name: String,
+}
+
+pub async fn rename_agent(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<RenameAgentRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::AgentsManage,
+    )
+    .await?;
+
+    let payload_name = payload.name.trim();
+    if payload_name.is_empty() || payload_name.chars().count() > 100 {
+        return Err(ApiError::Validation(
+            "machine name must be between 1 and 100 characters".to_owned(),
+        ));
+    }
+    let new_name = sanitize_field(payload_name, "agent", 100);
+
+    let current = agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let conflict = agent::Entity::find()
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .filter(agent::Column::Name.eq(&new_name))
+        .filter(agent::Column::Id.ne(agent_id))
+        .one(&state.db)
+        .await?;
+    if conflict.is_some() {
+        return Err(ApiError::Conflict(
+            "a machine with this name already exists".to_owned(),
+        ));
+    }
+
+    let mut active: agent::ActiveModel = current.into();
+    active.name = Set(new_name.clone());
+    active.updated_at = Set(Utc::now().fixed_offset());
+    active.update(&state.db).await?;
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "agent.rename",
+        Some(agent_id.to_string()),
+        json!({ "name": new_name }),
+    )
+    .await;
+
+    Ok(Json(json!({
+        "id": agent_id.to_string(),
+        "name": new_name,
+    })))
 }
 
 pub async fn delete_agent(
