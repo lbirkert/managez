@@ -19,9 +19,9 @@ use sea_orm::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
-use crate::agent_hub::{TerminalEvent, VncEvent};
+use crate::agent_hub::{DockerResponse, TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
@@ -868,6 +868,48 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     }
                                 }
                             }
+                            Ok(AgentToServer::DockerImages {
+                                request_id,
+                                success,
+                                message,
+                                images,
+                            }) => {
+                                state
+                                    .docker_hub
+                                    .resolve(
+                                        request_id,
+                                        DockerResponse::Images {
+                                            success,
+                                            message,
+                                            images,
+                                        },
+                                    )
+                                    .await;
+                            }
+                            Ok(AgentToServer::DockerOperation {
+                                request_id,
+                                success,
+                                message,
+                                resource_id,
+                                snapshot,
+                            }) => {
+                                if let Some(snapshot) = snapshot.as_ref() {
+                                    if let Err(err) = sync_virtualization(&state.db, agent_id, Some(snapshot)).await {
+                                        tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources after Docker operation");
+                                    }
+                                }
+                                state
+                                    .docker_hub
+                                    .resolve(
+                                        request_id,
+                                        DockerResponse::Operation {
+                                            success,
+                                            message,
+                                            resource_id,
+                                        },
+                                    )
+                                    .await;
+                            }
                             Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
                         }
                     }
@@ -887,6 +929,10 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
         }
     }
 
+    state
+        .docker_hub
+        .fail_connection(agent_id, connection_id, "agent disconnected")
+        .await;
     let was_current = state.agent_hub.unregister(&agent_id, connection_id).await;
     state
         .terminal_hub
@@ -1987,6 +2033,279 @@ pub async fn virtual_resource_action(
         axum::http::StatusCode::ACCEPTED,
         Json(json!({ "ok": true, "action": action.as_str() })),
     ))
+}
+
+async fn begin_docker_request(
+    state: &AppState,
+    agent_id: i64,
+) -> ApiResult<(i64, oneshot::Receiver<DockerResponse>)> {
+    let connection_id = state
+        .agent_hub
+        .connection_id(&agent_id)
+        .await
+        .ok_or_else(|| ApiError::Conflict("agent is offline".to_owned()))?;
+    let request_id = next_id();
+    let rx = state
+        .docker_hub
+        .register(request_id, agent_id, connection_id)
+        .await;
+    Ok((request_id, rx))
+}
+
+async fn await_docker_response(
+    state: &AppState,
+    request_id: i64,
+    rx: oneshot::Receiver<DockerResponse>,
+    timeout: std::time::Duration,
+) -> ApiResult<DockerResponse> {
+    match tokio::time::timeout(timeout, rx).await {
+        Ok(Ok(DockerResponse::Failed(message))) => Err(ApiError::Upstream(message)),
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(_)) => {
+            state.docker_hub.cancel(request_id).await;
+            Err(ApiError::Upstream(
+                "agent connection closed before replying".to_owned(),
+            ))
+        }
+        Err(_) => {
+            state.docker_hub.cancel(request_id).await;
+            Err(ApiError::Upstream(
+                "timed out waiting for the agent to reply".to_owned(),
+            ))
+        }
+    }
+}
+
+async fn find_project_agent(
+    state: &AppState,
+    project_id: i64,
+    agent_id: i64,
+) -> ApiResult<agent::Model> {
+    agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+pub async fn list_docker_images(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesRead,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(&agent_id, &ServerToAgent::DockerListImages { request_id })
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(30)).await? {
+        DockerResponse::Images {
+            success,
+            message,
+            images,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            let images: Vec<Value> = images
+                .into_iter()
+                .map(|image| {
+                    json!({
+                        "id": image.id,
+                        "tags": image.tags,
+                        "size_bytes": image.size_bytes,
+                    })
+                })
+                .collect();
+            Ok(Json(json!({ "images": images })))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DockerCreateContainerRequest {
+    pub image: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+pub async fn create_docker_container(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<DockerCreateContainerRequest>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesControl,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let image: String = payload
+        .image
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(300)
+        .collect();
+    if image.is_empty() || payload.image.trim().is_empty() {
+        return Err(ApiError::Validation("an image is required".to_owned()));
+    }
+    let name = payload
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            name.chars()
+                .filter(|c| !c.is_control())
+                .take(100)
+                .collect::<String>()
+        });
+
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::DockerCreateContainer {
+                request_id,
+                image: image.clone(),
+                name: name.clone(),
+            },
+        )
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(300)).await?
+    {
+        DockerResponse::Operation {
+            success,
+            message,
+            resource_id,
+            ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            audit(
+                &state.db,
+                Some(project_id),
+                Some(auth_session.user.id),
+                "docker.container.create",
+                Some(agent.id.to_string()),
+                json!({
+                    "agent": agent.name,
+                    "image": image,
+                    "name": name,
+                    "container_id": resource_id,
+                }),
+            )
+            .await;
+            Ok((
+                axum::http::StatusCode::CREATED,
+                Json(json!({
+                    "ok": true,
+                    "message": message,
+                    "container_id": resource_id,
+                })),
+            ))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+pub async fn remove_docker_container(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesControl,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.clone()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if resource.kind != "container" {
+        return Err(ApiError::Conflict(
+            "only Docker containers can be removed this way".to_owned(),
+        ));
+    }
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::DockerRemoveContainer {
+                request_id,
+                resource_id: resource_id.clone(),
+                force: true,
+            },
+        )
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(45)).await? {
+        DockerResponse::Operation {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            audit(
+                &state.db,
+                Some(project_id),
+                Some(auth_session.user.id),
+                "docker.container.remove",
+                Some(agent.id.to_string()),
+                json!({
+                    "agent": agent.name,
+                    "resource_id": resource_id,
+                    "resource": resource.display_name.as_deref().unwrap_or(&resource.name),
+                }),
+            )
+            .await;
+            Ok(Json(json!({ "ok": true, "message": message })))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
 }
 
 pub async fn install_script(State(state): State<AppState>, headers: HeaderMap) -> Response {

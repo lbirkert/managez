@@ -1448,6 +1448,106 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/docker/images:
+    get:
+      tags: [Virtualization]
+      summary: List Docker images available on a Docker host
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Local Docker images
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [images]
+                properties:
+                  images:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, tags, size_bytes]
+                      properties:
+                        id:
+                          type: string
+                        tags:
+                          type: array
+                          items:
+                            type: string
+                        size_bytes:
+                          type: integer
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/docker/containers:
+    post:
+      tags: [Virtualization]
+      summary: Create and start a Docker container
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image:
+                  type: string
+                  example: nginx:latest
+                name:
+                  type: string
+                  nullable: true
+      responses:
+        '201':
+          description: Container created and started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+                  container_id:
+                    type: string
+                    nullable: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/resources/{resource_id}:
+    delete:
+      tags: [Virtualization]
+      summary: Stop and remove a Docker container
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Container removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /projects/{project_id}/agents/{agent_id}/resources/{resource_id}/actions:
     post:
       tags: [Virtualization]

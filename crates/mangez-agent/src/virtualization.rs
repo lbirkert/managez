@@ -13,7 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::terminal::TerminalCommand;
 use futures_util::StreamExt;
 use mangez_core::{
-    ResourceAction, ResourceState, VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
+    DockerImage, ResourceAction, ResourceState, VirtualResource, VirtualizationInfoField,
+    VirtualizationSnapshot,
 };
 use serde_json::Value;
 use tokio::process::Command;
@@ -218,6 +219,80 @@ impl VirtualizationManager {
                 })
             }
             DetectedProvider::Docker(_) => Err("VNC is only available for Proxmox VMs".to_owned()),
+        }
+    }
+
+    pub async fn list_docker_images(&self) -> Result<Vec<DockerImage>, String> {
+        let provider = self
+            .ensure_provider()
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        match provider {
+            DetectedProvider::Docker(client) => client.list_images().await,
+            DetectedProvider::Proxmox => {
+                Err("image listing is only available on Docker hosts".to_owned())
+            }
+        }
+    }
+
+    pub async fn create_docker_container(
+        &self,
+        image: &str,
+        name: Option<&str>,
+    ) -> Result<(String, Option<VirtualizationSnapshot>), String> {
+        let provider = self
+            .ensure_provider()
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        let container_id = match &provider {
+            DetectedProvider::Docker(client) => client.create_container(image, name).await?,
+            DetectedProvider::Proxmox => {
+                return Err("containers can only be created on Docker hosts".to_owned());
+            }
+        };
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        match collect_snapshot(&provider).await {
+            Ok(snapshot) => {
+                self.store_snapshot(&snapshot).await;
+                Ok((container_id, Some(snapshot)))
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to refresh virtualization after container create");
+                Ok((container_id, None))
+            }
+        }
+    }
+
+    pub async fn remove_docker_container(
+        &self,
+        resource_id: &str,
+        force: bool,
+    ) -> Result<Option<VirtualizationSnapshot>, String> {
+        let provider = self
+            .ensure_provider()
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        if !matches!(&provider, DetectedProvider::Docker(_)) {
+            return Err("containers can only be removed on Docker hosts".to_owned());
+        }
+        let resource = self.cached_resource(resource_id, &provider).await?;
+        if resource.kind != "container" {
+            return Err("only Docker containers can be removed".to_owned());
+        }
+        let DetectedProvider::Docker(client) = &provider else {
+            unreachable!();
+        };
+        client.remove_container(resource_id, force).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        match collect_snapshot(&provider).await {
+            Ok(snapshot) => {
+                self.store_snapshot(&snapshot).await;
+                Ok(Some(snapshot))
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to refresh virtualization after container removal");
+                Ok(None)
+            }
         }
     }
 
@@ -507,6 +582,119 @@ impl DockerClient {
         fields
     }
 
+    async fn list_images(&self) -> Result<Vec<DockerImage>, String> {
+        let value = self
+            .get_json("/images/json")
+            .await
+            .map_err(|err| format!("failed to list Docker images: {err}"))?;
+        Ok(parse_docker_images(&value))
+    }
+
+    async fn create_container(&self, image: &str, name: Option<&str>) -> Result<String, String> {
+        let mut response = self.create_container_request(image, name).await?;
+        if response.status().as_u16() == 404 {
+            self.pull_image(image).await?;
+            response = self.create_container_request(image, name).await?;
+        }
+        if !response.status().is_success() {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            return Err(format!(
+                "Docker could not create container: {status}: {body}"
+            ));
+        }
+        let created: Value = response
+            .json()
+            .await
+            .map_err(|err| format!("invalid Docker create response: {err}"))?;
+        let container_id = created["Id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "Docker did not return a container id".to_owned())?
+            .to_owned();
+
+        let start = self
+            .http
+            .post(self.url(&format!("/containers/{container_id}/start")))
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        if !start.status().is_success() {
+            let status = start.status();
+            let body = start.text().await.unwrap_or_default();
+            return Err(format!(
+                "Docker could not start container: {status}: {body}"
+            ));
+        }
+        Ok(container_id)
+    }
+
+    async fn create_container_request(
+        &self,
+        image: &str,
+        name: Option<&str>,
+    ) -> Result<reqwest::Response, String> {
+        let mut request = self
+            .http
+            .post(self.url("/containers/create"))
+            .timeout(Duration::from_secs(30))
+            .json(&serde_json::json!({
+                "Image": image,
+                "Tty": true,
+                "OpenStdin": true,
+            }));
+        if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+            request = request.query(&[("name", name)]);
+        }
+        request.send().await.map_err(|err| err.to_string())
+    }
+
+    async fn pull_image(&self, image: &str) -> Result<(), String> {
+        let response = self
+            .http
+            .post(self.url("/images/create"))
+            .query(&[("fromImage", image)])
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await
+            .map_err(|err| format!("could not pull Docker image: {err}"))?;
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!("Docker image pull failed: {status}: {body}"));
+        }
+        for line in body.lines() {
+            if let Ok(value) = serde_json::from_str::<Value>(line) {
+                if let Some(error) = value["error"].as_str().filter(|error| !error.is_empty()) {
+                    return Err(format!("Docker image pull failed: {error}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn remove_container(&self, resource_id: &str, force: bool) -> Result<(), String> {
+        let url = self.url(&format!("/containers/{resource_id}"));
+        let response = self
+            .http
+            .delete(url)
+            .query(&[("force", if force { "true" } else { "false" })])
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            Err(format!(
+                "Docker could not remove container: {status}: {body}"
+            ))
+        }
+    }
+
     async fn perform_action(
         &self,
         resource_id: &str,
@@ -536,6 +724,36 @@ impl DockerClient {
             Err(format!("Docker API returned {status}: {body}"))
         }
     }
+}
+
+fn parse_docker_images(value: &Value) -> Vec<DockerImage> {
+    let mut images: Vec<DockerImage> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            let id = item["Id"].as_str()?.to_owned();
+            let tags = item["RepoTags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|tag| tag.as_str())
+                .filter(|tag| !tag.is_empty() && *tag != "<none>:<none>")
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            Some(DockerImage {
+                id,
+                tags,
+                size_bytes: item["Size"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect();
+    images.sort_by(|a, b| {
+        let a_name = a.tags.first().map(String::as_str).unwrap_or(&a.id);
+        let b_name = b.tags.first().map(String::as_str).unwrap_or(&b.id);
+        a_name.to_lowercase().cmp(&b_name.to_lowercase())
+    });
+    images
 }
 
 fn apply_docker_stats(resource: &mut VirtualResource, stats: &Value) {
@@ -943,5 +1161,18 @@ mod tests {
         assert!((resource.cpu_percent.unwrap() - 20.0).abs() < 0.01);
         assert_eq!(resource.memory_used_bytes, Some(128 * 1024 * 1024));
         assert_eq!(resource.memory_total_bytes, Some(1024 * 1024 * 1024));
+    }
+
+    #[test]
+    fn parses_docker_images_and_drops_dangling_tags() {
+        let images = parse_docker_images(&serde_json::json!([
+            { "Id": "sha256:bbb", "RepoTags": ["nginx:latest", "nginx:stable"], "Size": 2048 },
+            { "Id": "sha256:aaa", "RepoTags": ["<none>:<none>"], "Size": 1024 }
+        ]));
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].tags, vec!["nginx:latest", "nginx:stable"]);
+        assert_eq!(images[0].size_bytes, 2048);
+        assert_eq!(images[1].id, "sha256:aaa");
+        assert!(images[1].tags.is_empty());
     }
 }

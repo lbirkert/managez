@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangez_core::{ServerToAgent, next_id};
-use tokio::sync::{Mutex, mpsc};
+use mangez_core::{DockerImage, ServerToAgent, next_id};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
 /// Tracks currently connected agents so API routes can report live status and
 /// send console/action requests over the same outbound connection.
@@ -89,6 +89,81 @@ impl AgentHub {
         match tx {
             Some(tx) => tx.send(message.clone()).await.is_ok(),
             None => false,
+        }
+    }
+}
+
+/// Response delivered by an agent to a pending Docker API request.
+#[derive(Debug, Clone)]
+pub enum DockerResponse {
+    Images {
+        success: bool,
+        message: String,
+        images: Vec<DockerImage>,
+    },
+    Operation {
+        success: bool,
+        message: String,
+        resource_id: Option<String>,
+    },
+    Failed(String),
+}
+
+struct PendingDocker {
+    agent_id: i64,
+    connection_id: i64,
+    tx: oneshot::Sender<DockerResponse>,
+}
+
+/// Correlates request/response Docker operations sent over agent connections.
+#[derive(Clone, Default)]
+pub struct DockerHub {
+    pending: Arc<Mutex<HashMap<i64, PendingDocker>>>,
+}
+
+impl DockerHub {
+    pub async fn register(
+        &self,
+        request_id: i64,
+        agent_id: i64,
+        connection_id: i64,
+    ) -> oneshot::Receiver<DockerResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(
+            request_id,
+            PendingDocker {
+                agent_id,
+                connection_id,
+                tx,
+            },
+        );
+        rx
+    }
+
+    pub async fn resolve(&self, request_id: i64, response: DockerResponse) {
+        if let Some(pending) = self.pending.lock().await.remove(&request_id) {
+            let _ = pending.tx.send(response);
+        }
+    }
+
+    pub async fn cancel(&self, request_id: i64) {
+        self.pending.lock().await.remove(&request_id);
+    }
+
+    pub async fn fail_connection(&self, agent_id: i64, connection_id: i64, message: &str) {
+        let pending: Vec<PendingDocker> = {
+            let mut inner = self.pending.lock().await;
+            let ids: Vec<i64> = inner
+                .iter()
+                .filter(|(_, pending)| {
+                    pending.agent_id == agent_id && pending.connection_id == connection_id
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter().filter_map(|id| inner.remove(&id)).collect()
+        };
+        for pending in pending {
+            let _ = pending.tx.send(DockerResponse::Failed(message.to_owned()));
         }
     }
 }

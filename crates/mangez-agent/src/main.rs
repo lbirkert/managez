@@ -536,6 +536,89 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                     });
                                 });
                             }
+                            Ok(ServerToAgent::DockerListImages { request_id }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let (success, message, images) =
+                                        match virtualization.list_docker_images().await {
+                                            Ok(images) => (true, String::new(), images),
+                                            Err(err) => (false, err, Vec::new()),
+                                        };
+                                    let _ = event_tx.send(AgentToServer::DockerImages {
+                                        request_id,
+                                        success,
+                                        message,
+                                        images,
+                                    });
+                                });
+                            }
+                            Ok(ServerToAgent::DockerCreateContainer {
+                                request_id,
+                                image,
+                                name,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .create_docker_container(&image, name.as_deref())
+                                        .await
+                                    {
+                                        Ok((resource_id, snapshot)) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: true,
+                                                message: "container created".to_owned(),
+                                                resource_id: Some(resource_id),
+                                                snapshot,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                resource_id: None,
+                                                snapshot: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(ServerToAgent::DockerRemoveContainer {
+                                request_id,
+                                resource_id,
+                                force,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .remove_docker_container(&resource_id, force)
+                                        .await
+                                    {
+                                        Ok(snapshot) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: true,
+                                                message: "container removed".to_owned(),
+                                                resource_id: Some(resource_id),
+                                                snapshot,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                resource_id: None,
+                                                snapshot: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
                             Ok(ServerToAgent::UpdateAgent { version }) => {
                                 tracing::info!(
                                     target_version = %version,

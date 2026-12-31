@@ -16,7 +16,7 @@ pub const BUILD_VERSION: &str = env!("MANGEZ_BUILD_VERSION");
 
 pub use agent::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
-    DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, HostInfo,
+    DEFAULT_HEARTBEAT_INTERVAL_SECS, DockerImage, EnrollmentRequest, EnrollmentResponse, HostInfo,
     ServerToAgent, StorageDevice, VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
 };
 pub use error::CoreError;

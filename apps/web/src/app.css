@@ -2196,6 +2196,72 @@ body.resizing-sidebar {
 	color: var(--bg);
 }
 
+.docker-image-picker {
+	display: grid;
+	gap: 0.5rem;
+}
+
+.docker-image-search {
+	width: min(220px, 48%);
+	min-height: 30px;
+	padding: 0.3rem 0.5rem;
+	font-size: 0.78rem;
+}
+
+.docker-image-list {
+	display: grid;
+	gap: 0.35rem;
+	max-height: 260px;
+	overflow-y: auto;
+	padding-right: 0.15rem;
+}
+
+.docker-image-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	width: 100%;
+	padding: 0.55rem 0.65rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-2);
+	background: var(--surface);
+	color: var(--text-2);
+	text-align: left;
+	cursor: pointer;
+}
+
+.docker-image-option:hover:not(:disabled) {
+	border-color: var(--border-strong);
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.docker-image-option.active {
+	border-color: var(--text);
+	background: var(--text);
+	color: var(--bg);
+}
+
+.docker-image-option.active .muted {
+	color: var(--bg);
+	opacity: 0.72;
+}
+
+.docker-image-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 0.78rem;
+}
+
+.docker-image-option .muted {
+	flex: none;
+	font-size: 0.68rem;
+}
+
 @media (max-width: 780px) {
 	.property-row {
 		grid-template-columns: 1fr;

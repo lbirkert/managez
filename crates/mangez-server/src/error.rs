@@ -19,6 +19,8 @@ pub enum ApiError {
     Validation(String),
     #[error("not implemented: {0}")]
     NotImplemented(String),
+    #[error("upstream error: {0}")]
+    Upstream(String),
     #[error("internal error: {0}")]
     Internal(#[from] anyhow::Error),
 }
@@ -68,6 +70,7 @@ impl IntoResponse for ApiError {
                 "not_implemented",
                 self.to_string(),
             ),
+            ApiError::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream_error", self.to_string()),
             ApiError::Internal(err) => {
                 tracing::error!(error = %err, "unhandled internal error");
                 (

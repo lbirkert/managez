@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Check, Copy, X } from '@lucide/svelte';
+	import { Check, Copy, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
@@ -18,6 +18,7 @@
 		formatDuration,
 		formatRelative,
 		loadAgents,
+		machineHref,
 		projectState,
 		providerLabel,
 		responseError,
@@ -145,6 +146,31 @@
 	let installCopyTimer: ReturnType<typeof setTimeout> | undefined;
 	let keyBusy = $state(false);
 	let keyError = $state('');
+
+	type DockerImage = { id: string; tags: string[]; size_bytes: number };
+	let runContainerOpen = $state(false);
+	let dockerImages = $state<DockerImage[]>([]);
+	let dockerImagesLoading = $state(false);
+	let dockerImagesError = $state('');
+	let imageQuery = $state('');
+	let selectedImageId = $state('');
+	let imageRef = $state('');
+	let containerName = $state('');
+	let createContainerBusy = $state(false);
+	let createContainerError = $state('');
+	let removeContainerBusy = $state(false);
+
+	const filteredDockerImages = $derived.by(() => {
+		const query = imageQuery.trim().toLowerCase();
+		if (!query) return dockerImages;
+		return dockerImages.filter((image) =>
+			[image.id, ...image.tags].some((value) => value.toLowerCase().includes(query))
+		);
+	});
+
+	function imagePrimaryName(image: DockerImage) {
+		return image.tags[0] ?? image.id.slice(0, 19);
+	}
 
 	const installTargets = $derived(installData?.install_commands ?? []);
 	const activeInstallTarget = $derived(
@@ -463,6 +489,111 @@
 		}
 	}
 
+	async function openRunContainer() {
+		if (!agent || agent.provider_kind !== 'docker') return;
+		runContainerOpen = true;
+		dockerImagesLoading = true;
+		dockerImagesError = '';
+		dockerImages = [];
+		imageQuery = '';
+		selectedImageId = '';
+		imageRef = '';
+		containerName = '';
+		createContainerError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agent.id}/docker/images`
+			);
+			if (!res.ok) {
+				dockerImagesError = await responseError(res, 'Could not list Docker images');
+				return;
+			}
+			const payload = (await res.json()) as { images: DockerImage[] };
+			dockerImages = payload.images;
+		} catch {
+			dockerImagesError = 'API unreachable';
+		} finally {
+			dockerImagesLoading = false;
+		}
+	}
+
+	function selectDockerImage(image: DockerImage) {
+		selectedImageId = image.id;
+		imageRef = imagePrimaryName(image);
+	}
+
+	async function createContainer(event: SubmitEvent) {
+		event.preventDefault();
+		if (!agent || createContainerBusy) return;
+		const image = imageRef.trim();
+		if (!image) {
+			createContainerError = 'Choose an image or enter an image reference.';
+			return;
+		}
+		createContainerBusy = true;
+		createContainerError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/agents/${agent.id}/docker/containers`, {
+				method: 'POST',
+				body: JSON.stringify({
+					image,
+					name: containerName.trim() || null
+				})
+			});
+			if (!res.ok) {
+				createContainerError = await responseError(res, 'Could not create container');
+				return;
+			}
+			const payload = (await res.json()) as { container_id?: string; message?: string };
+			runContainerOpen = false;
+			actionError = '';
+			actionMessage = payload.message === 'container created' ? 'Container created.' : (payload.message ?? 'Container created.');
+			await loadAgents(projectId, true);
+			const containerId = payload.container_id;
+			if (containerId) {
+				const host = projectState.agents.find((item) => item.id === agent.id);
+				const created = host?.resources?.find((item) => item.resource_id === containerId);
+				if (created) {
+					await goto(machineHref(projectId, created.id));
+				}
+			}
+		} catch {
+			createContainerError = 'API unreachable';
+		} finally {
+			createContainerBusy = false;
+		}
+	}
+
+	async function removeContainer() {
+		if (!agent || !resource || !agent.online || removeContainerBusy) return;
+		const confirmed = await confirmAction({
+			title: 'Remove container',
+			message: `Stop and remove container "${resource.name}"? This cannot be undone.`,
+			confirmLabel: 'Remove container',
+			danger: true
+		});
+		if (!confirmed) return;
+		removeContainerBusy = true;
+		actionMessage = '';
+		actionError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agent.id}/resources/${encodeURIComponent(resource.resource_id)}`,
+				{ method: 'DELETE' }
+			);
+			if (!res.ok) {
+				actionError = await responseError(res, 'Could not remove container');
+				return;
+			}
+			await loadAgents(projectId, true);
+			await goto(machineHref(projectId, agent.id));
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			removeContainerBusy = false;
+		}
+	}
+
 	async function runAction(action: 'shutdown' | 'reboot') {
 		if (!agent || !agent.online) return;
 		const label = action === 'shutdown' ? 'shut down' : 'reboot';
@@ -753,6 +884,16 @@
 				>
 					{activeResourceAction === 'restart' ? 'Requesting…' : 'Restart'}
 				</button>
+				{#if agent.provider_kind === 'docker' && resource.kind === 'container'}
+					<button
+						class="danger secondary"
+						disabled={!agent.online || removeContainerBusy}
+						title={agent.online ? 'Stop and remove this container' : 'Host agent is offline'}
+						onclick={removeContainer}
+					>
+						{removeContainerBusy ? 'Removing…' : 'Remove container'}
+					</button>
+				{/if}
 			{/if}
 		{:else}
 			{#if canControl}
@@ -922,9 +1063,23 @@
 					<h3>{providerLabel(agent.provider_kind)}</h3>
 					<p class="muted small">Virtualization host detected by the agent</p>
 				</div>
-				<span class="muted small">
-					{#if agent.provider_version}v{agent.provider_version}{/if}
-				</span>
+				<div class="inline-actions">
+					<span class="muted small">
+						{#if agent.provider_version}v{agent.provider_version}{/if}
+					</span>
+					{#if agent.provider_kind === 'docker' && canControl}
+						<button
+							type="button"
+							class="secondary small-btn"
+							disabled={!agent.online}
+							title={agent.online ? 'Create and start a Docker container' : 'Agent is offline'}
+							onclick={openRunContainer}
+						>
+							<Plus size={13} strokeWidth={2} aria-hidden="true" />
+							Run container
+						</button>
+					{/if}
+				</div>
 			</div>
 			{#if providerInfoFields.length > 0}
 				<div class="meta-grid provider-info-grid">
@@ -1005,6 +1160,97 @@
 				</div>
 			{/if}
 		</section>
+	{/if}
+
+	{#if !isResource && agent.provider_kind === 'docker' && canControl}
+		<Popup
+			open={runContainerOpen}
+			title="Run container"
+			size="lg"
+			onclose={() => {
+				if (!createContainerBusy) runContainerOpen = false;
+			}}
+		>
+			<form id="run-container-form" class="popup-form" onsubmit={createContainer}>
+				<label>
+					Image
+					<input
+						type="text"
+						required
+						maxlength="300"
+						placeholder="e.g. nginx:latest"
+						bind:value={imageRef}
+						oninput={() => (selectedImageId = '')}
+					/>
+				</label>
+				<label>
+					Container name (optional)
+					<input
+						type="text"
+						maxlength="100"
+						placeholder="e.g. web"
+						bind:value={containerName}
+					/>
+				</label>
+				<div class="docker-image-picker">
+					<div class="install-head">
+						<span class="target-picker-label">Local images</span>
+						<input
+							class="docker-image-search"
+							type="search"
+							placeholder="Filter images"
+							bind:value={imageQuery}
+						/>
+					</div>
+					{#if dockerImagesLoading}
+						<p class="muted small">Loading Docker images…</p>
+					{:else if dockerImagesError}
+						<p class="error small">{dockerImagesError}</p>
+					{:else if filteredDockerImages.length === 0}
+						<p class="muted small">
+							{dockerImages.length === 0
+								? 'No local images. Enter an image reference above and it will be pulled automatically.'
+								: 'No images match this filter.'}
+						</p>
+					{:else}
+						<div class="docker-image-list" role="listbox" aria-label="Docker images">
+							{#each filteredDockerImages as image (image.id)}
+								<button
+									type="button"
+									role="option"
+									aria-selected={selectedImageId === image.id}
+									class={`docker-image-option ${selectedImageId === image.id ? 'active' : ''}`}
+									onclick={() => selectDockerImage(image)}
+								>
+									<span class="docker-image-name">
+										{image.tags.length > 0 ? image.tags.join(', ') : image.id.slice(0, 19)}
+									</span>
+									<span class="muted small">
+										{formatBytes(image.size_bytes)} · {image.id.slice(0, 19)}
+									</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+				{#if createContainerError}
+					<p class="error small">{createContainerError}</p>
+				{/if}
+			</form>
+			{#snippet footer()}
+				<button
+					type="button"
+					class="secondary"
+					disabled={createContainerBusy}
+					onclick={() => (runContainerOpen = false)}
+				>
+					Cancel
+				</button>
+				<button type="submit" form="run-container-form" disabled={createContainerBusy}>
+					{createContainerBusy ? 'Starting…' : 'Run container'}
+				</button>
+			{/snippet}
+		</Popup>
 	{/if}
 
 	{#if !isResource && canManageAgents}

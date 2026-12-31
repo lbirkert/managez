@@ -183,6 +183,18 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/vnc",
             get(agents::connect_resource_vnc),
         )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}",
+            delete(agents::remove_docker_container),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/docker/images",
+            get(agents::list_docker_images),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/docker/containers",
+            post(agents::create_docker_container),
+        )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))
         .route("/agent/install.sh", get(agents::install_script))

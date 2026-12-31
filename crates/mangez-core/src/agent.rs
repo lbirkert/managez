@@ -92,6 +92,16 @@ pub struct VirtualResource {
     pub vmid: Option<u32>,
 }
 
+/// A Docker image available on a virtualization host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DockerImage {
+    pub id: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
 /// A labelled provider detail shown in the machine inspection view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VirtualizationInfoField {
@@ -206,6 +216,24 @@ pub enum AgentToServer {
         #[serde(default)]
         snapshot: Option<VirtualizationSnapshot>,
     },
+    /// Images available on a Docker host.
+    DockerImages {
+        request_id: Snowflake,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        images: Vec<DockerImage>,
+    },
+    /// Result of creating, starting, or removing a Docker container.
+    DockerOperation {
+        request_id: Snowflake,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        resource_id: Option<String>,
+        #[serde(default)]
+        snapshot: Option<VirtualizationSnapshot>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +289,24 @@ pub enum ServerToAgent {
         action_id: Snowflake,
         resource_id: String,
         action: ResourceAction,
+    },
+    /// Ask a Docker host to list its local images.
+    DockerListImages {
+        request_id: Snowflake,
+    },
+    /// Ask a Docker host to create and start a container from an image.
+    DockerCreateContainer {
+        request_id: Snowflake,
+        image: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Ask a Docker host to remove a container.
+    DockerRemoveContainer {
+        request_id: Snowflake,
+        resource_id: String,
+        #[serde(default)]
+        force: bool,
     },
     /// Ask the agent to exit so its launcher/service can fetch a fresh build.
     UpdateAgent {
