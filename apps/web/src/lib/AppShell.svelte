@@ -291,11 +291,10 @@
 				<Avatar
 					name={me.user.display_name || me.user.email}
 					url={me.user.avatar_url}
-					size={34}
+					size={20}
 				/>
 				<span class="sidebar-account-text">
 					<span class="sidebar-user">{me.user.display_name}</span>
-					<span class="sidebar-email">{me.user.email}</span>
 				</span>
 			</a>
 		</div>
