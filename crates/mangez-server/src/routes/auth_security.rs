@@ -663,6 +663,32 @@ pub async fn delete_passkey(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct LoginOptionsRequest {
+    pub email: String,
+}
+
+/// Public lookup of available sign-in methods for an email address.
+pub async fn login_options(
+    State(state): State<AppState>,
+    Json(payload): Json<LoginOptionsRequest>,
+) -> ApiResult<Json<Value>> {
+    let email = mangez_auth::normalize_email(&payload.email);
+    let user = user::Entity::find()
+        .filter(user::Column::Email.eq(&email))
+        .one(&state.db)
+        .await?;
+    let passkey_available = match user {
+        Some(user) if user.is_active => !user_passkey::Entity::find()
+            .filter(user_passkey::Column::UserId.eq(user.id))
+            .all(&state.db)
+            .await?
+            .is_empty(),
+        _ => false,
+    };
+    Ok(Json(json!({ "passkey_available": passkey_available })))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PasskeyLoginStartRequest {
     pub email: String,
 }

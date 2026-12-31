@@ -23,6 +23,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/login/2fa", post(auth_security::login_totp))
+        .route("/auth/login/options", post(auth_security::login_options))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).patch(auth::update_me))
         .route("/auth/password", post(auth::change_password))

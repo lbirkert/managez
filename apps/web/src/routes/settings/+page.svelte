@@ -13,6 +13,7 @@
 		session,
 		setUserAvatar
 	} from '#lib/state.svelte.js';
+	import { downloadRecoveryCodesPdf } from '#lib/recoveryPdf.js';
 	import { createPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
 	type SessionInfo = {
@@ -63,6 +64,8 @@
 	let totpError = $state('');
 	let totpMessage = $state('');
 	let recoveryCodes = $state<string[]>([]);
+	let recoveryDownloaded = $state(false);
+	let recoveryDownloadError = $state('');
 	let disablePassword = $state('');
 	let disableCode = $state('');
 	let disableBusy = $state(false);
@@ -89,6 +92,8 @@
 			totpError = '';
 			totpMessage = '';
 			recoveryCodes = [];
+			recoveryDownloaded = false;
+			recoveryDownloadError = '';
 			disablePassword = '';
 			disableCode = '';
 			disableError = '';
@@ -228,6 +233,8 @@
 		totpError = '';
 		totpMessage = '';
 		recoveryCodes = [];
+		recoveryDownloaded = false;
+		recoveryDownloadError = '';
 		try {
 			const res = await api('/api/auth/2fa/setup', { method: 'POST' });
 			if (!res.ok) {
@@ -249,6 +256,16 @@
 		totpError = '';
 	}
 
+	async function downloadRecoveryCodes() {
+		recoveryDownloadError = '';
+		try {
+			await downloadRecoveryCodesPdf(recoveryCodes, session.me?.user.email);
+			recoveryDownloaded = true;
+		} catch {
+			recoveryDownloadError = 'Could not generate recovery codes PDF';
+		}
+	}
+
 	async function enableTotp(event: SubmitEvent) {
 		event.preventDefault();
 		totpBusy = true;
@@ -265,9 +282,12 @@
 			}
 			const payload = (await res.json()) as { recovery_codes: string[] };
 			recoveryCodes = payload.recovery_codes;
+			recoveryDownloaded = false;
+			recoveryDownloadError = '';
 			totpSetup = null;
 			totpCode = '';
-			totpMessage = 'Two-factor authentication enabled. Save these recovery codes now.';
+			totpMessage =
+				'Two-factor authentication enabled. Download your recovery codes now; they are shown only once.';
 			await loadMe(true);
 		} catch {
 			totpError = 'API unreachable';
@@ -501,9 +521,20 @@
 			{#if recoveryCodes.length > 0}
 				<div class="recovery-codes">
 					<p class="small">
-						Store these one-time recovery codes somewhere safe. They are shown only once.
+						Store these one-time recovery codes somewhere safe. They are shown only once, so
+						download the PDF and keep it in a secure place.
 					</p>
-					<pre class="command">{recoveryCodes.join('\n')}</pre>
+					<div class="form-actions">
+						<button type="button" onclick={downloadRecoveryCodes}>
+							{recoveryDownloaded ? 'Download PDF again' : 'Download PDF'}
+						</button>
+						{#if recoveryDownloaded}
+							<span class="ok small">PDF downloaded.</span>
+						{/if}
+					</div>
+					{#if recoveryDownloadError}
+						<p class="error small">{recoveryDownloadError}</p>
+					{/if}
 				</div>
 			{/if}
 

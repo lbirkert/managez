@@ -5,8 +5,12 @@
 	import { api, defaultProjectHref, loadMe, responseError, session } from '#lib/state.svelte.js';
 	import { getPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
+	type LoginStep = 'email' | 'auth' | 'totp';
+
+	let step = $state<LoginStep>('email');
 	let email = $state('');
 	let password = $state('');
+	let passkeyAvailable = $state(false);
 	let error = $state('');
 	let busy = $state(false);
 	let challengeToken = $state('');
@@ -24,6 +28,45 @@
 	async function finishLogin() {
 		await loadMe(true);
 		await goto(redirect || defaultProjectHref(session.me), { replaceState: true });
+	}
+
+	async function submitEmail(event: SubmitEvent) {
+		event.preventDefault();
+		const trimmed = email.trim();
+		if (!trimmed) {
+			error = 'Enter your email address';
+			return;
+		}
+		busy = true;
+		error = '';
+		try {
+			const res = await api('/api/auth/login/options', {
+				method: 'POST',
+				body: JSON.stringify({ email: trimmed })
+			});
+			if (!res.ok) {
+				error = await responseError(res, 'Could not continue sign-in');
+				return;
+			}
+			const payload = (await res.json()) as { passkey_available?: boolean };
+			email = trimmed;
+			passkeyAvailable = Boolean(payload.passkey_available);
+			password = '';
+			step = 'auth';
+		} catch {
+			error = 'API unreachable';
+		} finally {
+			busy = false;
+		}
+	}
+
+	function changeEmail() {
+		step = 'email';
+		password = '';
+		passkeyAvailable = false;
+		challengeToken = '';
+		code = '';
+		error = '';
 	}
 
 	async function submitAuth(event: SubmitEvent) {
@@ -47,6 +90,7 @@
 				challengeToken = payload.challenge_token;
 				code = '';
 				password = '';
+				step = 'totp';
 				return;
 			}
 			await finishLogin();
@@ -119,7 +163,8 @@
 		}
 	}
 
-	function backToPassword() {
+	function backToAuth() {
+		step = 'auth';
 		challengeToken = '';
 		code = '';
 		error = '';
@@ -128,7 +173,7 @@
 
 <AuthShell>
 	<p class="auth-title">Sign in to your account</p>
-	{#if challengeToken}
+	{#if step === 'totp'}
 		<form onsubmit={submitTwoFactor}>
 			<p class="muted small">
 				Enter the 6-digit code from your authenticator app, or one of your recovery codes.
@@ -149,16 +194,24 @@
 			<button type="submit" disabled={busy}>
 				{busy ? 'Verifying…' : 'Verify'}
 			</button>
-			<button class="link" type="button" onclick={backToPassword} disabled={busy}>
-				Back to password sign-in
+			<button class="link" type="button" onclick={backToAuth} disabled={busy}>
+				Back to sign-in options
 			</button>
 		</form>
-	{:else}
+	{:else if step === 'auth'}
+		<div class="login-account">
+			<span class="login-account-email">{email}</span>
+			<button class="link" type="button" onclick={changeEmail} disabled={busy}>
+				Change account
+			</button>
+		</div>
+		{#if canUsePasskey && passkeyAvailable}
+			<button class="secondary" type="button" onclick={signInWithPasskey} disabled={busy}>
+				{busy ? 'Waiting for passkey…' : 'Sign in with a passkey'}
+			</button>
+			<div class="auth-divider"><span>or</span></div>
+		{/if}
 		<form onsubmit={submitAuth}>
-			<label>
-				Email
-				<input type="email" required bind:value={email} autocomplete="email" />
-			</label>
 			<label>
 				Password
 				<input
@@ -175,11 +228,23 @@
 			<button type="submit" disabled={busy}>
 				{busy ? 'Signing in…' : 'Sign in'}
 			</button>
-			{#if canUsePasskey}
-				<button class="secondary" type="button" onclick={signInWithPasskey} disabled={busy}>
-					Sign in with a passkey
-				</button>
+			{#if canUsePasskey && !passkeyAvailable}
+				<p class="muted small">No passkey is registered for this account.</p>
 			{/if}
+		</form>
+	{:else}
+		<form onsubmit={submitEmail}>
+			<p class="muted small">Enter your email address to continue.</p>
+			<label>
+				Email
+				<input type="email" required bind:value={email} autocomplete="username" />
+			</label>
+			{#if error}
+				<p class="error">{error}</p>
+			{/if}
+			<button type="submit" disabled={busy}>
+				{busy ? 'Checking…' : 'Next'}
+			</button>
 			<a class="link" href={signupHref}>Need an account? Register</a>
 		</form>
 	{/if}
