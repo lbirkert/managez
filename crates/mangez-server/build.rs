@@ -181,9 +181,13 @@ fn main() {
         root.join("Cargo.toml").display()
     );
     println!("cargo:rerun-if-changed={}", root.join("crates").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("scripts/build_version.rs").display()
+    );
 
     let mut files = Vec::new();
-    for name in ["Cargo.toml", "Cargo.lock"] {
+    for name in ["Cargo.toml", "Cargo.lock", "scripts/build_version.rs"] {
         let path = root.join(name);
         if path.is_file() {
             files.push(path);
