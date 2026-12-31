@@ -50,7 +50,7 @@
 				term = new Terminal({
 					cursorBlink: true,
 					fontFamily:
-						"'JetBrainsMono Nerd Font Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+						"'JetBrains Mono', 'Symbols Nerd Font', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
 					fontSize: 13,
 					theme: {
 						background: '#000000',
