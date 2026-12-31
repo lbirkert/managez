@@ -3,7 +3,7 @@
 #
 # The server embeds its URL into this script before serving it. Usage:
 #   curl -fsSL 'https://mangez.example.com/api/agent/install.sh' | sudo sh -s -- \
-#     --token 'ENROLLMENT_TOKEN' --mode system [--name 'my-box']
+#     --api-key 'MACHINE_API_KEY' --mode system
 #
 # The concrete OS and architecture are detected automatically on the target
 # machine. Windows machines use /api/agent/install.ps1 instead.
@@ -24,7 +24,7 @@
 set -eu
 
 SERVER='{{SERVER_URL}}'
-TOKEN=""
+API_KEY=""
 NAME=""
 BINARY=""
 BINARY_URL=""
@@ -39,7 +39,8 @@ usage() {
 Install and enroll the mangez agent.
 
 Options:
-  --token TOKEN       One-time enrollment token (required)
+  --api-key KEY       Machine API key from the dashboard (required)
+                      (--token is accepted as an alias)
   --mode MODE         How the agent runs:
                         system          root system service (systemd/launchd), default
                         user            non-root user service (systemd --user/LaunchAgent)
@@ -57,9 +58,9 @@ EOF
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--token)
-			[ $# -ge 2 ] || { echo "error: --token needs a value" >&2; exit 2; }
-			TOKEN="$2"
+		--api-key|--token)
+			[ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }
+			API_KEY="$2"
 			shift 2
 			;;
 		--name)
@@ -99,8 +100,8 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-if [ -z "$TOKEN" ]; then
-	echo "error: --token is required" >&2
+if [ -z "$API_KEY" ]; then
+	echo "error: --api-key is required" >&2
 	usage >&2
 	exit 2
 fi
@@ -330,7 +331,7 @@ chmod 0755 "$TMP_BIN"
 
 if [ "$MODE" = "transient" ] || [ "$MODE" = "transient-root" ]; then
 	echo "Starting transient mangez-agent (no config or files are kept)..."
-	set -- transient --server "$SERVER" --token "$TOKEN"
+	set -- transient --server "$SERVER" --api-key "$API_KEY"
 	if [ -n "$NAME" ]; then
 		set -- "$@" --name "$NAME"
 	fi
@@ -342,7 +343,7 @@ if [ "$MODE" = "transient" ] || [ "$MODE" = "transient-root" ]; then
 fi
 
 echo "Enrolling agent with ${SERVER}..."
-set -- enroll --server "$SERVER" --token "$TOKEN" --config "$CONFIG_PATH"
+set -- enroll --server "$SERVER" --api-key "$API_KEY" --config "$CONFIG_PATH"
 if [ -n "$NAME" ]; then
 	set -- "$@" --name "$NAME"
 fi

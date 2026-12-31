@@ -1,11 +1,10 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { Plus } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
-	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
-		apiBase,
 		formatBytes,
 		formatDuration,
 		formatRelative,
@@ -18,25 +17,6 @@
 		type VirtualResource,
 		usagePercent
 	} from '#lib/state.svelte.js';
-
-	type InstallMode = 'system' | 'user' | 'transient' | 'transient-root';
-
-	type InstallTarget = {
-		target: string;
-		label: string;
-		available?: boolean;
-		commands?: Partial<Record<InstallMode, string | null>>;
-		command?: string | null;
-	};
-
-	type IssuedToken = {
-		id: string;
-		token: string;
-		expires_at: string;
-		created_at?: string;
-		install_command: string | null;
-		install_commands?: InstallTarget[];
-	};
 
 	const projectId = $derived(page.params.projectId ?? '');
 	const project = $derived(
@@ -131,80 +111,8 @@
 		};
 	});
 
-	let enrollMinutes = $state(60);
-	let tokenBusy = $state(false);
-	let issuedToken = $state<IssuedToken | null>(null);
-	let pendingTokens = $state<IssuedToken[]>([]);
-	let pendingLoading = $state(false);
-	let pendingError = $state('');
-	let pendingBusyId = $state<string | null>(null);
-	let selectedInstallTarget = $state('');
-	let selectedInstallMode = $state<InstallMode>('system');
-	let tokenError = $state('');
-	let copyStatus = $state('');
-	let copyTimer: ReturnType<typeof setTimeout> | undefined;
-	let pendingProjectId = '';
-
-	const installTargets = $derived(issuedToken?.install_commands ?? []);
-	const activeInstallTarget = $derived(
-		installTargets.find((target) => target.target === selectedInstallTarget) ??
-			installTargets[0] ??
-			null
-	);
-	const installBase = $derived(
-		(apiBase || (typeof window !== 'undefined' ? window.location.origin : '')).replace(
-			/\/$/,
-			''
-		)
-	);
-	const installCommand = $derived.by(() => {
-		if (!issuedToken || !activeInstallTarget) return '';
-		const fromTarget =
-			activeInstallTarget.commands?.[selectedInstallMode] ?? activeInstallTarget.command ?? null;
-		if (fromTarget) return fromTarget;
-		const base = installBase;
-		if (activeInstallTarget.target === 'windows') {
-			const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-			return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/install.ps1`)}))) -Token ${psQuote(issuedToken.token)} -Mode ${psQuote(selectedInstallMode)}"`;
-		}
-		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-		const runner =
-			selectedInstallMode === 'system' || selectedInstallMode === 'transient-root' ? 'sudo sh' : 'sh';
-		return `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --token ${quote(issuedToken.token)} --mode ${selectedInstallMode}`;
-	});
-	const uninstallCommand = $derived.by(() => {
-		const base = installBase;
-		const mode = selectedInstallMode === 'system' ? 'system' : 'user';
-		if (activeInstallTarget?.target === 'windows') {
-			const psQuote = (value: string) => `'${value.replace(/'/g, "''")}'`;
-			return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${psQuote(`${base}/api/agent/uninstall.ps1`)}))) -Mode ${psQuote(mode)}"`;
-		}
-		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-		const runner = mode === 'system' ? 'sudo sh' : 'sh';
-		return `curl -fsSL ${quote(base)}/api/agent/uninstall.sh | ${runner} -s -- --mode ${mode}`;
-	});
-	const installModes: { value: InstallMode; label: string; hint: string }[] = [
-		{
-			value: 'system',
-			label: 'System service',
-			hint: 'Requires sudo; installs a systemd/launchd service.'
-		},
-		{
-			value: 'user',
-			label: 'User service',
-			hint: 'No root; installs a user systemd/launchd service.'
-		},
-		{
-			value: 'transient',
-			label: 'Transient',
-			hint: 'Test mode: no install or config; removed from the dashboard when stopped.'
-		},
-		{
-			value: 'transient-root',
-			label: 'Transient (root)',
-			hint: 'Test mode as root (sudo): no install or config; enables automatic host setup.'
-		}
-	];
+	let addBusy = $state(false);
+	let addError = $state('');
 
 	$effect(() => {
 		if (projectId && projectState.loadedProjectId !== projectId && !projectState.loading) {
@@ -212,107 +120,27 @@
 		}
 	});
 
-	$effect(() => {
-		if (!projectId || !canManageAgents) return;
-		if (pendingProjectId === projectId) return;
-		pendingProjectId = projectId;
-		void loadPendingTokens();
-	});
-
-	onDestroy(() => {
-		if (copyTimer) clearTimeout(copyTimer);
-	});
-
-	async function loadPendingTokens() {
-		if (!projectId) return;
-		pendingLoading = true;
-		pendingError = '';
+	async function addMachine() {
+		if (!projectId || addBusy) return;
+		addBusy = true;
+		addError = '';
 		try {
-			const res = await api(`/api/projects/${projectId}/agents/enrollment-tokens`);
-			if (!res.ok) {
-				pendingError = await responseError(res, 'Failed to load pending links');
-				return;
-			}
-			const payload = (await res.json()) as { tokens: IssuedToken[] };
-			pendingTokens = payload.tokens;
-		} catch {
-			pendingError = 'API unreachable';
-		} finally {
-			pendingLoading = false;
-		}
-	}
-
-	async function createEnrollmentToken(event: SubmitEvent) {
-		event.preventDefault();
-		if (!projectId) return;
-		tokenBusy = true;
-		tokenError = '';
-		copyStatus = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/agents/enrollment-tokens`, {
+			const res = await api(`/api/projects/${projectId}/machines`, {
 				method: 'POST',
-				body: JSON.stringify({ expires_in_minutes: enrollMinutes })
+				body: JSON.stringify({})
 			});
 			if (!res.ok) {
-				tokenError = await responseError(res, 'Request failed');
+				addError = await responseError(res, 'Could not add machine');
 				return;
 			}
-			issuedToken = (await res.json()) as IssuedToken;
-			const targets = issuedToken.install_commands ?? [];
-			selectedInstallTarget = targets[0]?.target ?? '';
-			selectedInstallMode = 'system';
-			await loadPendingTokens();
+			const created = (await res.json()) as { id: string };
+			await loadAgents(projectId, true);
+			await goto(`/projects/${projectId}/machines/${created.id}`);
 		} catch {
-			tokenError = 'API unreachable';
+			addError = 'API unreachable';
 		} finally {
-			tokenBusy = false;
+			addBusy = false;
 		}
-	}
-
-	function showPendingToken(token: IssuedToken) {
-		issuedToken = token;
-		selectedInstallTarget = token.install_commands?.[0]?.target ?? '';
-		selectedInstallMode = 'system';
-		document.getElementById('install-command')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-	}
-
-	async function deletePendingToken(token: IssuedToken) {
-		const confirmed = await confirmAction({
-			title: 'Remove pending link',
-			message: 'Remove this pending add link? It will no longer be usable to enroll a machine.',
-			confirmLabel: 'Remove',
-			danger: true
-		});
-		if (!confirmed) return;
-		pendingBusyId = token.id;
-		pendingError = '';
-		try {
-			const res = await api(
-				`/api/projects/${projectId}/agents/enrollment-tokens/${token.id}`,
-				{ method: 'DELETE' }
-			);
-			if (!res.ok && res.status !== 204) {
-				pendingError = await responseError(res, 'Could not remove pending link');
-				return;
-			}
-			if (issuedToken?.id === token.id) issuedToken = null;
-			await loadPendingTokens();
-		} catch {
-			pendingError = 'API unreachable';
-		} finally {
-			pendingBusyId = null;
-		}
-	}
-
-	async function copyText(text: string, label: string) {
-		try {
-			await navigator.clipboard.writeText(text);
-			copyStatus = `${label} copied`;
-		} catch {
-			copyStatus = 'Copy failed';
-		}
-		if (copyTimer) clearTimeout(copyTimer);
-		copyTimer = setTimeout(() => (copyStatus = ''), 2000);
 	}
 </script>
 
@@ -323,6 +151,31 @@
 		<a class="btn" href="/projects/new">Create project</a>
 	</div>
 {:else}
+	<section class="section-head">
+		<div>
+			<h2>Machines</h2>
+			<p class="muted">
+				Agents connect outbound to mangez. No inbound firewall rules are required.
+			</p>
+		</div>
+		<div class="section-actions">
+			<button
+				type="button"
+				class="secondary"
+				onclick={() => loadAgents(projectId)}
+				disabled={projectState.loading}
+			>
+				{projectState.loading ? 'Refreshing…' : 'Refresh'}
+			</button>
+			{#if canManageAgents}
+				<button type="button" onclick={addMachine} disabled={addBusy}>
+					<Plus size={14} strokeWidth={2} aria-hidden="true" />
+					{addBusy ? 'Adding…' : 'Add machine'}
+				</button>
+			{/if}
+		</div>
+	</section>
+
 	<div class="overview-grid" aria-label="Live fleet overview">
 		<div class="stat-card">
 			<span class="stat-label">Machines online</span>
@@ -342,22 +195,9 @@
 		</div>
 	</div>
 
-	<section class="section-head">
-		<div>
-			<h2>Machines</h2>
-			<p class="muted">
-				Agents connect outbound to mangez. No inbound firewall rules are required.
-			</p>
-		</div>
-		<button
-			class="secondary"
-			onclick={() => loadAgents(projectId)}
-			disabled={projectState.loading}
-		>
-			{projectState.loading ? 'Refreshing…' : 'Refresh'}
-		</button>
-	</section>
-
+	{#if addError}
+		<p class="error">{addError}</p>
+	{/if}
 	{#if projectState.error}
 		<p class="error">{projectState.error}</p>
 	{/if}
@@ -366,8 +206,8 @@
 		<div class="card empty">
 			<h3>No machines yet</h3>
 			<p class="muted">
-				Generate a one-time enrollment command below and run it on the machine you want to
-				manage.
+				Click <strong>Add machine</strong>, then use the <strong>Install Agent</strong> popup
+				on its page to install the agent.
 			</p>
 		</div>
 	{:else}
@@ -386,6 +226,9 @@
 											: 'offline'
 										: row.resource?.state}
 								</span>
+								{#if row.isAgent && !row.agent.hostname}
+									<span class="badge">install pending</span>
+								{/if}
 								{#if row.isAgent && row.agent.transient}
 									<span class="badge">transient</span>
 								{/if}
@@ -406,14 +249,18 @@
 							</span>
 						</div>
 						{#if row.isAgent}
-							<p class="muted small">
-								{row.agent.hostname} · {row.agent.os}/{row.agent.arch}
-								{#if row.agent.agent_version}· v{row.agent.agent_version}{/if}
-							</p>
-							<p class="muted small">
-								Last seen {formatRelative(row.agent.last_seen_at)} · Uptime
-								{formatDuration(row.agent.uptime_seconds)}
-							</p>
+							{#if row.agent.hostname}
+								<p class="muted small">
+									{row.agent.hostname} · {row.agent.os}/{row.agent.arch}
+									{#if row.agent.agent_version}· v{row.agent.agent_version}{/if}
+								</p>
+								<p class="muted small">
+									Last seen {formatRelative(row.agent.last_seen_at)} · Uptime
+									{formatDuration(row.agent.uptime_seconds)}
+								</p>
+							{:else}
+								<p class="muted small">Agent not installed yet — open this machine to install it.</p>
+							{/if}
 						{:else if row.resource}
 							<p class="muted small">
 								{#if row.resource.image}{row.resource.image}{/if}
@@ -461,155 +308,5 @@
 				</a>
 			{/each}
 		</div>
-	{/if}
-
-	{#if canManageAgents}
-		<div class="card">
-			<h2>Add a machine</h2>
-			<p class="muted small">
-				Create a one-time enrollment token, then run the generated command on the target
-				machine.
-			</p>
-			<form class="enroll-form" onsubmit={createEnrollmentToken}>
-				<div class="form-row">
-					<label>
-						Token expires in
-						<select bind:value={enrollMinutes}>
-							<option value={15}>15 minutes</option>
-							<option value={60}>1 hour</option>
-							<option value={360}>6 hours</option>
-							<option value={1440}>24 hours</option>
-						</select>
-					</label>
-				</div>
-				{#if tokenError}
-					<p class="error">{tokenError}</p>
-				{/if}
-				<div>
-					<button type="submit" disabled={tokenBusy}>
-						{tokenBusy ? 'Generating…' : 'Generate install command'}
-					</button>
-				</div>
-			</form>
-
-			<div class="pending-links">
-				<div class="pending-head">
-					<h3>Pending add links</h3>
-					<span class="muted small">
-						{pendingLoading ? 'Loading…' : `${pendingTokens.length} pending`}
-					</span>
-				</div>
-				{#if pendingError}
-					<p class="error">{pendingError}</p>
-				{/if}
-				{#if pendingTokens.length === 0 && !pendingLoading}
-					<p class="muted small">No pending enrollment links.</p>
-				{:else}
-					<div class="pending-list">
-						{#each pendingTokens as token (token.id)}
-							<div class="pending-row">
-								<div class="pending-main">
-									<strong>Enrollment link</strong>
-									<span class="muted small">
-										Expires {formatRelative(token.expires_at)} · {token.token}
-									</span>
-								</div>
-								<div class="inline-actions">
-									<button
-										type="button"
-										class="secondary small-btn"
-										onclick={() => showPendingToken(token)}
-									>
-										Show command
-									</button>
-									<button
-										type="button"
-										class="danger small-btn"
-										disabled={pendingBusyId === token.id}
-										onclick={() => deletePendingToken(token)}
-									>
-										{pendingBusyId === token.id ? 'Removing…' : 'Remove'}
-									</button>
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</div>
-
-			{#if issuedToken}
-				<div class="install-box" id="install-command">
-					<div class="install-head">
-						<strong>Install command</strong>
-						<span class="muted small">
-							Expires {formatRelative(issuedToken.expires_at)}
-						</span>
-					</div>
-					{#if activeInstallTarget && !activeInstallTarget.commands?.system}
-						<p class="hint">
-							PUBLIC_URL is not configured on the API server, so the command uses the current
-							origin and embeds the server URL when downloaded.
-						</p>
-					{/if}
-					{#if installTargets.length > 0}
-						<div class="segmented install-options" role="group" aria-label="Install target and run mode">
-							{#each installTargets as target (target.target)}
-								<button
-									type="button"
-									class={`segment${selectedInstallTarget === target.target ? ' active' : ''}`}
-									aria-pressed={selectedInstallTarget === target.target}
-									title={`Install on ${target.label}`}
-									onclick={() => (selectedInstallTarget = target.target)}
-								>
-									{target.label}
-								</button>
-							{/each}
-							<span class="segment-divider" aria-hidden="true"></span>
-							{#each installModes as installMode (installMode.value)}
-								<button
-									type="button"
-									class={`segment${selectedInstallMode === installMode.value ? ' active' : ''}`}
-									aria-pressed={selectedInstallMode === installMode.value}
-									title={installMode.hint}
-									onclick={() => (selectedInstallMode = installMode.value)}
-								>
-									{installMode.label}
-								</button>
-							{/each}
-						</div>
-					{/if}
-					<pre class="command">{installCommand}</pre>
-					<div class="install-actions">
-						<button type="button" onclick={() => copyText(installCommand, 'Command')}>
-							{copyStatus || 'Copy command'}
-						</button>
-						<button type="button" class="secondary" onclick={() => (issuedToken = null)}>
-							Dismiss
-						</button>
-						<span class="muted small">Token: {issuedToken.token}</span>
-					</div>
-					{#if selectedInstallMode === 'system' || selectedInstallMode === 'user'}
-						<details class="uninstall-details">
-							<summary>Uninstall command</summary>
-							<p class="muted small">
-								Remove the launcher, configuration, and service for the selected run mode.
-							</p>
-							<pre class="command">{uninstallCommand}</pre>
-							<button
-								type="button"
-								class="secondary small-btn"
-								onclick={() => copyText(uninstallCommand, 'Uninstall command')}
-							>
-								Copy uninstall command
-							</button>
-						</details>
-					{/if}
-				</div>
-			{/if}
-		</div>
-	{:else}
-		<p class="muted small">
-			Your role can view machines but does not have permission to enroll or remove them.
-		</p>
 	{/if}
 {/if}

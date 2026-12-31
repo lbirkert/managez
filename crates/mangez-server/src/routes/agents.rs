@@ -13,12 +13,9 @@ use mangez_core::{
     ResourceAction, ServerToAgent, VirtualizationInfoField, VirtualizationSnapshot, next_id,
     short_suffix,
 };
-use mangez_db::{
-    agent, agent_enrollment_token, agent_metric, agent_resource, agent_resource_metric,
-};
+use mangez_db::{agent, agent_metric, agent_resource, agent_resource_metric};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -55,6 +52,14 @@ fn is_transient_agent(agent: &agent::Model) -> bool {
         .unwrap_or(false)
 }
 
+fn is_persistent_machine(agent: &agent::Model) -> bool {
+    agent
+        .metadata
+        .get("persistent")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 fn clamp_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -71,28 +76,28 @@ fn powershell_single_quote(value: &str) -> String {
 
 fn build_install_command(
     public_url: Option<&str>,
-    token: &str,
+    api_key: &str,
     target: &str,
     mode: &str,
 ) -> Option<String> {
     let base = public_url?.trim_end_matches('/');
     let command = if target == "windows" {
         let qbase = powershell_single_quote(base);
-        let qtoken = powershell_single_quote(token);
+        let qkey = powershell_single_quote(api_key);
         let qmode = powershell_single_quote(mode);
         format!(
-            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -Token {qtoken} -Mode {qmode}\""
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing {qbase}/api/agent/install.ps1))) -ApiKey {qkey} -Mode {qmode}\""
         )
     } else {
         let qbase = shell_single_quote(base);
-        let qtoken = shell_single_quote(token);
+        let qkey = shell_single_quote(api_key);
         let shell = if matches!(mode, "system" | "transient-root") {
             "sudo sh"
         } else {
             "sh"
         };
         format!(
-            "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --token {qtoken} --mode {mode}"
+            "curl -fsSL {qbase}/api/agent/install.sh | {shell} -s -- --api-key {qkey} --mode {mode}"
         )
     };
     Some(command)
@@ -122,14 +127,14 @@ fn install_target_entries() -> Vec<(&'static str, &'static str, bool)> {
         .collect()
 }
 
-fn enrollment_install_commands(public_url: Option<&str>, token: &str) -> Vec<Value> {
+fn machine_install_commands(public_url: Option<&str>, api_key: &str) -> Vec<Value> {
     install_target_entries()
         .iter()
         .map(|(target, label, available)| {
             let commands = serde_json::Map::from_iter(INSTALL_MODES.iter().map(|mode| {
                 (
                     (*mode).to_owned(),
-                    json!(build_install_command(public_url, token, target, mode)),
+                    json!(build_install_command(public_url, api_key, target, mode)),
                 )
             }));
             json!({
@@ -142,21 +147,21 @@ fn enrollment_install_commands(public_url: Option<&str>, token: &str) -> Vec<Val
         .collect()
 }
 
-fn enrollment_token_json(
-    record: &agent_enrollment_token::Model,
-    public_url: Option<&str>,
-) -> Value {
-    let token = record.token.as_deref().unwrap_or("");
-    let install_commands = enrollment_install_commands(public_url, token);
-    let install_command = build_install_command(public_url, token, "unix", "system");
-    json!({
-        "id": record.id.to_string(),
-        "token": token,
-        "expires_at": record.expires_at,
-        "created_at": record.created_at,
-        "install_command": install_command,
-        "install_commands": install_commands,
-    })
+fn machine_install_json(machine_id: i64, api_key: Option<&str>, public_url: Option<&str>) -> Value {
+    match api_key {
+        Some(api_key) => json!({
+            "machine_id": machine_id.to_string(),
+            "api_key": api_key,
+            "install_command": build_install_command(public_url, api_key, "unix", "system"),
+            "install_commands": machine_install_commands(public_url, api_key),
+        }),
+        None => json!({
+            "machine_id": machine_id.to_string(),
+            "api_key": Value::Null,
+            "install_command": Value::Null,
+            "install_commands": [],
+        }),
+    }
 }
 
 fn request_base_url(state: &AppState, headers: &HeaderMap) -> String {
@@ -272,17 +277,16 @@ pub async fn list_agents(
 }
 
 #[derive(Debug, Deserialize)]
-pub struct CreateEnrollmentTokenRequest {
+pub struct CreateMachineRequest {
     #[serde(default)]
-    pub expires_in_minutes: Option<i64>,
+    pub name: Option<String>,
 }
 
-pub async fn create_enrollment_token(
+pub async fn create_machine(
     State(state): State<AppState>,
     auth_session: AuthSession,
     Path(project_id): Path<i64>,
-    headers: HeaderMap,
-    Json(payload): Json<CreateEnrollmentTokenRequest>,
+    Json(payload): Json<CreateMachineRequest>,
 ) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
     require_permission(
         &state.db,
@@ -292,27 +296,70 @@ pub async fn create_enrollment_token(
     )
     .await?;
 
-    let minutes = payload.expires_in_minutes.unwrap_or(60);
-    if !(1..=24 * 60).contains(&minutes) {
+    let base_name = payload
+        .name
+        .as_deref()
+        .map(|name| sanitize_field(name, "New machine", 64))
+        .unwrap_or_else(|| "New machine".to_owned());
+    if base_name.trim().is_empty() {
         return Err(ApiError::Validation(
-            "expires_in_minutes must be between 1 and 1440".to_owned(),
+            "machine name must not be empty".to_owned(),
         ));
     }
 
-    let token = generate_opaque_token();
-    let now = Utc::now().fixed_offset();
-    let expires_at = (Utc::now() + Duration::minutes(minutes)).fixed_offset();
+    let mut name = base_name.clone();
+    let mut attempts = 0;
+    loop {
+        let existing = agent::Entity::find()
+            .filter(agent::Column::ProjectId.eq(project_id))
+            .filter(agent::Column::Name.eq(&name))
+            .one(&state.db)
+            .await?;
+        if existing.is_none() {
+            break;
+        }
+        attempts += 1;
+        if attempts > 5 {
+            return Err(ApiError::Conflict(
+                "could not allocate a unique machine name".to_owned(),
+            ));
+        }
+        let prefix: String = base_name.chars().take(59).collect();
+        name = format!("{prefix}-{}", short_suffix(4));
+    }
 
-    let record = agent_enrollment_token::ActiveModel {
-        id: Set(next_id()),
+    let now = Utc::now().fixed_offset();
+    let api_key = generate_opaque_token();
+    let machine_id = next_id();
+    let record = agent::ActiveModel {
+        id: Set(machine_id),
         project_id: Set(project_id),
-        name: Set(None),
-        token_hash: Set(hash_opaque_token(&token)),
-        token: Set(Some(token.clone())),
-        created_by: Set(Some(auth_session.user.id)),
-        expires_at: Set(expires_at),
-        used_at: Set(None),
+        name: Set(name.clone()),
+        hostname: Set(String::new()),
+        os: Set(String::new()),
+        arch: Set(String::new()),
+        agent_version: Set(None),
+        token_hash: Set(hash_opaque_token(&api_key)),
+        api_key: Set(Some(api_key)),
+        status: Set("offline".to_owned()),
+        last_seen_at: Set(None),
+        uptime_seconds: Set(None),
+        cpu_percent: Set(None),
+        memory_used_bytes: Set(None),
+        memory_total_bytes: Set(None),
+        disk_used_bytes: Set(None),
+        disk_total_bytes: Set(None),
+        provider_kind: Set(None),
+        provider_version: Set(None),
+        host_info: Set(json!({})),
+        provider_info: Set(json!([])),
+        metadata: Set(json!({
+            "protocol_version": AGENT_PROTOCOL_VERSION,
+            "transient": false,
+            "persistent": true,
+        })),
         created_at: Set(now),
+        updated_at: Set(now),
     }
     .insert(&state.db)
     .await?;
@@ -321,23 +368,25 @@ pub async fn create_enrollment_token(
         &state.db,
         Some(project_id),
         Some(auth_session.user.id),
-        "agent.enrollment_token.create",
-        Some(record.id.to_string()),
-        json!({ "expires_at": expires_at }),
+        "machine.create",
+        Some(machine_id.to_string()),
+        json!({ "name": name }),
     )
     .await;
 
-    let base_url = request_base_url(&state, &headers);
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(enrollment_token_json(&record, Some(&base_url))),
+        Json(json!({
+            "id": record.id.to_string(),
+            "name": record.name,
+        })),
     ))
 }
 
-pub async fn list_enrollment_tokens(
+pub async fn get_machine_install(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path(project_id): Path<i64>,
+    Path((project_id, machine_id)): Path<(i64, i64)>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     require_permission(
@@ -348,29 +397,27 @@ pub async fn list_enrollment_tokens(
     )
     .await?;
 
-    let now = Utc::now().fixed_offset();
-    let tokens = agent_enrollment_token::Entity::find()
-        .filter(agent_enrollment_token::Column::ProjectId.eq(project_id))
-        .filter(agent_enrollment_token::Column::UsedAt.is_null())
-        .filter(agent_enrollment_token::Column::ExpiresAt.gt(now))
-        .order_by_desc(agent_enrollment_token::Column::CreatedAt)
-        .all(&state.db)
-        .await?;
+    let machine = agent::Entity::find()
+        .filter(agent::Column::Id.eq(machine_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
 
     let base_url = request_base_url(&state, &headers);
-    let items: Vec<Value> = tokens
-        .iter()
-        .map(|record| enrollment_token_json(record, Some(&base_url)))
-        .collect();
-
-    Ok(Json(json!({ "tokens": items })))
+    Ok(Json(machine_install_json(
+        machine.id,
+        machine.api_key.as_deref(),
+        Some(&base_url),
+    )))
 }
 
-pub async fn delete_enrollment_token(
+pub async fn regenerate_machine_api_key(
     State(state): State<AppState>,
     auth_session: AuthSession,
-    Path((project_id, token_id)): Path<(i64, i64)>,
-) -> ApiResult<axum::http::StatusCode> {
+    Path((project_id, machine_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
     require_permission(
         &state.db,
         project_id,
@@ -379,28 +426,37 @@ pub async fn delete_enrollment_token(
     )
     .await?;
 
-    let record = agent_enrollment_token::Entity::find()
-        .filter(agent_enrollment_token::Column::Id.eq(token_id))
-        .filter(agent_enrollment_token::Column::ProjectId.eq(project_id))
+    let machine = agent::Entity::find()
+        .filter(agent::Column::Id.eq(machine_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    agent_enrollment_token::Entity::delete_by_id(record.id)
-        .exec(&state.db)
-        .await?;
+    let api_key = generate_opaque_token();
+    let mut active: agent::ActiveModel = machine.into();
+    active.token_hash = Set(hash_opaque_token(&api_key));
+    active.api_key = Set(Some(api_key.clone()));
+    active.updated_at = Set(Utc::now().fixed_offset());
+    active.update(&state.db).await?;
+    state.agent_hub.disconnect(&machine_id).await;
 
     audit(
         &state.db,
         Some(project_id),
         Some(auth_session.user.id),
-        "agent.enrollment_token.delete",
-        Some(record.id.to_string()),
+        "machine.api_key.regenerate",
+        Some(machine_id.to_string()),
         json!({}),
     )
     .await;
 
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    let base_url = request_base_url(&state, &headers);
+    Ok(Json(machine_install_json(
+        machine_id,
+        Some(&api_key),
+        Some(&base_url),
+    )))
 }
 
 #[derive(Debug, Deserialize)]
@@ -600,40 +656,31 @@ pub async fn delete_agent(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// Public enrollment endpoint called once by `mangez-agent enroll`.
+/// Public enrollment endpoint called by `mangez-agent enroll`/`transient`.
+/// The machine's API key authenticates and identifies the existing machine row,
+/// so reinstalling the agent never loses machine metadata or history.
 pub async fn enroll(
     State(state): State<AppState>,
     Json(payload): Json<EnrollmentRequest>,
 ) -> ApiResult<Json<EnrollmentResponse>> {
-    let token = payload.token.trim();
-    if token.is_empty() {
+    let api_key = payload.api_key.trim();
+    if api_key.is_empty() {
         return Err(ApiError::Unauthorized);
     }
-    let token_hash = hash_opaque_token(token);
+    let key_hash = hash_opaque_token(api_key);
     let now = Utc::now().fixed_offset();
 
-    let txn = state.db.begin().await?;
-    let enrollment = agent_enrollment_token::Entity::find()
-        .filter(agent_enrollment_token::Column::TokenHash.eq(&token_hash))
-        .filter(agent_enrollment_token::Column::UsedAt.is_null())
-        .one(&txn)
+    let record = agent::Entity::find()
+        .filter(agent::Column::TokenHash.eq(&key_hash))
+        .one(&state.db)
         .await?
-        .ok_or_else(|| {
-            ApiError::Validation("invalid or already used enrollment token".to_owned())
-        })?;
+        .ok_or_else(|| ApiError::Validation("invalid machine API key".to_owned()))?;
 
-    if enrollment.expires_at <= now {
-        return Err(ApiError::Validation(
-            "enrollment token has expired".to_owned(),
-        ));
-    }
-
-    let project_id = enrollment.project_id;
-    let token_name = enrollment.name.clone();
-    let mut active: agent_enrollment_token::ActiveModel = enrollment.into();
-    active.used_at = Set(Some(now));
-    active.update(&txn).await?;
-
+    let agent_id = record.id;
+    let project_id = record.project_id;
+    let machine_name = record.name.clone();
+    let persistent = is_persistent_machine(&record);
+    let missing_api_key = record.api_key.is_none();
     let hostname = sanitize_field(&payload.hostname, "unknown", 128);
     let os = sanitize_field(&payload.os, "unknown", 32);
     let arch = sanitize_field(&payload.arch, "unknown", 32);
@@ -643,68 +690,22 @@ pub async fn enroll(
         .map(|v| sanitize_field(v, "", 64))
         .filter(|v| !v.is_empty());
 
-    let base_name = payload
-        .name
-        .as_deref()
-        .or(token_name.as_deref())
-        .unwrap_or(&hostname);
-    let base_name = sanitize_field(base_name, "agent", 64);
-
-    let mut name = base_name.clone();
-    let mut attempts = 0;
-    loop {
-        let existing = agent::Entity::find()
-            .filter(agent::Column::ProjectId.eq(project_id))
-            .filter(agent::Column::Name.eq(&name))
-            .one(&txn)
-            .await?;
-        if existing.is_none() {
-            break;
-        }
-        attempts += 1;
-        if attempts > 5 {
-            return Err(ApiError::Conflict(
-                "could not allocate a unique agent name; choose a different name".to_owned(),
-            ));
-        }
-        let suffix = short_suffix(4);
-        let prefix: String = base_name.chars().take(59).collect();
-        name = format!("{prefix}-{suffix}");
+    let mut active: agent::ActiveModel = record.into();
+    active.hostname = Set(hostname.clone());
+    active.os = Set(os);
+    active.arch = Set(arch);
+    active.agent_version = Set(agent_version);
+    if missing_api_key {
+        active.api_key = Set(Some(api_key.to_owned()));
     }
-
-    let agent_id = next_id();
-    let agent_token = generate_opaque_token();
-    let inserted = agent::ActiveModel {
-        id: Set(agent_id),
-        project_id: Set(project_id),
-        name: Set(name.clone()),
-        hostname: Set(hostname.clone()),
-        os: Set(os),
-        arch: Set(arch),
-        agent_version: Set(agent_version),
-        token_hash: Set(hash_opaque_token(&agent_token)),
-        status: Set("offline".to_owned()),
-        last_seen_at: Set(None),
-        uptime_seconds: Set(None),
-        cpu_percent: Set(None),
-        memory_used_bytes: Set(None),
-        memory_total_bytes: Set(None),
-        disk_used_bytes: Set(None),
-        disk_total_bytes: Set(None),
-        provider_kind: Set(None),
-        provider_version: Set(None),
-        host_info: Set(json!({})),
-        provider_info: Set(json!([])),
-        metadata: Set(json!({
-            "protocol_version": AGENT_PROTOCOL_VERSION,
-            "transient": payload.transient,
-        })),
-        created_at: Set(now),
-        updated_at: Set(now),
-    }
-    .insert(&txn)
-    .await?;
-    txn.commit().await?;
+    active.metadata = Set(json!({
+        "protocol_version": AGENT_PROTOCOL_VERSION,
+        "transient": payload.transient,
+        "persistent": persistent,
+    }));
+    active.updated_at = Set(now);
+    active.update(&state.db).await?;
+    state.agent_hub.disconnect(&agent_id).await;
 
     audit(
         &state.db,
@@ -712,15 +713,15 @@ pub async fn enroll(
         None,
         "agent.enroll",
         Some(agent_id.to_string()),
-        json!({ "name": name, "hostname": hostname }),
+        json!({ "name": machine_name, "hostname": hostname, "reinstalled": true }),
     )
     .await;
 
-    tracing::info!(%agent_id, agent_name = %inserted.name, "agent enrolled");
+    tracing::info!(%agent_id, agent_name = %machine_name, "agent enrolled");
 
     Ok(Json(EnrollmentResponse {
         agent_id,
-        agent_token,
+        agent_token: api_key.to_owned(),
         heartbeat_interval_seconds: DEFAULT_HEARTBEAT_INTERVAL_SECS,
     }))
 }
@@ -897,7 +898,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
         .await;
     if was_current {
         match agent::Entity::find_by_id(agent_id).one(&state.db).await {
-            Ok(Some(record)) if is_transient_agent(&record) => {
+            Ok(Some(record)) if is_transient_agent(&record) && !is_persistent_machine(&record) => {
                 if let Err(err) = record_status(&state.db, agent_id, "offline").await {
                     tracing::warn!(%agent_id, error = %err, "failed to mark transient agent offline");
                 }

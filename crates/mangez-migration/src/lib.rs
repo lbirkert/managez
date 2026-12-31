@@ -10,6 +10,7 @@ mod m20261236_000001_avatars;
 mod m20261237_000001_virtualization;
 mod m20261238_000001_host_details;
 mod m20261239_000001_flat_machines;
+mod m20261240_000001_machine_api_keys;
 
 pub struct Migrator;
 
@@ -27,6 +28,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261237_000001_virtualization::Migration),
             Box::new(m20261238_000001_host_details::Migration),
             Box::new(m20261239_000001_flat_machines::Migration),
+            Box::new(m20261240_000001_machine_api_keys::Migration),
         ]
     }
 }

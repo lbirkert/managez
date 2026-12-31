@@ -17,9 +17,9 @@ The current focus is **agent-first host management**: an easy-to-install outboun
 
 Implemented in the current scaffold:
 
-- **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with a one-time token, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
+- **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with the machine's API key, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
 - **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent from an explicit `--binary`/`--binary-url`, a prebuilt GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never served by or uploaded to the server). The server ships no prebuilt binaries; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
-- **Agent management API + UI** — create enrollment tokens, list/remove pending install links, copy a ready-to-run install or uninstall command, view machines in a compact clickable list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and a machine detail page with inline rename, colored line-chart CPU/RAM/disk histograms (absolute + percentage values), an embedded VNC/console panel, shutdown/reboot actions, and machine removal. The machine detail page also reports exact OS version, kernel, machine model, CPU model/cores, RAM type/speed, storage devices, and provider-specific Docker/Proxmox VE details alongside the child container/VM list. The install command no longer asks for a name; names are assigned at enrollment and edited from the machine page. The UI auto-refreshes every 5 seconds.
+- **Agent management API + UI** — add machines first, then open a machine and click **Install Agent** for the API-key install/uninstall popup with target and run-mode pickers; each machine keeps its own API key so reinstalling the agent preserves machine metadata and history, and the key can be regenerated from the popup. Machines appear in a compact clickable flat list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk) below the page heading, and a machine detail page with inline rename, colored line-chart CPU/RAM/disk histograms (absolute + percentage values), an embedded VNC/console panel, shutdown/reboot actions, and machine removal. The machine detail page also reports exact OS version, kernel, machine model, CPU model/cores, RAM type/speed, storage devices, and provider-specific Docker/Proxmox VE details alongside the flat child container/VM list. Names are assigned when adding a machine and edited from the machine page. The UI auto-refreshes every 5 seconds.
 - **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it updates itself automatically: launcher-managed services exit and let the launcher refetch, while agents started directly or in `transient`/`transient-root` mode download the matching release or build from `/api/agent/source.zip` and re-exec the new binary in place (persistent installs replace their installed executable; transient runs keep their enrollment config only in memory). Outdated agents show an **update available** badge and can also be updated remotely from the machine page; builds include the commit hash in their version.
 - **Virtualization host auto-detection** — each agent probes its host on startup: a Proxmox VE node (`/etc/pve` + `pvesh`) reports VMs and LXC containers from `/cluster/resources` plus version/cluster/node details, while a Docker host reports containers with CPU/memory/disk stats and provider info. Docker endpoints are discovered from `DOCKER_HOST`, per-user Docker Desktop/Colima/OrbStack/Rancher Desktop sockets (including user homes when the agent runs as root), and `/var/run/docker.sock`. Every isolated workload is a first-class machine: the host and each detected Docker container, Proxmox VM, and Proxmox LXC container appear flat in the sidebar and machine list with their own snowflake machine ID, avatar, status, and resource charts. Each machine has its own page at `/projects/<project>/machines/<machine-id>` with inline display-name rename (containers are renamed without changing the underlying container), Start/Stop/Restart for virtual children, and an embedded console for Docker containers and Proxmox LXC containers. Machine details are a compact copyable `Property: Value` list, and the host's provider card sits below it. Unsupported hosts stay plain standalone machines.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); uses Ghostty's default macOS terminal font pairing (bundled JetBrains Mono + Symbols Nerd Font symbols-only) for the terminal so Nerd Font glyphs render in shells while UI headings stay on a non-Nerd font, supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
@@ -104,8 +104,8 @@ docker compose up --build
 - API: <http://localhost:8080>
 
 1. Register in the UI; this creates a user, a first project, and an `owner` membership.
-2. In **Add a machine**, choose the token lifetime, then click **Generate install command**.
-3. Pick **Unix** or **Windows** and the **run mode**, copy the command, and run it on that machine. The OS family is selected explicitly in the UI (never inferred from the browser); the installer detects Linux/macOS/BSD and the machine architecture itself:
+2. In **Machines**, click **Add machine**. This creates a new machine entry and opens its page.
+3. On the machine page, click **Install Agent** (left of **All machines**). The popup shows the machine's API key and the ready-to-run install and uninstall commands. Pick **Unix** or **Windows** and the **run mode**, copy the command, and run it on that machine. The OS family is selected explicitly in the UI (never inferred from the browser); the installer detects Linux/macOS/BSD and the machine architecture itself:
    - `system` — root/admin install; systemd system service on Linux, LaunchDaemon on macOS, or SYSTEM startup task on Windows.
    - `user` — non-root install; systemd `--user` service, macOS LaunchAgent, or Windows logon task. On Linux you may need `loginctl enable-linger $USER` to survive logout.
    - `transient` — test mode; no install, package, or config is written. The downloaded/built binary lives only for the run and is discarded on exit, and the machine disappears from the dashboard when the agent stops.
@@ -115,10 +115,10 @@ docker compose up --build
 
    ```bash
    curl -fsSL 'http://localhost:8080/api/agent/install.sh' | sudo sh -s -- \
-     --token '<one-time-token>' --mode system --name 'web-1'
+     --api-key '<machine-api-key>' --mode system
    ```
 
-   The API rewrites the `{{SERVER_URL}}` placeholder in the served script to the reachable public URL, so the command carries no server or target flags. On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-Token ... -Mode ...`).
+   The API rewrites the `{{SERVER_URL}}` placeholder in the served script to the reachable public URL, so the command carries no server or target flags. On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-ApiKey ... -Mode ...`). Reinstalling with the same machine API key keeps the existing machine row, display name, avatar, metrics history, and settings.
 
 4. The installer tries the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `mangez-agent` locally with Rust if no release binary is available. It enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click a machine in the list or sidebar to open its page for inline rename, resource histograms, the embedded **VNC**/**Console** panel, and shutdown/reboot controls. VNC connects to a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`). The agent automatically starts or provisions a local VNC server on demand; set `"vnc_auto": false` in `agent.json` to disable this, or `"vnc_password": "…"` to protect managed servers. Each install box also includes a ready-to-copy uninstall command (`uninstall-agent.sh` / `uninstall-agent.ps1`).
@@ -225,7 +225,7 @@ The dev server serves its embedded source archive at `/api/agent/source.zip`, so
 
 ```bash
 curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
-  --token '<token>' --mode transient
+  --api-key '<machine-api-key>' --mode transient
 ```
 
 For a root transient session use `--mode transient-root` under `sudo sh` (or pick **Transient (root)** in the UI).
@@ -280,8 +280,9 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/agents` | List host machines with status, latest metrics, provider kind/version, and flat child machine objects (`id` is the child's snowflake machine ID, `resource_id` is the provider ID) |
 | PATCH | `/api/projects/{id}/machines/{mid}` | Rename a host machine or a Docker/Proxmox child machine display name |
 | GET | `/api/projects/{id}/machines/{mid}/metrics?minutes=60` | Unified histogram samples for a host or child machine |
-| GET/POST | `/api/projects/{id}/agents/enrollment-tokens` | List pending enrollment links / create one-time token + install commands |
-| DELETE | `/api/projects/{id}/agents/enrollment-tokens/{tid}` | Revoke a pending enrollment link |
+| POST | `/api/projects/{id}/machines` | Create a machine entry and return its snowflake ID |
+| GET | `/api/projects/{id}/machines/{mid}/install` | Get the machine API key and install/uninstall commands (requires `agents.manage`) |
+| POST | `/api/projects/{id}/machines/{mid}/api-key` | Regenerate the machine API key and disconnect the current agent (requires `agents.manage`) |
 | DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
 | GET | `/api/projects/{id}/agents/{aid}/terminal` | WebSocket: browser terminal session (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
@@ -290,7 +291,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | POST | `/api/projects/{id}/agents/{aid}/update` | Ask an online agent to restart and fetch the server-matching version (requires `agents.manage`) |
 | GET | `/api/projects/{id}/agents/{aid}/resources/{rid}/terminal` | WebSocket: container/LXC console through the host agent (requires `console.access`) |
 | POST | `/api/projects/{id}/agents/{aid}/resources/{rid}/actions` | Send `start`, `stop`, or `restart` for a detected VM/container (requires `resources.control`) |
-| POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
+| POST | `/api/agent/enroll` | Public: enroll using the machine API key, returns the same agent ID and token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script (Linux/macOS/BSD) |
 | GET | `/api/agent/install.ps1` | Public: Windows installer script |
@@ -311,11 +312,11 @@ Invitation links are generated by the web UI using the browser's current origin 
 | `operator` | Agents read, resource read/control, console access |
 | `viewer` | Agents read, resource and provider read access (no console access) |
 
-Agent enrollment token creation and agent removal require `agents.manage` (`owner`/`admin`). All agent management routes are project-scoped. Only owners can rename/delete a project or grant/remove owner role; a project must always retain at least one owner. Invitations use one-time, expiring, hashed tokens and are restricted to the invited email address. Permissions are enforced server-side; the frontend is not trusted for authorization.
+Machine creation, API-key access/regeneration, and machine removal require `agents.manage` (`owner`/`admin`). All agent management routes are project-scoped. Only owners can rename/delete a project or grant/remove owner role; a project must always retain at least one owner. Invitations use one-time, expiring, hashed tokens and are restricted to the invited email address. Permissions are enforced server-side; the frontend is not trusted for authorization.
 
 ## Agent protocol
 
-- Enrollment: `POST /api/agent/enroll` with `{ token, name?, hostname, os, arch, agent_version? }`; the one-time token is hashed at rest, marked used, and bound to a new agent row. The response contains `{ agent_id, agent_token, heartbeat_interval_seconds }`.
+- Enrollment: `POST /api/agent/enroll` with `{ api_key, hostname, os, arch, agent_version?, transient? }` (`token` is accepted as a legacy alias); the API key is looked up by its SHA-256 hash on an existing machine row, which is updated and returned. The response contains `{ agent_id, agent_token, heartbeat_interval_seconds }`.
 - Connection: outbound WebSocket to `/api/agent/connect/{agent_id}` using `x-mangez-agent-token`. Token is stored hashed (SHA-256) server-side; agent config is `0600`.
 - Heartbeats: JSON messages tagged by `type` (`heartbeat`, `connected`, `heartbeat_ack`, `error`), protocol version `1`, default interval 15 seconds (minimum 5).
 - Metrics currently reported: CPU percentage, memory used/total bytes, disk used/total bytes, uptime.
@@ -328,7 +329,7 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 
 - Passwords hashed with Argon2id; minimum length 12
 - Session and agent tokens are random opaque values stored only as SHA-256 hashes; session cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
-- Enrollment tokens are one-time, expiring, and hashed at rest
+- Machine API keys are random opaque values stored hashed at rest (the dashboard displays the key for machine management); regenerating a key invalidates the previous one
 - Row-level checks via project memberships; audit events for auth, project, member, invitation, provider, and agent actions
 - Serve the API over HTTPS/TLS in production so agent tokens and sessions are protected in transit
 - Provider credential encryption (`credentials_encrypted`) is modelled in the schema but encryption/decryption is **not implemented yet** — do not store real production credentials until master-key envelope encryption lands

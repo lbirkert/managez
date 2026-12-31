@@ -13,9 +13,10 @@ pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 15;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnrollmentRequest {
-    /// One-time enrollment token generated from the UI/API.
-    pub token: String,
-    /// Optional display name; falls back to the token name, then hostname.
+    /// Long-lived API key assigned to the machine.
+    #[serde(alias = "token")]
+    pub api_key: String,
+    /// Accepted for backward compatibility; machine names are managed by the dashboard.
     #[serde(default)]
     pub name: Option<String>,
     pub hostname: String,

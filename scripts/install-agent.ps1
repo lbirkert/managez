@@ -1,13 +1,14 @@
 # mangez-agent installer for Windows.
 #
 # The server embeds its URL into this script before serving it. Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://mangez.example.com/api/agent/install.ps1'))) -Token 'TOKEN' -Mode 'system'"
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://mangez.example.com/api/agent/install.ps1'))) -ApiKey 'KEY' -Mode 'system'"
 #
 # The installer tries to download a prebuilt GitHub release binary first. If
 # none is available it downloads the server's agent source archive and builds
 # the agent locally with Rust (binaries are never uploaded to the server).
 param(
-    [string]$Token = '',
+    [Alias('Token')]
+    [string]$ApiKey = '',
     [ValidateSet('system', 'user', 'transient', 'transient-root')]
     [string]$Mode = 'system',
     [string]$Name = '',
@@ -24,7 +25,8 @@ if ($Help) {
 Install and enroll the mangez agent on Windows.
 
 Options:
-  -Token TOKEN       One-time enrollment token (required)
+  -ApiKey KEY        Machine API key from the dashboard (required)
+                     (-Token is accepted as an alias)
   -Mode MODE         system (default, Administrator, startup task),
                      user (non-admin, logon task), transient (test run;
                      no install or config, removed on stop) or transient-root
@@ -56,8 +58,8 @@ function PsQuote([string]$Value) {
     return "'" + $Value.Replace("'", "''") + "'"
 }
 
-if ([string]::IsNullOrWhiteSpace($Token)) {
-    Fail '-Token is required'
+if ([string]::IsNullOrWhiteSpace($ApiKey)) {
+    Fail '-ApiKey is required'
 }
 if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Contains('{')) {
     Fail 'this installer must be downloaded from a mangez server'
@@ -205,7 +207,7 @@ try {
 
     if ($Mode -eq 'transient' -or $Mode -eq 'transient-root') {
         Write-Host 'Starting transient mangez-agent (no config or files are kept)...'
-        $transientArgs = @('transient', '--server', $Server, '--token', $Token)
+        $transientArgs = @('transient', '--server', $Server, '--api-key', $ApiKey)
         if ($Name) { $transientArgs += @('--name', $Name) }
         if ($VncTarget) { $transientArgs += @('--vnc-target', $VncTarget) }
         & $tmpBin @transientArgs
@@ -217,7 +219,7 @@ try {
     New-Item -ItemType Directory -Force -Path $configDir | Out-Null
 
     Write-Host "Enrolling agent with $Server..."
-    $enrollArgs = @('enroll', '--server', $Server, '--token', $Token, '--config', $configPath)
+    $enrollArgs = @('enroll', '--server', $Server, '--api-key', $ApiKey, '--config', $configPath)
     if ($Name) { $enrollArgs += @('--name', $Name) }
     if ($VncTarget) { $enrollArgs += @('--vnc-target', $VncTarget) }
     & $tmpBin @enrollArgs

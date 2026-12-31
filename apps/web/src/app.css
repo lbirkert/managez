@@ -634,6 +634,15 @@ body.resizing-sidebar {
 	max-width: 640px;
 }
 
+.section-head > .section-actions,
+.section-head > .machine-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	flex-wrap: wrap;
+	max-width: none;
+}
+
 .section-head p {
 	margin-top: 0.25rem;
 	font-size: 0.8rem;
@@ -2156,6 +2165,24 @@ body.resizing-sidebar {
 
 .console-unavailable {
 	margin: 0;
+}
+
+.install-popup .install-box {
+	margin-top: 0;
+}
+
+.install-popup .install-box + .install-box {
+	margin-top: 0.75rem;
+}
+
+.install-key {
+	margin: 0;
+	white-space: pre-wrap;
+	word-break: break-all;
+}
+
+.install-uninstall-head {
+	margin-top: 1.25rem;
 }
 
 .sidebar-resource.active {

@@ -45,14 +45,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Enroll this machine using a one-time enrollment token.
+    /// Enroll this machine using its machine API key.
     Enroll {
         /// Base URL of the mangez server, e.g. https://mangez.example.com
         #[arg(long)]
         server: String,
-        /// One-time enrollment token from the mangez UI/API.
-        #[arg(long)]
-        token: String,
+        /// Machine API key from the machine's Install Agent popup.
+        #[arg(long = "api-key", alias = "token")]
+        api_key: String,
         /// Optional friendly display name for this machine.
         #[arg(long)]
         name: Option<String>,
@@ -62,14 +62,14 @@ enum Command {
     },
     /// Connect to the server and send metrics heartbeats.
     Run,
-    /// Enroll without writing config and run transiently; removed when stopped.
+    /// Enroll without writing config and run transiently.
     Transient {
         /// Base URL of the mangez server, e.g. https://mangez.example.com
         #[arg(long)]
         server: String,
-        /// One-time enrollment token from the mangez UI/API.
-        #[arg(long)]
-        token: String,
+        /// Machine API key from the machine's Install Agent popup.
+        #[arg(long = "api-key", alias = "token")]
+        api_key: String,
         /// Optional friendly display name for this machine.
         #[arg(long)]
         name: Option<String>,
@@ -95,17 +95,17 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Enroll {
             server,
-            token,
+            api_key,
             name,
             vnc_target,
-        } => enroll(&server, &token, name.as_deref(), &vnc_target, &cli.config).await,
+        } => enroll(&server, &api_key, name.as_deref(), &vnc_target, &cli.config).await,
         Command::Run => run_agent(&cli.config).await,
         Command::Transient {
             server,
-            token,
+            api_key,
             name,
             vnc_target,
-        } => run_transient(&server, &token, name.as_deref(), &vnc_target).await,
+        } => run_transient(&server, &api_key, name.as_deref(), &vnc_target).await,
         Command::Status => {
             let config = AgentConfig::load(&cli.config)?;
             println!("config: {}", cli.config.display());
@@ -150,15 +150,15 @@ fn normalize_server_url(raw: &str) -> Result<String> {
 
 async fn enroll_remote(
     server: &str,
-    token: &str,
+    api_key: &str,
     name: Option<&str>,
     vnc_target: &str,
     transient: bool,
 ) -> Result<(AgentConfig, String)> {
     let server_url = normalize_server_url(server)?;
-    let token = token.trim();
-    if token.is_empty() {
-        bail!("enrollment token must not be empty");
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        bail!("machine API key must not be empty");
     }
 
     let hostname = sysinfo::System::host_name()
@@ -166,7 +166,7 @@ async fn enroll_remote(
         .filter(|h| !h.trim().is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
     let payload = EnrollmentRequest {
-        token: token.to_owned(),
+        api_key: api_key.to_owned(),
         name: name
             .map(str::trim)
             .filter(|n| !n.is_empty())
@@ -211,12 +211,12 @@ async fn enroll_remote(
 
 async fn enroll(
     server: &str,
-    token: &str,
+    api_key: &str,
     name: Option<&str>,
     vnc_target: &str,
     config_path: &Path,
 ) -> Result<()> {
-    let (config, hostname) = enroll_remote(server, token, name, vnc_target, false).await?;
+    let (config, hostname) = enroll_remote(server, api_key, name, vnc_target, false).await?;
     config.save(config_path)?;
 
     println!("Enrolled {} as agent {}", hostname, config.agent_id);
@@ -226,11 +226,11 @@ async fn enroll(
 
 async fn run_transient(
     server: &str,
-    token: &str,
+    api_key: &str,
     name: Option<&str>,
     vnc_target: &str,
 ) -> Result<()> {
-    let (config, hostname) = enroll_remote(server, token, name, vnc_target, true).await?;
+    let (config, hostname) = enroll_remote(server, api_key, name, vnc_target, true).await?;
     println!(
         "Enrolled {} transiently as agent {} (no configuration written)",
         hostname, config.agent_id

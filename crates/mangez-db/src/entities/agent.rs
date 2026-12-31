@@ -14,6 +14,8 @@ pub struct Model {
     pub agent_version: Option<String>,
     #[serde(skip_serializing)]
     pub token_hash: String,
+    #[serde(skip_serializing)]
+    pub api_key: Option<String>,
     pub status: String,
     pub last_seen_at: Option<DateTimeWithTimeZone>,
     pub uptime_seconds: Option<i64>,

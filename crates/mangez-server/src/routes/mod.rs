@@ -123,6 +123,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/projects/{project_id}/agents", get(agents::list_agents))
         .route(
+            "/projects/{project_id}/machines",
+            post(agents::create_machine),
+        )
+        .route(
             "/projects/{project_id}/machines/{machine_id}",
             patch(agents::rename_machine),
         )
@@ -131,12 +135,12 @@ pub fn build_router(state: AppState) -> Router {
             get(agents::get_machine_metrics),
         )
         .route(
-            "/projects/{project_id}/agents/enrollment-tokens",
-            get(agents::list_enrollment_tokens).post(agents::create_enrollment_token),
+            "/projects/{project_id}/machines/{machine_id}/install",
+            get(agents::get_machine_install),
         )
         .route(
-            "/projects/{project_id}/agents/enrollment-tokens/{token_id}",
-            delete(agents::delete_enrollment_token),
+            "/projects/{project_id}/machines/{machine_id}/api-key",
+            post(agents::regenerate_machine_api_key),
         )
         .route(
             "/projects/{project_id}/agents/{agent_id}",

@@ -6,11 +6,13 @@
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
+	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
 		api,
+		apiBase,
 		formatBytes,
 		formatDateTime,
 		formatDuration,
@@ -77,6 +79,27 @@
 		)
 	);
 
+	type InstallMode = 'system' | 'user' | 'transient' | 'transient-root';
+	type InstallTarget = {
+		target: string;
+		label: string;
+		available?: boolean;
+		commands?: Partial<Record<InstallMode, string | null>>;
+		command?: string | null;
+	};
+	type MachineInstall = {
+		machine_id: string;
+		api_key: string | null;
+		install_command: string | null;
+		install_commands?: InstallTarget[];
+	};
+	const installModeOptions: { value: InstallMode; label: string; hint: string }[] = [
+		{ value: 'system', label: 'System', hint: 'System service (root): systemd/launchd daemon or Windows service.' },
+		{ value: 'user', label: 'User', hint: 'User service without root: systemd --user/launchd agent or logon task.' },
+		{ value: 'transient', label: 'Transient', hint: 'Test mode: no files or service; removed when stopped.' },
+		{ value: 'transient-root', label: 'Transient (root)', hint: 'Test mode as root; enables automatic host setup.' }
+	];
+
 	const canOpenConsole = $derived(
 		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
 	);
@@ -106,6 +129,53 @@
 	let loadedKey = '';
 	let detailsCopied = $state(false);
 	let detailsCopyTimer: ReturnType<typeof setTimeout> | undefined;
+	let installOpen = $state(false);
+	let installLoading = $state(false);
+	let installError = $state('');
+	let installData = $state<MachineInstall | null>(null);
+	let selectedInstallTarget = $state('');
+	let selectedInstallMode = $state<InstallMode>('system');
+	let installCopyStatus = $state('');
+	let installCopyTimer: ReturnType<typeof setTimeout> | undefined;
+	let keyBusy = $state(false);
+	let keyError = $state('');
+
+	const installTargets = $derived(installData?.install_commands ?? []);
+	const activeInstallTarget = $derived(
+		installTargets.find((target) => target.target === selectedInstallTarget) ??
+			installTargets[0] ??
+			null
+	);
+	const installBase = $derived(
+		(apiBase || (typeof window !== 'undefined' ? window.location.origin : '')).replace(/\/$/, '')
+	);
+	const installCommand = $derived.by(() => {
+		if (!installData?.api_key || !activeInstallTarget) return '';
+		const fromTarget =
+			activeInstallTarget.commands?.[selectedInstallMode] ?? activeInstallTarget.command ?? null;
+		if (fromTarget) return fromTarget;
+		const base = installBase;
+		if (activeInstallTarget.target === 'windows') {
+			const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+			return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${quote(`${base}/api/agent/install.ps1`)}))) -ApiKey ${quote(installData.api_key)} -Mode ${quote(selectedInstallMode)}"`;
+		}
+		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+		const runner =
+			selectedInstallMode === 'system' || selectedInstallMode === 'transient-root' ? 'sudo sh' : 'sh';
+		return `curl -fsSL ${quote(base)}/api/agent/install.sh | ${runner} -s -- --api-key ${quote(installData.api_key)} --mode ${selectedInstallMode}`;
+	});
+	const uninstallCommand = $derived.by(() => {
+		if (selectedInstallMode === 'transient' || selectedInstallMode === 'transient-root') return '';
+		const base = installBase;
+		const mode = selectedInstallMode === 'system' ? 'system' : 'user';
+		if (activeInstallTarget?.target === 'windows') {
+			const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+			return `powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing ${quote(`${base}/api/agent/uninstall.ps1`)}))) -Mode ${quote(mode)}"`;
+		}
+		const quote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+		const runner = mode === 'system' ? 'sudo sh' : 'sh';
+		return `curl -fsSL ${quote(base)}/api/agent/uninstall.sh | ${runner} -s -- --mode ${mode}`;
+	});
 
 	const cpuSeries = $derived(
 		samples.map((sample) => ({ timestamp: sample.recorded_at, value: sample.cpu_percent }))
@@ -284,7 +354,72 @@
 		if (metricsTimer) clearInterval(metricsTimer);
 		if (renameTimer) clearTimeout(renameTimer);
 		if (detailsCopyTimer) clearTimeout(detailsCopyTimer);
+		if (installCopyTimer) clearTimeout(installCopyTimer);
 	});
+
+	async function openInstall() {
+		if (!projectId || !machineId) return;
+		installOpen = true;
+		installLoading = true;
+		installError = '';
+		keyError = '';
+		installCopyStatus = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/machines/${machineId}/install`);
+			if (!res.ok) {
+				installError = await responseError(res, 'Failed to load install instructions');
+				return;
+			}
+			const payload = (await res.json()) as MachineInstall;
+			installData = payload;
+			selectedInstallTarget = payload.install_commands?.[0]?.target ?? '';
+			selectedInstallMode = 'system';
+		} catch {
+			installError = 'API unreachable';
+		} finally {
+			installLoading = false;
+		}
+	}
+
+	async function regenerateMachineKey() {
+		if (!projectId || !machineId || keyBusy) return;
+		const confirmed = await confirmAction({
+			title: 'Regenerate API key',
+			message: 'Generate a new API key for this machine? The current API key stops working and the agent must be reinstalled with the new key.',
+			confirmLabel: 'Regenerate key',
+			danger: true
+		});
+		if (!confirmed) return;
+		keyBusy = true;
+		keyError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/machines/${machineId}/api-key`, {
+				method: 'POST'
+			});
+			if (!res.ok) {
+				keyError = await responseError(res, 'Could not regenerate API key');
+				return;
+			}
+			installData = (await res.json()) as MachineInstall;
+			selectedInstallTarget = installData.install_commands?.[0]?.target ?? selectedInstallTarget;
+			await loadAgents(projectId, true);
+		} catch {
+			keyError = 'API unreachable';
+		} finally {
+			keyBusy = false;
+		}
+	}
+
+	async function copyInstallText(text: string, label: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			installCopyStatus = `${label} copied`;
+		} catch {
+			installCopyStatus = 'Copy failed';
+		}
+		if (installCopyTimer) clearTimeout(installCopyTimer);
+		installCopyTimer = setTimeout(() => (installCopyStatus = ''), 2000);
+	}
 
 	async function copyDetails() {
 		try {
@@ -566,9 +701,16 @@
 				<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
 			{/if}
 		</div>
-		<a class="btn secondary small-btn" href={`/projects/${projectId}/machines`}>
-			All machines
-		</a>
+		<div class="machine-header-actions">
+			{#if !isResource && canManageAgents}
+				<button type="button" class="secondary small-btn" onclick={openInstall}>
+					Install Agent
+				</button>
+			{/if}
+			<a class="btn secondary small-btn" href={`/projects/${projectId}/machines`}>
+				All machines
+			</a>
+		</div>
 	</section>
 
 	{#if actionError}
@@ -854,5 +996,119 @@
 				</div>
 			{/if}
 		</section>
+	{/if}
+
+	{#if !isResource && canManageAgents}
+		<Popup open={installOpen} title="Install Agent" size="lg" onclose={() => (installOpen = false)}>
+			{#if installLoading}
+				<p class="muted">Loading install instructions…</p>
+			{:else if installError}
+				<p class="error">{installError}</p>
+			{:else if installData}
+				<div class="install-popup">
+					<div class="install-box">
+						<div class="install-head">
+							<span class="target-picker-label">Machine API key</span>
+							<div class="inline-actions">
+								{#if installData.api_key}
+									<button
+										type="button"
+										class="secondary small-btn"
+										onclick={() => copyInstallText(installData?.api_key ?? '', 'API key')}
+									>
+										Copy
+									</button>
+								{/if}
+								<button
+									type="button"
+									class="secondary small-btn"
+									disabled={keyBusy}
+									onclick={regenerateMachineKey}
+								>
+									{keyBusy ? 'Regenerating…' : 'Regenerate API key'}
+								</button>
+							</div>
+						</div>
+						{#if installData.api_key}
+							<pre class="command install-key">{installData.api_key}</pre>
+						{:else}
+							<p class="muted small">
+								No API key is stored for this machine. Regenerate the key to install the agent.
+							</p>
+						{/if}
+						{#if keyError}
+							<p class="error small">{keyError}</p>
+						{/if}
+					</div>
+
+					<div class="install-box">
+						<div class="segmented install-options" role="group" aria-label="Install options">
+							{#each installTargets as target (target.target)}
+								<button
+									type="button"
+									class={`segment ${activeInstallTarget?.target === target.target ? 'active' : ''}`}
+									title={target.label}
+									onclick={() => (selectedInstallTarget = target.target)}
+								>
+									{target.label}
+								</button>
+							{/each}
+							<span class="segment-divider" aria-hidden="true"></span>
+							{#each installModeOptions as option (option.value)}
+								<button
+									type="button"
+									class={`segment ${selectedInstallMode === option.value ? 'active' : ''}`}
+									title={option.hint}
+									onclick={() => (selectedInstallMode = option.value)}
+								>
+									{option.label}
+								</button>
+							{/each}
+						</div>
+
+						{#if installCommand}
+							<div class="install-head">
+								<span class="target-picker-label">Install</span>
+								<button
+									type="button"
+									class="secondary small-btn"
+									onclick={() => copyInstallText(installCommand, 'Install command')}
+								>
+									Copy
+								</button>
+							</div>
+							<pre class="command">{installCommand}</pre>
+						{:else}
+							<p class="muted small">
+								Could not build an install command. Configure PUBLIC_URL on the server.
+							</p>
+						{/if}
+
+						{#if selectedInstallMode === 'transient' || selectedInstallMode === 'transient-root'}
+							<p class="muted small">
+								Transient agents install no files or service. Stopping the agent removes the
+								machine from the dashboard.
+							</p>
+						{:else}
+							<div class="install-head install-uninstall-head">
+								<span class="target-picker-label">Uninstall</span>
+								<button
+									type="button"
+									class="secondary small-btn"
+									onclick={() => copyInstallText(uninstallCommand, 'Uninstall command')}
+								>
+									Copy
+								</button>
+							</div>
+							<pre class="command">{uninstallCommand}</pre>
+						{/if}
+
+						{#if installCopyStatus}
+							<p class="ok small">{installCopyStatus}</p>
+						{/if}
+					</div>
+				</div>
+			{/if}
+		</Popup>
 	{/if}
 {/if}
