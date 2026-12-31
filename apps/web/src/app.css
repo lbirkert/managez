@@ -436,18 +436,43 @@ body.resizing-sidebar {
 	gap: 0.55rem;
 	flex: 1;
 	min-width: 0;
-	padding: 0.35rem;
+	padding: 0.35rem 0.55rem;
 	border: 1px solid transparent;
 	border-radius: var(--radius-2);
 	background: transparent;
-	color: inherit;
+	color: var(--text-2);
 	text-align: left;
 }
 
-.sidebar-account:hover:not(:disabled),
-.sidebar-account.active {
-	border-color: var(--border);
+.sidebar-account:hover:not(:disabled) {
+	border-color: transparent;
 	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.sidebar-account.active {
+	border-color: var(--text);
+	background: var(--text);
+	color: var(--bg);
+}
+
+.sidebar-account.active:hover:not(:disabled) {
+	border-color: var(--text);
+	background: var(--text);
+	color: var(--bg);
+}
+
+.sidebar-account.active .sidebar-user,
+.sidebar-account.active .sidebar-email {
+	color: var(--bg);
+}
+
+.sidebar-account.active .sidebar-email {
+	opacity: 0.68;
+}
+
+.sidebar-account.active .entity-avatar {
+	border-color: var(--bg);
 }
 
 .entity-avatar {
