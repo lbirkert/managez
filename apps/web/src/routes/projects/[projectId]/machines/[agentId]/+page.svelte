@@ -703,7 +703,7 @@
 		</div>
 		<div class="machine-header-actions">
 			{#if !isResource && canManageAgents}
-				<button type="button" class="secondary small-btn" onclick={openInstall}>
+				<button type="button" class="secondary" onclick={openInstall}>
 					Install Agent
 				</button>
 			{/if}
