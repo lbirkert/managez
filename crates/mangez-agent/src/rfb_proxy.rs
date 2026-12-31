@@ -94,7 +94,11 @@ fn vnc_auth_response(password: &str, challenge: &[u8]) -> Result<Vec<u8>, String
     let mut key = [0_u8; 8];
     let password = password.as_bytes();
     let length = password.len().min(8);
-    key[..length].copy_from_slice(&password[..length]);
+    for (slot, byte) in key.iter_mut().zip(password.iter().take(length)) {
+        // VNC authentication uses the DES key with the bits of every password
+        // byte reversed, unlike the standard DES key representation.
+        *slot = byte.reverse_bits();
+    }
     let cipher = Des::new_from_slice(&key).map_err(|_| "invalid VNC password".to_owned())?;
     let mut response = Vec::with_capacity(challenge.len());
     for chunk in challenge.chunks_exact(8) {
@@ -295,6 +299,17 @@ mod tests {
         assert_eq!(
             block.as_slice(),
             &[0x85, 0xE8, 0x13, 0x54, 0x0F, 0x0A, 0xB4, 0x05]
+        );
+    }
+
+    #[test]
+    fn vnc_auth_reverses_password_key_bits() {
+        // Matches noVNC's RFB.genDES("secret", challenge).
+        let challenge = [0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+        let response = vnc_auth_response("secret", &challenge).expect("vnc auth response");
+        assert_eq!(
+            response.as_slice(),
+            &[0x2D, 0x2A, 0x0D, 0xD3, 0x83, 0x42, 0x6C, 0x2E]
         );
     }
 }
