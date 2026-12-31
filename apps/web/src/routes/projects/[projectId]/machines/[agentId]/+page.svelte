@@ -320,10 +320,6 @@
 				{#if renameError}
 					<p class="error small">{renameError}</p>
 				{/if}
-				<p class="muted small">
-					{agent.hostname} · {agent.os}/{agent.arch}
-					{#if agent.agent_version}· v{agent.agent_version}{/if}
-				</p>
 			</div>
 			<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 				{agent.online ? 'online' : 'offline'}
