@@ -25,6 +25,8 @@ use crate::agent_hub::{TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
+use crate::routes::avatars::remove_owner_avatar;
+use crate::routes::util::avatar_url;
 use crate::state::AppState;
 
 fn sanitize_field(raw: &str, fallback: &str, max_len: usize) -> String {
@@ -209,6 +211,7 @@ pub async fn list_agents(
             "id": a.id.to_string(),
             "project_id": a.project_id.to_string(),
             "name": a.name,
+            "avatar_url": avatar_url("agent", a.id),
             "hostname": a.hostname,
             "os": a.os,
             "arch": a.arch,
@@ -453,6 +456,7 @@ pub async fn delete_agent(
     agent::Entity::delete_by_id(agent.id)
         .exec(&state.db)
         .await?;
+    let _ = remove_owner_avatar(&state.db, "agent", agent_id).await;
     state.agent_hub.disconnect(&agent_id).await;
 
     audit(
@@ -741,6 +745,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                 if let Err(err) = agent::Entity::delete_by_id(agent_id).exec(&state.db).await {
                     tracing::warn!(%agent_id, error = %err, "failed to remove transient agent");
                 } else {
+                    let _ = remove_owner_avatar(&state.db, "agent", agent_id).await;
                     tracing::info!(%agent_id, agent_name = %record.name, "transient agent disconnected and removed");
                 }
             }

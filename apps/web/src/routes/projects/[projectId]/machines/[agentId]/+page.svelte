@@ -2,7 +2,9 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Pencil } from '@lucide/svelte';
+	import { X } from '@lucide/svelte';
+	import Avatar from '#lib/Avatar.svelte';
+	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
@@ -16,6 +18,7 @@
 		projectState,
 		responseError,
 		session,
+		setAgentAvatar,
 		usagePercent,
 		type MetricSample
 	} from '#lib/state.svelte.js';
@@ -48,10 +51,12 @@
 	let actionError = $state('');
 	let removeBusy = $state(false);
 	let consoleMode = $state<'vnc' | 'terminal' | null>(null);
-	let editingName = $state(false);
 	let nameDraft = $state('');
+	let renameFocused = $state(false);
 	let renameBusy = $state(false);
 	let renameError = $state('');
+	let renameTimer: ReturnType<typeof setTimeout> | undefined;
+	let renameBase = '';
 	let metricsTimer: ReturnType<typeof setInterval> | undefined;
 	let loadedKey = '';
 
@@ -73,6 +78,19 @@
 	const latestSample = $derived(samples.length > 0 ? samples[samples.length - 1] : null);
 
 	$effect(() => {
+		const current = agent;
+		if (!current) return;
+		if (!renameFocused) {
+			if (renameBase !== current.name) {
+				renameBase = current.name;
+				nameDraft = current.name;
+			}
+		} else {
+			renameBase = current.name;
+		}
+	});
+
+	$effect(() => {
 		const key = `${projectId}/${agentId}`;
 		if (!projectId || !agentId || loadedKey === key) return;
 		loadedKey = key;
@@ -80,7 +98,6 @@
 		metricsError = '';
 		actionMessage = '';
 		actionError = '';
-		editingName = false;
 		renameError = '';
 		consoleMode = null;
 		if (projectState.loadedProjectId !== projectId) {
@@ -95,6 +112,7 @@
 
 	onDestroy(() => {
 		if (metricsTimer) clearInterval(metricsTimer);
+		if (renameTimer) clearTimeout(renameTimer);
 	});
 
 	async function loadMetrics(silent = false) {
@@ -146,19 +164,32 @@
 		}
 	}
 
-	function startRename() {
-		if (!agent) return;
-		nameDraft = agent.name;
-		renameError = '';
-		editingName = true;
+	function scheduleRename() {
+		if (renameTimer) clearTimeout(renameTimer);
+		renameTimer = setTimeout(() => {
+			renameTimer = undefined;
+			void saveRename();
+		}, 700);
 	}
 
-	async function renameAgent(event: SubmitEvent) {
-		event.preventDefault();
-		if (!agent || !projectId || !agentId) return;
+	async function saveRename() {
+		if (!agent || !projectId || !agentId || renameBusy || !canManageAgents) return;
+		if (renameTimer) {
+			clearTimeout(renameTimer);
+			renameTimer = undefined;
+		}
 		const nextName = nameDraft.trim();
+		if (nextName === agent.name) {
+			nameDraft = agent.name;
+			renameError = '';
+			return;
+		}
 		if (!nextName) {
 			renameError = 'Machine name cannot be empty.';
+			return;
+		}
+		if (nextName.length > 100) {
+			renameError = 'Machine name must be at most 100 characters.';
 			return;
 		}
 		renameBusy = true;
@@ -172,12 +203,38 @@
 				renameError = await responseError(res, 'Could not rename machine');
 				return;
 			}
+			nameDraft = nextName;
 			await loadAgents(projectId, true);
-			editingName = false;
 		} catch {
 			renameError = 'API unreachable';
 		} finally {
 			renameBusy = false;
+		}
+	}
+
+	function handleNameBlur() {
+		renameFocused = false;
+		if (renameTimer) {
+			clearTimeout(renameTimer);
+			renameTimer = undefined;
+		}
+		if (!nameDraft.trim()) {
+			nameDraft = agent?.name ?? '';
+			renameError = '';
+			return;
+		}
+		void saveRename();
+	}
+
+	function handleNameKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			event.currentTarget instanceof HTMLElement && event.currentTarget.blur();
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			nameDraft = agent?.name ?? '';
+			renameError = '';
+			if (event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
 		}
 	}
 
@@ -221,47 +278,32 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
+			<Avatar name={agent.name} url={agent.avatar_url} size={38} />
 			<div class="machine-ident">
-				{#if editingName}
-					<form class="machine-rename-form" onsubmit={renameAgent}>
+				<div class="machine-name-line">
+					{#if canManageAgents}
 						<input
+							class="machine-title-input"
 							type="text"
 							maxlength="100"
 							aria-label="Machine name"
-							bind:value={nameDraft}
-							required
-						/>
-						<button type="submit" class="small-btn" disabled={renameBusy}>
-							{renameBusy ? 'Saving…' : 'Save'}
-						</button>
-						<button
-							type="button"
-							class="secondary small-btn"
-							disabled={renameBusy}
-							onclick={() => {
-								editingName = false;
+							spellcheck="false"
+							value={nameDraft}
+							onfocus={() => {
+								renameFocused = true;
 								renameError = '';
 							}}
-						>
-							Cancel
-						</button>
-					</form>
-				{:else}
-					<div class="machine-name-line">
+							oninput={(event) => {
+								nameDraft = event.currentTarget.value;
+								scheduleRename();
+							}}
+							onblur={handleNameBlur}
+							onkeydown={handleNameKeydown}
+						/>
+					{:else}
 						<h2>{agent.name}</h2>
-						{#if canManageAgents}
-							<button
-								type="button"
-								class="secondary small-btn machine-rename-btn"
-								title="Rename machine"
-								aria-label="Rename machine"
-								onclick={startRename}
-							>
-								<Pencil size={14} />
-							</button>
-						{/if}
-					</div>
-				{/if}
+					{/if}
+				</div>
 				{#if renameError}
 					<p class="error small">{renameError}</p>
 				{/if}
@@ -311,69 +353,6 @@
 			</button>
 		{/if}
 	</div>
-
-	{#if canOpenConsole}
-		<section class="console-panel" aria-label="Machine console">
-			{#if consoleMode === null}
-				<div class="console-idle">
-					<button
-						type="button"
-						class="console-launch"
-						disabled={!agent.online}
-						title={agent.online ? 'Open VNC console' : 'Agent is offline'}
-						onclick={() => (consoleMode = 'vnc')}
-					>
-						VNC
-					</button>
-					<button
-						type="button"
-						class="console-launch"
-						disabled={!agent.online}
-						title={agent.online ? 'Open web terminal' : 'Agent is offline'}
-						onclick={() => (consoleMode = 'terminal')}
-					>
-						Console
-					</button>
-				</div>
-			{:else}
-				<div class="console-bar">
-					<div class="console-tabs" role="group" aria-label="Console mode">
-						<button
-							type="button"
-							class={consoleMode === 'vnc' ? 'active' : ''}
-							aria-pressed={consoleMode === 'vnc'}
-							onclick={() => (consoleMode = 'vnc')}
-						>
-							VNC
-						</button>
-						<button
-							type="button"
-							class={consoleMode === 'terminal' ? 'active' : ''}
-							aria-pressed={consoleMode === 'terminal'}
-							onclick={() => (consoleMode = 'terminal')}
-						>
-							Console
-						</button>
-					</div>
-					<button
-						type="button"
-						class="console-close"
-						aria-label="Close console"
-						onclick={() => (consoleMode = null)}
-					>
-						Close
-					</button>
-				</div>
-				<div class="console-embed">
-					{#if consoleMode === 'vnc'}
-						<Vnc projectId={projectId} agentId={agent.id} agentName={agent.name} />
-					{:else}
-						<Terminal projectId={projectId} agentId={agent.id} />
-					{/if}
-				</div>
-			{/if}
-		</section>
-	{/if}
 
 	<div class="overview-grid" aria-label="Current machine metrics">
 		<div class="stat-card">
@@ -449,6 +428,19 @@
 		/>
 	</div>
 
+	{#if canManageAgents}
+		<div class="card">
+			<h3>Machine avatar</h3>
+			<AvatarControls
+				kind="agent"
+				ownerId={agent.id}
+				name={agent.name}
+				url={agent.avatar_url}
+				onchange={(url) => setAgentAvatar(agent.id, url)}
+			/>
+		</div>
+	{/if}
+
 	<div class="card">
 		<h3>Machine details</h3>
 		<div class="meta-grid">
@@ -478,4 +470,48 @@
 			</div>
 		</div>
 	</div>
+
+	{#if canOpenConsole}
+		<section class="console-panel" aria-label="Machine console">
+			{#if consoleMode === null}
+				<div class="console-idle">
+					<button
+						type="button"
+						class="console-launch"
+						disabled={!agent.online}
+						title={agent.online ? 'Open VNC console' : 'Agent is offline'}
+						onclick={() => (consoleMode = 'vnc')}
+					>
+						VNC
+					</button>
+					<button
+						type="button"
+						class="console-launch"
+						disabled={!agent.online}
+						title={agent.online ? 'Open web terminal' : 'Agent is offline'}
+						onclick={() => (consoleMode = 'terminal')}
+					>
+						Console
+					</button>
+				</div>
+			{:else}
+				<div class="console-embed">
+					<button
+						type="button"
+						class="console-close"
+						title="Close console"
+						aria-label="Close console"
+						onclick={() => (consoleMode = null)}
+					>
+						<X size={14} strokeWidth={2} aria-hidden="true" />
+					</button>
+					{#if consoleMode === 'vnc'}
+						<Vnc projectId={projectId} agentId={agent.id} agentName={agent.name} />
+					{:else}
+						<Terminal projectId={projectId} agentId={agent.id} />
+					{/if}
+				</div>
+			{/if}
+		</section>
+	{/if}
 {/if}

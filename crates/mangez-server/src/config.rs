@@ -9,6 +9,10 @@ pub struct Config {
     pub allowed_origins: Vec<String>,
     /// Browser/agent-reachable base URL of this server, e.g. https://mangez.example.com.
     pub public_url: Option<String>,
+    /// Browser origins allowed to use passkeys. Defaults to ALLOWED_ORIGINS.
+    pub webauthn_origins: Vec<String>,
+    /// Optional explicit relying-party ID (usually the host of the web origin).
+    pub webauthn_rp_id: Option<String>,
 }
 
 impl Config {
@@ -35,6 +39,17 @@ impl Config {
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_owned())
             .filter(|v| !v.is_empty());
+        let webauthn_origins = env::var("WEBAUTHN_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.trim_end_matches('/').to_owned())
+            .collect();
+        let webauthn_rp_id = env::var("WEBAUTHN_RP_ID")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
         Ok(Self {
             bind_addr,
             database_url,
@@ -42,6 +57,8 @@ impl Config {
             cookie_secure,
             allowed_origins,
             public_url,
+            webauthn_origins,
+            webauthn_rp_id,
         })
     }
 }

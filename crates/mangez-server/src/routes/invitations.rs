@@ -188,6 +188,11 @@ pub async fn register_with_invitation(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        totp_secret: Set(None),
+        totp_pending_secret: Set(None),
+        totp_enabled: Set(false),
+        totp_last_step: Set(None),
+        totp_recovery_codes: Set(serde_json::json!([])),
         created_at: Set(now),
         updated_at: Set(now),
     }

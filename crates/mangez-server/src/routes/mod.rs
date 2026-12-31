@@ -1,6 +1,8 @@
 pub mod agents;
 pub mod audit;
 pub mod auth;
+pub mod auth_security;
+pub mod avatars;
 pub mod health;
 pub mod invitations;
 pub mod projects;
@@ -20,6 +22,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/health", get(health::health))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
+        .route("/auth/login/2fa", post(auth_security::login_totp))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me).patch(auth::update_me))
         .route("/auth/password", post(auth::change_password))
@@ -29,6 +32,42 @@ pub fn build_router(state: AppState) -> Router {
             post(auth::revoke_other_sessions),
         )
         .route("/auth/sessions/{session_id}", delete(auth::revoke_session))
+        .route("/auth/2fa/setup", post(auth_security::totp_setup))
+        .route("/auth/2fa/enable", post(auth_security::totp_enable))
+        .route("/auth/2fa/disable", post(auth_security::totp_disable))
+        .route("/auth/passkeys", get(auth_security::list_passkeys))
+        .route(
+            "/auth/passkeys/register/start",
+            post(auth_security::passkey_register_start),
+        )
+        .route(
+            "/auth/passkeys/register/finish",
+            post(auth_security::passkey_register_finish),
+        )
+        .route(
+            "/auth/passkeys/login/start",
+            post(auth_security::passkey_login_start),
+        )
+        .route(
+            "/auth/passkeys/login/finish",
+            post(auth_security::passkey_login_finish),
+        )
+        .route(
+            "/auth/passkeys/{passkey_id}",
+            delete(auth_security::delete_passkey),
+        )
+        .route(
+            "/avatars/{kind}/{owner_id}",
+            get(avatars::get_avatar).delete(avatars::delete_avatar),
+        )
+        .route(
+            "/avatars/{kind}/{owner_id}/upload",
+            post(avatars::upload_avatar),
+        )
+        .route(
+            "/avatars/{kind}/{owner_id}/regenerate",
+            post(avatars::regenerate_avatar),
+        )
         .route("/invitations/{token}", get(invitations::preview_invitation))
         .route(
             "/invitations/{token}/accept",

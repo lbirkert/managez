@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::auth::AuthSession;
 use crate::authz::{audit, require_permission};
 use crate::error::{ApiError, ApiResult};
-use crate::routes::util::{identicon_url, project_icon_url, slugify, validate_project_name};
+use crate::routes::util::{avatar_url, project_icon_url, slugify, validate_project_name};
 use crate::state::AppState;
 
 fn parse_role(role: &str) -> ApiResult<Role> {
@@ -271,7 +271,7 @@ pub async fn list_members(
                 user_id: user.id,
                 email: user.email.clone(),
                 display_name: user.display_name,
-                avatar_url: identicon_url(&normalize_email(&user.email)),
+                avatar_url: avatar_url("user", user.id),
                 role: membership.role,
                 created_at: membership.created_at,
             });

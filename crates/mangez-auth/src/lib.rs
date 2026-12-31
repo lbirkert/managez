@@ -77,6 +77,31 @@ pub fn hash_opaque_token(token: &str) -> String {
     hash_session_token(token)
 }
 
+const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/// Generate a human-friendly one-time recovery code (10 base32-ish characters,
+/// formatted as XXXXX-XXXXX).
+pub fn generate_recovery_code() -> String {
+    let mut bytes = [0u8; 10];
+    OsRng.fill_bytes(&mut bytes);
+    let mut code = String::with_capacity(11);
+    for (index, byte) in bytes.iter().enumerate() {
+        if index == 5 {
+            code.push('-');
+        }
+        code.push(RECOVERY_ALPHABET[(*byte as usize) % RECOVERY_ALPHABET.len()] as char);
+    }
+    code
+}
+
+/// Normalize a recovery code for comparison (uppercase, without separators).
+pub fn normalize_recovery_code(code: &str) -> String {
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
 /// Normalize an email address for storage and lookup.
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()

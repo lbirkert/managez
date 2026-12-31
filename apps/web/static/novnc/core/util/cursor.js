@@ -28,6 +28,7 @@ export default class Cursor {
 
         this._position = { x: 0, y: 0 };
         this._hotSpot = { x: 0, y: 0 };
+        this._showLocalCursor = false;
 
         this._eventHandlers = {
             'mouseover': this._handleMouseOver.bind(this),
@@ -35,6 +36,18 @@ export default class Cursor {
             'mousemove': this._handleMouseMove.bind(this),
             'mouseup': this._handleMouseUp.bind(this),
         };
+    }
+
+    get showLocalCursor() { return this._showLocalCursor; }
+    set showLocalCursor(show) {
+        this._showLocalCursor = !!show;
+        if (!this._target) {
+            return;
+        }
+        this._target.style.cursor = this._showLocalCursor ? 'default' : 'none';
+        if (this._showLocalCursor) {
+            this._canvas.style.visibility = 'hidden';
+        }
     }
 
     attach(target) {
@@ -88,6 +101,12 @@ export default class Cursor {
         this._hotSpot.x = hotx;
         this._hotSpot.y = hoty;
 
+        if (this._showLocalCursor) {
+            this._target.style.cursor = 'default';
+            this._canvas.style.visibility = 'hidden';
+            return;
+        }
+
         let ctx = this._canvas.getContext('2d');
 
         this._canvas.width = w;
@@ -106,7 +125,7 @@ export default class Cursor {
     }
 
     clear() {
-        this._target.style.cursor = 'none';
+        this._target.style.cursor = this._showLocalCursor ? 'default' : 'none';
         this._canvas.width = 0;
         this._canvas.height = 0;
         this._position.x = this._position.x + this._hotSpot.x;

@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use sea_orm::DatabaseConnection;
 
+use webauthn_rs::prelude::Webauthn;
+
 use crate::agent_hub::{AgentHub, TerminalHub, VncHub};
 use crate::config::Config;
 
@@ -9,6 +11,7 @@ use crate::config::Config;
 pub struct AppState {
     pub db: DatabaseConnection,
     pub config: Arc<Config>,
+    pub webauthn: Arc<Webauthn>,
     pub agent_hub: AgentHub,
     pub terminal_hub: TerminalHub,
     pub vnc_hub: VncHub,

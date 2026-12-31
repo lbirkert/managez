@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
+	import Avatar from '#lib/Avatar.svelte';
 	import {
 		api,
 		apiBase,
@@ -301,6 +302,7 @@
 				<a class={`agent-row ${agent.online ? 'online' : 'offline'}`} href={`/projects/${projectId}/machines/${agent.id}`}>
 					<div class="agent-row-main">
 						<div class="agent-row-title">
+							<Avatar name={agent.name} url={agent.avatar_url} size={30} />
 							<h3>{agent.name}</h3>
 							<span class="badge-line">
 								<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>

@@ -5,6 +5,8 @@ mod m20261231_000001_agents;
 mod m20261232_000001_projects_and_invitations;
 mod m20261233_000001_agent_metrics;
 mod m20261234_000001_enrollment_token_plaintext;
+mod m20261235_000001_auth_two_factor_passkeys;
+mod m20261236_000001_avatars;
 
 pub struct Migrator;
 
@@ -17,6 +19,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261232_000001_projects_and_invitations::Migration),
             Box::new(m20261233_000001_agent_metrics::Migration),
             Box::new(m20261234_000001_enrollment_token_plaintext::Migration),
+            Box::new(m20261235_000001_auth_two_factor_passkeys::Migration),
+            Box::new(m20261236_000001_avatars::Migration),
         ]
     }
 }

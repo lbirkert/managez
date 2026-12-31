@@ -2,6 +2,12 @@ import { PUBLIC_API_URL } from '$app/env/public';
 
 export const apiBase = (PUBLIC_API_URL ?? '').replace(/\/$/, '');
 
+export function resolveAssetUrl(url: string | null | undefined) {
+	if (!url) return '';
+	if (url.startsWith('/api/')) return `${apiBase}${url}`;
+	return url;
+}
+
 export type ProjectMembership = {
 	project_id: string;
 	project_name: string;
@@ -15,6 +21,7 @@ export type User = {
 	email: string;
 	display_name: string;
 	avatar_url?: string;
+	two_factor_enabled?: boolean;
 	created_at: string;
 };
 
@@ -34,6 +41,7 @@ export type Agent = {
 	status: string;
 	online: boolean;
 	transient: boolean;
+	avatar_url?: string;
 	last_seen_at: string | null;
 	uptime_seconds: number | null;
 	cpu_percent: number | null;
@@ -106,6 +114,20 @@ export async function loadMe(silent = false) {
 	} finally {
 		if (!silent) session.loading = false;
 	}
+}
+
+export function setUserAvatar(avatarUrl: string) {
+	if (session.me) session.me.user.avatar_url = avatarUrl;
+}
+
+export function setProjectIcon(projectId: string, iconUrl: string) {
+	const project = session.me?.projects.find((item) => item.project_id === projectId);
+	if (project) project.icon_url = iconUrl;
+}
+
+export function setAgentAvatar(agentId: string, avatarUrl: string) {
+	const agent = projectState.agents.find((item) => item.id === agentId);
+	if (agent) agent.avatar_url = avatarUrl;
 }
 
 export async function logout() {

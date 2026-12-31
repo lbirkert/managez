@@ -4,6 +4,7 @@ mod authz;
 mod config;
 mod error;
 mod routes;
+mod security;
 mod session;
 mod state;
 
@@ -29,10 +30,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("connecting to database");
     let db = mangez_db::connect_and_migrate(&config.database_url).await?;
 
+    let webauthn = security::build_webauthn(&config).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("webauthn config error: {e}"),
+        )
+    })?;
+
     let bind_addr = config.bind_addr.clone();
     let state = AppState {
         db,
         config: Arc::new(config),
+        webauthn: Arc::new(webauthn),
         agent_hub: agent_hub::AgentHub::default(),
         terminal_hub: agent_hub::TerminalHub::default(),
         vnc_hub: agent_hub::VncHub::default(),

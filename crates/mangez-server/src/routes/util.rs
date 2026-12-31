@@ -13,9 +13,19 @@ pub fn identicon_url(seed: &str) -> String {
     format!("https://www.gravatar.com/avatar/{hash}?d=identicon&s=160")
 }
 
+/// Stable public URL for an entity avatar.
+pub fn avatar_url(kind: &str, owner_id: i64) -> String {
+    format!("/api/avatars/{kind}/{owner_id}")
+}
+
+/// Versioned avatar URL used to bypass cached images after an update.
+pub fn avatar_url_version(kind: &str, owner_id: i64, version: i64) -> String {
+    format!("/api/avatars/{kind}/{owner_id}?v={version}")
+}
+
 /// Generated default icon for a project, stable across renames.
 pub fn project_icon_url(project_id: i64) -> String {
-    identicon_url(&format!("mangez-project:{project_id}"))
+    avatar_url("project", project_id)
 }
 
 pub fn slugify(name: &str, fallback: &str) -> String {

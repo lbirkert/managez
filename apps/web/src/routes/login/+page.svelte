@@ -3,17 +3,28 @@
 	import { page } from '$app/state';
 	import AuthShell from '#lib/AuthShell.svelte';
 	import { api, defaultProjectHref, loadMe, responseError, session } from '#lib/state.svelte.js';
+	import { getPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
 	let email = $state('');
 	let password = $state('');
 	let error = $state('');
 	let busy = $state(false);
+	let challengeToken = $state('');
+	let code = $state('');
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
 		return value.startsWith('/') && !value.startsWith('//') ? value : '';
 	});
-	const signupHref = $derived(redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup');
+	const signupHref = $derived(
+		redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup'
+	);
+	const canUsePasskey = passkeysAvailable();
+
+	async function finishLogin() {
+		await loadMe(true);
+		await goto(redirect || defaultProjectHref(session.me), { replaceState: true });
+	}
 
 	async function submitAuth(event: SubmitEvent) {
 		event.preventDefault();
@@ -28,39 +39,148 @@
 				error = await responseError(res, 'Could not sign in');
 				return;
 			}
-			await loadMe(true);
-			await goto(redirect || defaultProjectHref(session.me), { replaceState: true });
+			const payload = (await res.json()) as {
+				two_factor_required?: boolean;
+				challenge_token?: string;
+			};
+			if (payload.two_factor_required && payload.challenge_token) {
+				challengeToken = payload.challenge_token;
+				code = '';
+				password = '';
+				return;
+			}
+			await finishLogin();
 		} catch {
 			error = 'API unreachable';
 		} finally {
 			busy = false;
 		}
 	}
+
+	async function submitTwoFactor(event: SubmitEvent) {
+		event.preventDefault();
+		busy = true;
+		error = '';
+		try {
+			const res = await api('/api/auth/login/2fa', {
+				method: 'POST',
+				body: JSON.stringify({ challenge_token: challengeToken, code: code.trim() })
+			});
+			if (!res.ok) {
+				error = await responseError(res, 'Could not verify authentication code');
+				return;
+			}
+			await finishLogin();
+		} catch {
+			error = 'API unreachable';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function signInWithPasskey() {
+		const trimmed = email.trim();
+		if (!trimmed) {
+			error = 'Enter your email address first';
+			return;
+		}
+		busy = true;
+		error = '';
+		try {
+			const start = await api('/api/auth/passkeys/login/start', {
+				method: 'POST',
+				body: JSON.stringify({ email: trimmed })
+			});
+			if (!start.ok) {
+				error = await responseError(start, 'Could not start passkey sign-in');
+				return;
+			}
+			const startPayload = (await start.json()) as {
+				challenge_token: string;
+				options: Parameters<typeof getPasskey>[0];
+			};
+			const credential = await getPasskey(startPayload.options);
+			const finish = await api('/api/auth/passkeys/login/finish', {
+				method: 'POST',
+				body: JSON.stringify({
+					challenge_token: startPayload.challenge_token,
+					credential
+				})
+			});
+			if (!finish.ok) {
+				error = await responseError(finish, 'Passkey sign-in failed');
+				return;
+			}
+			await finishLogin();
+		} catch (err) {
+			error = passkeyErrorMessage(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function backToPassword() {
+		challengeToken = '';
+		code = '';
+		error = '';
+	}
 </script>
 
 <AuthShell>
 	<p class="auth-title">Sign in to your account</p>
-	<form onsubmit={submitAuth}>
-		<label>
-			Email
-			<input type="email" required bind:value={email} autocomplete="email" />
-		</label>
-		<label>
-			Password
-			<input
-				type="password"
-				required
-				minlength="12"
-				bind:value={password}
-				autocomplete="current-password"
-			/>
-		</label>
-		{#if error}
-			<p class="error">{error}</p>
-		{/if}
-		<button type="submit" disabled={busy}>
-			{busy ? 'Signing in…' : 'Sign in'}
-		</button>
-		<a class="link" href={signupHref}>Need an account? Register</a>
-	</form>
+	{#if challengeToken}
+		<form onsubmit={submitTwoFactor}>
+			<p class="muted small">
+				Enter the 6-digit code from your authenticator app, or one of your recovery codes.
+			</p>
+			<label>
+				Authentication code
+				<input
+					type="text"
+					required
+					bind:value={code}
+					autocomplete="one-time-code"
+					autocapitalize="characters"
+				/>
+			</label>
+			{#if error}
+				<p class="error">{error}</p>
+			{/if}
+			<button type="submit" disabled={busy}>
+				{busy ? 'Verifying…' : 'Verify'}
+			</button>
+			<button class="link" type="button" onclick={backToPassword} disabled={busy}>
+				Back to password sign-in
+			</button>
+		</form>
+	{:else}
+		<form onsubmit={submitAuth}>
+			<label>
+				Email
+				<input type="email" required bind:value={email} autocomplete="email" />
+			</label>
+			<label>
+				Password
+				<input
+					type="password"
+					required
+					minlength="12"
+					bind:value={password}
+					autocomplete="current-password"
+				/>
+			</label>
+			{#if error}
+				<p class="error">{error}</p>
+			{/if}
+			<button type="submit" disabled={busy}>
+				{busy ? 'Signing in…' : 'Sign in'}
+			</button>
+			{#if canUsePasskey}
+				<button class="secondary" type="button" onclick={signInWithPasskey} disabled={busy}>
+					Sign in with a passkey
+				</button>
+			{/if}
+			<a class="link" href={signupHref}>Need an account? Register</a>
+		</form>
+	{/if}
 </AuthShell>

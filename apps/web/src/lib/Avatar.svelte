@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { resolveAssetUrl } from '#lib/state.svelte.js';
+
 	type Props = {
 		name: string;
 		url?: string | null;
@@ -25,8 +27,10 @@
 		return hash % 360;
 	});
 
+	const resolvedUrl = $derived(resolveAssetUrl(url));
+
 	$effect(() => {
-		url;
+		resolvedUrl;
 		failed = false;
 	});
 </script>
@@ -37,9 +41,9 @@
 	title={name}
 	aria-hidden="true"
 >
-	{#if url && !failed}
+	{#if resolvedUrl && !failed}
 		<img
-			src={url}
+			src={resolvedUrl}
 			alt=""
 			loading="lazy"
 			referrerpolicy="no-referrer"

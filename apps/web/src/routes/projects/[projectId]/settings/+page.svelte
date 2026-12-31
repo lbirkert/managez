@@ -1,14 +1,16 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import ProjectIcon from '#lib/ProjectIcon.svelte';
+	import Avatar from '#lib/Avatar.svelte';
+	import AvatarControls from '#lib/AvatarControls.svelte';
 	import {
 		api,
 		defaultProjectHref,
 		loadMe,
 		responseError,
 		roleLabel,
-		session
+		session,
+		setProjectIcon
 	} from '#lib/state.svelte.js';
 
 	const projectId = $derived(page.params.projectId ?? '');
@@ -96,12 +98,25 @@
 	<section class="section-head">
 		<div>
 			<div class="machine-title">
-				<ProjectIcon name={project.project_name} iconUrl={project.icon_url} size={28} />
+				<Avatar name={project.project_name} url={project.icon_url} size={28} />
 				<h2>Project settings</h2>
 			</div>
 			<p class="muted">Manage {project.project_name} and its access.</p>
 		</div>
 	</section>
+
+	{#if canManageProject}
+		<div class="card">
+			<h3>Project icon</h3>
+			<AvatarControls
+				kind="project"
+				ownerId={project.project_id}
+				name={project.project_name}
+				url={project.icon_url}
+				onchange={(url) => setProjectIcon(project.project_id, url)}
+			/>
+		</div>
+	{/if}
 
 	<div class="card">
 		<h3>Details</h3>

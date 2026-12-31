@@ -4,7 +4,6 @@
 	import { ChevronDown, Plus, Server, Settings, Users } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
-	import ProjectIcon from '#lib/ProjectIcon.svelte';
 	import type { Agent, Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
@@ -143,7 +142,7 @@
 				onclick={() => (projectMenuOpen = !projectMenuOpen)}
 			>
 				{#if project}
-					<ProjectIcon name={project.project_name} iconUrl={project.icon_url} size={20} />
+					<Avatar name={project.project_name} url={project.icon_url} size={20} />
 					<span class="project-switcher-name">{project.project_name}</span>
 				{:else}
 					<span class="project-switcher-name muted">No project</span>
@@ -166,7 +165,7 @@
 							class={`project-menu-item${item.project_id === activeProjectId ? ' active' : ''}`}
 							onclick={() => selectProject(item.project_id)}
 						>
-							<ProjectIcon name={item.project_name} iconUrl={item.icon_url} size={18} />
+							<Avatar name={item.project_name} url={item.icon_url} size={18} />
 							<span class="project-menu-name">{item.project_name}</span>
 						</button>
 					{/each}
@@ -231,7 +230,10 @@
 								href={`${projectBase}/machines/${agent.id}`}
 								title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
 							>
-								<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+								<span class="sidebar-machine-avatar">
+									<Avatar name={agent.name} url={agent.avatar_url} size={20} />
+									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
+								</span>
 								<span class="sidebar-machine-name">{agent.name}</span>
 								{#if agent.online && agent.cpu_percent != null}
 									<span class="sidebar-machine-meta">

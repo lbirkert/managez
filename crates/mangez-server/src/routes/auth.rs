@@ -17,7 +17,7 @@ use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::routes::util::{
-    client_meta, identicon_url, project_icon_url, slugify, validate_display_name,
+    avatar_url, client_meta, project_icon_url, slugify, validate_display_name,
 };
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
 use crate::state::AppState;
@@ -55,11 +55,8 @@ pub struct UserResponse {
     pub email: String,
     pub display_name: String,
     pub avatar_url: String,
+    pub two_factor_enabled: bool,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
-}
-
-fn gravatar_url(email: &str) -> String {
-    identicon_url(&normalize_email(email))
 }
 
 impl From<&user::Model> for UserResponse {
@@ -68,7 +65,8 @@ impl From<&user::Model> for UserResponse {
             id: user.id,
             email: user.email.clone(),
             display_name: user.display_name.clone(),
-            avatar_url: gravatar_url(&user.email),
+            avatar_url: avatar_url("user", user.id),
+            two_factor_enabled: user.totp_enabled,
             created_at: user.created_at,
         }
     }
@@ -155,6 +153,11 @@ pub async fn register(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        totp_secret: Set(None),
+        totp_pending_secret: Set(None),
+        totp_enabled: Set(false),
+        totp_last_step: Set(None),
+        totp_recovery_codes: Set(json!([])),
         created_at: Set(now),
         updated_at: Set(now),
     }
@@ -198,7 +201,8 @@ pub async fn register(
             "id": user_id.to_string(),
             "email": email,
             "display_name": display_name,
-            "avatar_url": gravatar_url(&email),
+            "avatar_url": avatar_url("user", user_id),
+            "two_factor_enabled": false,
             "created_at": now,
         },
         "project": {
@@ -243,6 +247,24 @@ pub async fn login(
     }
     if !user.is_active {
         return Err(ApiError::Unauthorized);
+    }
+
+    if user.totp_enabled {
+        let challenge_token = super::auth_security::create_challenge(
+            &state.db,
+            user.id,
+            super::auth_security::CHALLENGE_TOTP_LOGIN,
+            None,
+        )
+        .await?;
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "two_factor_required": true,
+                "challenge_token": challenge_token,
+            })),
+        )
+            .into_response());
     }
 
     let (ip, user_agent) = client_meta(&headers);

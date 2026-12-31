@@ -300,6 +300,7 @@ export default class RFB extends EventTargetMixin {
         this._resizeSession = false;
 
         this._showDotCursor = false;
+        this._showLocalCursor = true;
 
         this._qualityLevel = 6;
         this._compressionLevel = 2;
@@ -362,6 +363,12 @@ export default class RFB extends EventTargetMixin {
         if (resize) {
             this._requestRemoteResize();
         }
+    }
+
+    get showLocalCursor() { return this._showLocalCursor; }
+    set showLocalCursor(show) {
+        this._showLocalCursor = show;
+        this._cursor.showLocalCursor = show;
     }
 
     get showDotCursor() { return this._showDotCursor; }

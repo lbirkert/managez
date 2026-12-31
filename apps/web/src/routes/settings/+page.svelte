@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Avatar from '#lib/Avatar.svelte';
+	import AvatarControls from '#lib/AvatarControls.svelte';
 	import {
 		api,
 		formatDateTime,
@@ -9,8 +10,10 @@
 		loadMe,
 		logout,
 		responseError,
-		session
+		session,
+		setUserAvatar
 	} from '#lib/state.svelte.js';
+	import { createPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
 	type SessionInfo = {
 		id: string;
@@ -21,6 +24,19 @@
 		user_agent: string | null;
 		current: boolean;
 		expired: boolean;
+	};
+
+	type PasskeyInfo = {
+		id: string;
+		name: string;
+		created_at: string;
+		last_used_at: string | null;
+	};
+
+	type TotpSetup = {
+		secret: string;
+		otpauth_url: string;
+		qr_png: string;
 	};
 
 	let profileDisplayName = $state('');
@@ -41,18 +57,47 @@
 	let sessionsMessage = $state('');
 	let sessionsBusy = $state(false);
 
+	let totpSetup = $state<TotpSetup | null>(null);
+	let totpCode = $state('');
+	let totpBusy = $state(false);
+	let totpError = $state('');
+	let totpMessage = $state('');
+	let recoveryCodes = $state<string[]>([]);
+	let disablePassword = $state('');
+	let disableCode = $state('');
+	let disableBusy = $state(false);
+	let disableError = $state('');
+
+	let passkeys = $state<PasskeyInfo[]>([]);
+	let passkeysLoading = $state(false);
+	let passkeysError = $state('');
+	let passkeysBusy = $state(false);
+	let passkeyName = $state('');
+
 	let syncUserId = '';
+
+	const canUsePasskey = passkeysAvailable();
+	const twoFactorEnabled = $derived(session.me?.user.two_factor_enabled ?? false);
 
 	$effect(() => {
 		const user = session.me?.user;
 		if (user && user.id !== syncUserId) {
 			syncUserId = user.id;
 			profileDisplayName = user.display_name;
+			totpSetup = null;
+			totpCode = '';
+			totpError = '';
+			totpMessage = '';
+			recoveryCodes = [];
+			disablePassword = '';
+			disableCode = '';
+			disableError = '';
 		}
 	});
 
 	onMount(() => {
 		void loadSessions();
+		void loadPasskeys();
 	});
 
 	async function saveProfile(event: SubmitEvent) {
@@ -177,6 +222,156 @@
 		await logout();
 		await goto('/login', { replaceState: true });
 	}
+
+	async function startTotpSetup() {
+		totpBusy = true;
+		totpError = '';
+		totpMessage = '';
+		recoveryCodes = [];
+		try {
+			const res = await api('/api/auth/2fa/setup', { method: 'POST' });
+			if (!res.ok) {
+				totpError = await responseError(res, 'Could not start two-factor setup');
+				return;
+			}
+			totpSetup = (await res.json()) as TotpSetup;
+			totpCode = '';
+		} catch {
+			totpError = 'API unreachable';
+		} finally {
+			totpBusy = false;
+		}
+	}
+
+	function cancelTotpSetup() {
+		totpSetup = null;
+		totpCode = '';
+		totpError = '';
+	}
+
+	async function enableTotp(event: SubmitEvent) {
+		event.preventDefault();
+		totpBusy = true;
+		totpError = '';
+		totpMessage = '';
+		try {
+			const res = await api('/api/auth/2fa/enable', {
+				method: 'POST',
+				body: JSON.stringify({ code: totpCode.trim() })
+			});
+			if (!res.ok) {
+				totpError = await responseError(res, 'Could not enable two-factor authentication');
+				return;
+			}
+			const payload = (await res.json()) as { recovery_codes: string[] };
+			recoveryCodes = payload.recovery_codes;
+			totpSetup = null;
+			totpCode = '';
+			totpMessage = 'Two-factor authentication enabled. Save these recovery codes now.';
+			await loadMe(true);
+		} catch {
+			totpError = 'API unreachable';
+		} finally {
+			totpBusy = false;
+		}
+	}
+
+	async function disableTotp(event: SubmitEvent) {
+		event.preventDefault();
+		disableBusy = true;
+		disableError = '';
+		totpMessage = '';
+		try {
+			const res = await api('/api/auth/2fa/disable', {
+				method: 'POST',
+				body: JSON.stringify({
+					password: disablePassword || null,
+					code: disableCode.trim()
+				})
+			});
+			if (!res.ok) {
+				disableError = await responseError(res, 'Could not disable two-factor authentication');
+				return;
+			}
+			disablePassword = '';
+			disableCode = '';
+			recoveryCodes = [];
+			totpSetup = null;
+			totpMessage = 'Two-factor authentication disabled.';
+			await loadMe(true);
+		} catch {
+			disableError = 'API unreachable';
+		} finally {
+			disableBusy = false;
+		}
+	}
+
+	async function loadPasskeys() {
+		passkeysLoading = true;
+		passkeysError = '';
+		try {
+			const res = await api('/api/auth/passkeys');
+			if (!res.ok) {
+				passkeysError = await responseError(res, 'Failed to load passkeys');
+				return;
+			}
+			const payload = (await res.json()) as { passkeys: PasskeyInfo[] };
+			passkeys = payload.passkeys;
+		} catch {
+			passkeysError = 'API unreachable';
+		} finally {
+			passkeysLoading = false;
+		}
+	}
+
+	async function registerPasskey() {
+		passkeysBusy = true;
+		passkeysError = '';
+		try {
+			const start = await api('/api/auth/passkeys/register/start', { method: 'POST' });
+			if (!start.ok) {
+				passkeysError = await responseError(start, 'Could not start passkey registration');
+				return;
+			}
+			const startPayload = (await start.json()) as {
+				challenge_token: string;
+				options: Parameters<typeof createPasskey>[0];
+			};
+			const credential = await createPasskey(startPayload.options);
+			const finish = await api('/api/auth/passkeys/register/finish', {
+				method: 'POST',
+				body: JSON.stringify({
+					challenge_token: startPayload.challenge_token,
+					credential,
+					name: passkeyName.trim() || undefined
+				})
+			});
+			if (!finish.ok) {
+				passkeysError = await responseError(finish, 'Could not register passkey');
+				return;
+			}
+			passkeyName = '';
+			await loadPasskeys();
+		} catch (err) {
+			passkeysError = passkeyErrorMessage(err);
+		} finally {
+			passkeysBusy = false;
+		}
+	}
+
+	async function removePasskey(passkey: PasskeyInfo) {
+		passkeysError = '';
+		try {
+			const res = await api(`/api/auth/passkeys/${passkey.id}`, { method: 'DELETE' });
+			if (!res.ok) {
+				passkeysError = await responseError(res, 'Could not remove passkey');
+				return;
+			}
+			await loadPasskeys();
+		} catch {
+			passkeysError = 'API unreachable';
+		}
+	}
 </script>
 
 <section class="section-head">
@@ -200,6 +395,16 @@
 	<div class="account-grid">
 		<div class="card">
 			<h3>Profile</h3>
+			<div class="avatar-settings">
+				<span class="meta-label">Avatar</span>
+				<AvatarControls
+					kind="user"
+					ownerId={session.me.user.id}
+					name={session.me.user.display_name || session.me.user.email}
+					url={session.me.user.avatar_url}
+					onchange={(url) => setUserAvatar(url)}
+				/>
+			</div>
 			<form onsubmit={saveProfile}>
 				<label>
 					Email
@@ -267,6 +472,169 @@
 					</button>
 				</div>
 			</form>
+		</div>
+	</div>
+
+	<div class="account-grid">
+		<div class="card">
+			<div class="card-head">
+				<div>
+					<h3>Two-factor authentication</h3>
+					<p class="muted small">
+						{twoFactorEnabled
+							? 'Enabled with an authenticator app.'
+							: 'Protect sign-in with a time-based code.'}
+					</p>
+				</div>
+				<span class={twoFactorEnabled ? 'badge badge-online' : 'badge'}>
+					{twoFactorEnabled ? 'Enabled' : 'Disabled'}
+				</span>
+			</div>
+
+			{#if totpMessage}
+				<p class="ok">{totpMessage}</p>
+			{/if}
+			{#if totpError}
+				<p class="error">{totpError}</p>
+			{/if}
+
+			{#if recoveryCodes.length > 0}
+				<div class="recovery-codes">
+					<p class="small">
+						Store these one-time recovery codes somewhere safe. They are shown only once.
+					</p>
+					<pre class="command">{recoveryCodes.join('\n')}</pre>
+				</div>
+			{/if}
+
+			{#if twoFactorEnabled}
+				<form onsubmit={disableTotp}>
+					<label>
+						Password
+						<input
+							type="password"
+							bind:value={disablePassword}
+							autocomplete="current-password"
+						/>
+					</label>
+					<label>
+						Authentication or recovery code
+						<input
+							type="text"
+							required
+							bind:value={disableCode}
+							autocomplete="one-time-code"
+						/>
+					</label>
+					{#if disableError}
+						<p class="error">{disableError}</p>
+					{/if}
+					<div>
+						<button type="submit" class="danger" disabled={disableBusy}>
+							{disableBusy ? 'Disabling…' : 'Disable two-factor authentication'}
+						</button>
+					</div>
+				</form>
+			{:else if totpSetup}
+				<div class="totp-setup">
+					<img class="totp-qr" src={totpSetup.qr_png} alt="Authenticator QR code" />
+					<p class="muted small">
+						Scan the QR code, or enter this secret manually:
+					</p>
+					<code class="totp-secret">{totpSetup.secret}</code>
+				</div>
+				<form onsubmit={enableTotp}>
+					<label>
+						6-digit code
+						<input
+							type="text"
+							required
+							bind:value={totpCode}
+							autocomplete="one-time-code"
+							inputmode="numeric"
+						/>
+					</label>
+					<div class="form-actions">
+						<button type="submit" disabled={totpBusy}>
+							{totpBusy ? 'Enabling…' : 'Enable two-factor authentication'}
+						</button>
+						<button type="button" class="secondary" onclick={cancelTotpSetup}>
+							Cancel
+						</button>
+					</div>
+				</form>
+			{:else}
+				<div>
+					<button type="button" onclick={startTotpSetup} disabled={totpBusy}>
+						{totpBusy ? 'Preparing…' : 'Set up two-factor authentication'}
+					</button>
+				</div>
+			{/if}
+		</div>
+
+		<div class="card">
+			<div class="card-head">
+				<div>
+					<h3>Passkeys</h3>
+					<p class="muted small">Sign in with Touch ID, Windows Hello, or a security key.</p>
+				</div>
+			</div>
+			{#if passkeysError}
+				<p class="error">{passkeysError}</p>
+			{/if}
+			{#if canUsePasskey}
+				<form
+					class="passkey-form"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void registerPasskey();
+					}}
+				>
+					<label>
+						Passkey name
+						<input
+							type="text"
+							bind:value={passkeyName}
+							placeholder="e.g. MacBook Touch ID"
+							maxlength="60"
+						/>
+					</label>
+					<div>
+						<button type="submit" disabled={passkeysBusy}>
+							{passkeysBusy ? 'Waiting for authenticator…' : 'Add passkey'}
+						</button>
+					</div>
+				</form>
+			{:else}
+				<p class="muted small">Passkeys are not supported in this browser.</p>
+			{/if}
+			{#if passkeysLoading && passkeys.length === 0}
+				<p class="muted">Loading…</p>
+			{:else if passkeys.length === 0}
+				<p class="muted small">No passkeys registered yet.</p>
+			{:else}
+				<div class="list">
+					{#each passkeys as passkey (passkey.id)}
+						<div class="list-row">
+							<div class="session-info">
+								<strong>{passkey.name}</strong>
+								<p class="muted small">
+									Added {formatDateTime(passkey.created_at)} · Last used {passkey.last_used_at
+										? formatRelative(passkey.last_used_at)
+										: 'never'}
+								</p>
+							</div>
+							<button
+								class="secondary small-btn"
+								onclick={() => removePasskey(passkey)}
+								disabled={passkeysBusy}
+							>
+								Remove
+							</button>
+						</div>
+					{/each}
+				</div>
+			{/if}
 		</div>
 	</div>
 
