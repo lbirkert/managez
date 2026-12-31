@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mangez API Reference</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+      }
+
+      .scalar-fallback {
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        max-width: 720px;
+        margin: 4rem auto;
+        padding: 0 1.5rem;
+        color: #111111;
+        line-height: 1.5;
+      }
+
+      .scalar-fallback a {
+        color: #111111;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="app">
+      <div class="scalar-fallback">
+        <h1>mangez API Reference</h1>
+        <p>
+          The interactive API reference is built with Scalar from the OpenAPI 3
+          specification. If it does not load, the raw specification is available
+          at <a href="./openapi.yaml">openapi.yaml</a>.
+        </p>
+        <p><a href="../">Back to the mangez documentation</a></p>
+      </div>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/dist/browser/standalone.js"></script>
+    <script>
+      if (window.Scalar && typeof window.Scalar.createApiReference === "function") {
+        var root = document.getElementById("app");
+        root.innerHTML = "";
+        window.Scalar.createApiReference("#app", {
+          url: "./openapi.yaml",
+          theme: "default",
+          layout: "modern",
+          meta: {
+            title: "mangez API Reference",
+          },
+        });
+      }
+    </script>
+  </body>
+</html>

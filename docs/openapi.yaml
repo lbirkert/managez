@@ -1,0 +1,2443 @@
+openapi: 3.0.3
+info:
+  title: mangez API
+  version: 0.1.0
+  description: |
+    HTTP and WebSocket API for **mangez**, a self-hosted host management
+    platform for standalone machines, Docker and Proxmox VE.
+
+    All REST endpoints are mounted under `/api`. Browser sessions use the
+    `mangez_session` HttpOnly cookie. Agents authenticate their outbound
+    WebSocket connection with the per-machine API key. IDs are 64-bit
+    snowflakes represented as JSON strings.
+  license:
+    name: MIT
+    url: https://github.com/lbirkert/mangez/blob/main/LICENSE
+servers:
+  - url: /api
+    description: Same-origin API
+  - url: http://localhost:8080/api
+    description: Local development server
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Two-factor authentication
+  - name: Passkeys
+  - name: Account
+  - name: Projects
+  - name: Members
+  - name: Invitations
+  - name: Machines
+  - name: Agents
+  - name: Console and VNC
+  - name: Virtualization
+  - name: Avatars
+  - name: Providers
+  - name: Audit
+  - name: Agent bootstrap
+security:
+  - cookieAuth: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      security: []
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  version:
+                    type: string
+                    description: Build version including commit hash.
+                    example: 0.1.0+abcdef123456
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a user and create their first project
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, display_name, project_name]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 256
+                display_name:
+                  type: string
+                project_name:
+                  type: string
+                organization_name:
+                  type: string
+                  description: Legacy alias for `project_name`.
+      responses:
+        '201':
+          description: Account and project created; session cookie is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, project]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  project:
+                    $ref: '#/components/schemas/ProjectSummary'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Signed in, or a 2FA challenge is required
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/LoginResult'
+                  - $ref: '#/components/schemas/TwoFactorChallenge'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/login/options:
+    post:
+      tags: [Authentication]
+      summary: Discover sign-in methods for an email address
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Available sign-in options
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passkey_available]
+                properties:
+                  passkey_available:
+                    type: boolean
+  /auth/login/2fa:
+    post:
+      tags: [Two-factor authentication]
+      summary: Complete password sign-in with a TOTP or recovery code
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, code]
+              properties:
+                challenge_token:
+                  type: string
+                code:
+                  type: string
+                  description: Six-digit TOTP code or one-time recovery code.
+      responses:
+        '200':
+          description: Signed in; session cookie is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Sign out of the current session
+      responses:
+        '200':
+          description: Session cleared
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+  /auth/me:
+    get:
+      tags: [Account]
+      summary: Get the authenticated user and project memberships
+      responses:
+        '200':
+          description: Current account
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, projects]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProjectMembership'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Account]
+      summary: Update profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name:
+                  type: string
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/password:
+    post:
+      tags: [Account]
+      summary: Change password and replace all sessions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_password]
+              properties:
+                current_password:
+                  type: string
+                new_password:
+                  type: string
+                  minLength: 12
+                  maxLength: 256
+      responses:
+        '200':
+          description: Password changed and a new session cookie set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/sessions:
+    get:
+      tags: [Account]
+      summary: List active sessions
+      responses:
+        '200':
+          description: Sessions for the current user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/sessions/revoke-others:
+    post:
+      tags: [Account]
+      summary: Revoke all sessions except the current one
+      responses:
+        '200':
+          description: Other sessions revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, revoked]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  revoked:
+                    type: integer
+  /auth/sessions/{session_id}:
+    delete:
+      tags: [Account]
+      summary: Revoke a session
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '200':
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /auth/2fa/setup:
+    post:
+      tags: [Two-factor authentication]
+      summary: Start TOTP setup
+      responses:
+        '200':
+          description: New TOTP secret and QR code
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_url, qr_png]
+                properties:
+                  secret:
+                    type: string
+                    description: Base32 TOTP secret.
+                  otpauth_url:
+                    type: string
+                  qr_png:
+                    type: string
+                    description: Data URL containing the QR code PNG.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/2fa/enable:
+    post:
+      tags: [Two-factor authentication]
+      summary: Confirm TOTP setup and generate recovery codes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+      responses:
+        '200':
+          description: TOTP enabled; recovery codes are returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, recovery_codes]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  recovery_codes:
+                    type: array
+                    items:
+                      type: string
+                    minItems: 8
+                    maxItems: 8
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/2fa/disable:
+    post:
+      tags: [Two-factor authentication]
+      summary: Disable TOTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                password:
+                  type: string
+                code:
+                  type: string
+                  description: Current TOTP code.
+      responses:
+        '200':
+          description: TOTP disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/passkeys:
+    get:
+      tags: [Passkeys]
+      summary: List registered passkeys
+      responses:
+        '200':
+          description: Passkeys for the current user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passkeys]
+                properties:
+                  passkeys:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Passkey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/passkeys/register/start:
+    post:
+      tags: [Passkeys]
+      summary: Begin WebAuthn passkey registration
+      responses:
+        '200':
+          description: WebAuthn creation options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyChallenge'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/passkeys/register/finish:
+    post:
+      tags: [Passkeys]
+      summary: Complete WebAuthn passkey registration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, credential]
+              properties:
+                challenge_token:
+                  type: string
+                name:
+                  type: string
+                credential:
+                  type: object
+                  description: Serialized `PublicKeyCredential` from the browser.
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Passkey registered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [passkey]
+                properties:
+                  passkey:
+                    $ref: '#/components/schemas/Passkey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/passkeys/login/start:
+    post:
+      tags: [Passkeys]
+      summary: Begin WebAuthn passkey sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: WebAuthn request options
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasskeyChallenge'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/passkeys/login/finish:
+    post:
+      tags: [Passkeys]
+      summary: Complete WebAuthn passkey sign-in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, credential]
+              properties:
+                challenge_token:
+                  type: string
+                credential:
+                  type: object
+                  description: Serialized `PublicKeyCredential` from the browser.
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Signed in; session cookie is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/passkeys/{passkey_id}:
+    delete:
+      tags: [Passkeys]
+      summary: Remove a passkey
+      parameters:
+        - $ref: '#/components/parameters/PasskeyId'
+      responses:
+        '204':
+          description: Passkey removed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /avatars/{kind}/{owner_id}:
+    parameters:
+      - $ref: '#/components/parameters/AvatarKind'
+      - $ref: '#/components/parameters/OwnerId'
+    get:
+      tags: [Avatars]
+      summary: Fetch an avatar image
+      description: Returns the uploaded/regenerated avatar or redirects to an identicon.
+      security: []
+      responses:
+        '200':
+          description: Avatar image bytes
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '302':
+          description: Redirect to a generated identicon
+    delete:
+      tags: [Avatars]
+      summary: Reset an avatar to the generated identicon
+      responses:
+        '200':
+          description: Avatar reset
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [avatar_url]
+                properties:
+                  avatar_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /avatars/{kind}/{owner_id}/upload:
+    parameters:
+      - $ref: '#/components/parameters/AvatarKind'
+      - $ref: '#/components/parameters/OwnerId'
+    post:
+      tags: [Avatars]
+      summary: Upload an avatar image
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data]
+              properties:
+                data:
+                  type: string
+                  description: Base64-encoded image or a `data:` URL. Maximum 1.5 MB.
+                mime:
+                  type: string
+                  enum: [image/png, image/jpeg, image/webp, image/gif]
+      responses:
+        '200':
+          description: Avatar updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [avatar_url]
+                properties:
+                  avatar_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /avatars/{kind}/{owner_id}/regenerate:
+    parameters:
+      - $ref: '#/components/parameters/AvatarKind'
+      - $ref: '#/components/parameters/OwnerId'
+    post:
+      tags: [Avatars]
+      summary: Generate a new identicon avatar
+      responses:
+        '200':
+          description: Avatar regenerated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [avatar_url]
+                properties:
+                  avatar_url:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /invitations/{token}:
+    get:
+      tags: [Invitations]
+      summary: Preview a project invitation
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InvitationToken'
+      responses:
+        '200':
+          description: Invitation details
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitation]
+                properties:
+                  invitation:
+                    $ref: '#/components/schemas/InvitationPreview'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /invitations/{token}/accept:
+    post:
+      tags: [Invitations]
+      summary: Accept an invitation as the signed-in user
+      parameters:
+        - $ref: '#/components/parameters/InvitationToken'
+      responses:
+        '200':
+          description: Invitation accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project:
+                    $ref: '#/components/schemas/InvitedProject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /invitations/{token}/register:
+    post:
+      tags: [Invitations]
+      summary: Register a new account from an invitation
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/InvitationToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name, password]
+              properties:
+                display_name:
+                  type: string
+                password:
+                  type: string
+                  minLength: 12
+                  maxLength: 256
+      responses:
+        '201':
+          description: Account created and invitation accepted; session cookie set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, project]
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  project:
+                    $ref: '#/components/schemas/InvitedProject'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List projects the user belongs to
+      responses:
+        '200':
+          description: Projects
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProjectSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Projects]
+      summary: Create a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project:
+                    $ref: '#/components/schemas/ProjectSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /projects/{project_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    patch:
+      tags: [Projects]
+      summary: Rename a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Project updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project:
+                    $ref: '#/components/schemas/ProjectSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Projects]
+      summary: Delete a project
+      responses:
+        '204':
+          description: Project deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/members:
+    get:
+      tags: [Members]
+      summary: List project members
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Member'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /projects/{project_id}/members/{user_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Members]
+      summary: Change a member's role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  $ref: '#/components/schemas/Role'
+      responses:
+        '200':
+          description: Member updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [member]
+                properties:
+                  member:
+                    type: object
+                    required: [user_id, role]
+                    properties:
+                      user_id:
+                        $ref: '#/components/schemas/SnowflakeId'
+                      role:
+                        $ref: '#/components/schemas/Role'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Members]
+      summary: Remove a member from the project
+      responses:
+        '204':
+          description: Member removed
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/invitations:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Invitations]
+      summary: List pending invitations
+      responses:
+        '200':
+          description: Invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitations]
+                properties:
+                  invitations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invitation'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Invitations]
+      summary: Create an invitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+                role:
+                  $ref: '#/components/schemas/Role'
+                expires_in_hours:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+                  default: 168
+      responses:
+        '201':
+          description: Invitation created; token is returned once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitation, token]
+                properties:
+                  invitation:
+                    $ref: '#/components/schemas/Invitation'
+                  token:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /projects/{project_id}/invitations/{invitation_id}:
+    delete:
+      tags: [Invitations]
+      summary: Revoke a pending invitation
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '204':
+          description: Invitation revoked
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/providers:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Providers]
+      summary: List legacy provider connections
+      responses:
+        '200':
+          description: Providers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [providers]
+                properties:
+                  providers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Provider'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Providers]
+      summary: Create a legacy provider connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, kind]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                kind:
+                  type: string
+                  enum: [proxmox, docker, standalone]
+                config:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '201':
+          description: Provider created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider]
+                properties:
+                  provider:
+                    $ref: '#/components/schemas/Provider'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /projects/{project_id}/providers/{provider_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProviderId'
+    get:
+      tags: [Providers]
+      summary: Get a provider connection
+      responses:
+        '200':
+          description: Provider
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider]
+                properties:
+                  provider:
+                    $ref: '#/components/schemas/Provider'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Providers]
+      summary: Update a provider connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                config:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Provider updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [provider]
+                properties:
+                  provider:
+                    $ref: '#/components/schemas/Provider'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Providers]
+      summary: Delete a provider connection
+      responses:
+        '204':
+          description: Provider deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/providers/{provider_id}/resources:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/ProviderId'
+    get:
+      tags: [Providers]
+      summary: List resources from a legacy provider
+      description: Currently returns 501 because provider implementations are agent-driven.
+      responses:
+        '200':
+          description: Resources and provider capabilities
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resources:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+                  capabilities:
+                    type: object
+                    additionalProperties: true
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '501':
+          description: Provider implementation is not available
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /projects/{project_id}/audit:
+    get:
+      tags: [Audit]
+      summary: List audit events for a project
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Audit events, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEvent'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /projects/{project_id}/agents:
+    get:
+      tags: [Agents]
+      summary: List machines and connected host agents
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Agents plus server build version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents, server_version]
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Agent'
+                  server_version:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /projects/{project_id}/machines:
+    post:
+      tags: [Machines]
+      summary: Create a machine entry and its API key
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  description: Defaults to `New machine`.
+      responses:
+        '201':
+          description: Machine created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/SnowflakeId'
+                  name:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/machines/{machine_id}:
+    patch:
+      tags: [Machines]
+      summary: Rename a host machine or flat resource machine
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/MachineId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        '200':
+          description: Machine renamed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/SnowflakeId'
+                  name:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/machines/{machine_id}/metrics:
+    get:
+      tags: [Machines]
+      summary: Get historical metrics for a host or resource machine
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/MachineId'
+        - $ref: '#/components/parameters/MetricsMinutes'
+      responses:
+        '200':
+          description: Metric samples
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/MetricsResponse'
+                  - type: object
+                    properties:
+                      machine_id:
+                        $ref: '#/components/schemas/SnowflakeId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/machines/{machine_id}/install:
+    get:
+      tags: [Machines]
+      summary: Get the machine API key and install commands
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/MachineId'
+      responses:
+        '200':
+          description: Install information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineInstall'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/machines/{machine_id}/api-key:
+    post:
+      tags: [Machines]
+      summary: Regenerate the machine API key
+      description: Invalidates the previous key and disconnects the current agent.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/MachineId'
+      responses:
+        '200':
+          description: New install information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineInstall'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/agents/{agent_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/AgentId'
+    patch:
+      tags: [Agents]
+      summary: Rename an agent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        '200':
+          description: Agent renamed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/SnowflakeId'
+                  name:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Agents]
+      summary: Delete an agent and its resources
+      responses:
+        '204':
+          description: Agent deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/agents/{agent_id}/metrics:
+    get:
+      tags: [Agents]
+      summary: Get historical metrics for an agent
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/MetricsMinutes'
+      responses:
+        '200':
+          description: Metric samples
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/MetricsResponse'
+                  - type: object
+                    properties:
+                      agent_id:
+                        $ref: '#/components/schemas/SnowflakeId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/agents/{agent_id}/actions:
+    post:
+      tags: [Agents]
+      summary: Shut down or reboot the host machine
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [shutdown, reboot]
+      responses:
+        '202':
+          description: Action dispatched to the agent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, action]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  action:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/update:
+    post:
+      tags: [Agents]
+      summary: Ask an agent to update itself to the server version
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '202':
+          description: Update dispatched
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, version]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  version:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/resources/{resource_id}/actions:
+    post:
+      tags: [Virtualization]
+      summary: Start, stop or restart a Docker/Proxmox resource
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [start, stop, restart]
+      responses:
+        '202':
+          description: Action dispatched
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, action]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  action:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/terminal:
+    get:
+      tags: [Console and VNC]
+      summary: Open a shell terminal over WebSocket
+      description: |
+        Upgrade to a WebSocket connection. The agent opens a PTY shell and
+        relays output as JSON text frames:
+
+        Client → server: `{"type":"input","data":"..."}`,
+        `{"type":"resize","cols":120,"rows":32}`, `{"type":"close"}`.
+
+        Server → client: `{"type":"output","data":"<base64>"}`,
+        `{"type":"closed","reason":"..."}`, `{"type":"error","message":"..."}`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - name: cols
+          in: query
+          schema:
+            type: integer
+            minimum: 10
+            maximum: 500
+            default: 120
+        - name: rows
+          in: query
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 200
+            default: 32
+      responses:
+        '101':
+          description: WebSocket upgrade (terminal JSON protocol)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/vnc:
+    get:
+      tags: [Console and VNC]
+      summary: Open a raw RFB/VNC tunnel over WebSocket
+      description: WebSocket binary frames carry raw RFB bytes to the agent's local VNC server.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '101':
+          description: WebSocket upgrade (binary RFB frames)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/resources/{resource_id}/terminal:
+    get:
+      tags: [Console and VNC]
+      summary: Open a resource console over WebSocket
+      description: |
+        For Docker containers this runs `docker exec` inside the container; for
+        Proxmox LXCs it opens `pct enter`. Uses the same JSON terminal protocol
+        as the host terminal.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/ResourceId'
+        - name: cols
+          in: query
+          schema:
+            type: integer
+            minimum: 10
+            maximum: 500
+            default: 120
+        - name: rows
+          in: query
+          schema:
+            type: integer
+            minimum: 5
+            maximum: 200
+            default: 32
+      responses:
+        '101':
+          description: WebSocket upgrade (terminal JSON protocol)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /agent/enroll:
+    post:
+      tags: [Agent bootstrap]
+      summary: Enroll or re-enroll a machine using its API key
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnrollmentRequest'
+      responses:
+        '200':
+          description: Machine enrolled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnrollmentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /agent/connect/{agent_id}:
+    get:
+      tags: [Agent bootstrap]
+      summary: Agent outbound WebSocket connection
+      description: |
+        Upgraded by `mangez-agent`. The server sends a `connected` message with
+        `protocol_version`, `heartbeat_interval_seconds` and `server_version`.
+        Agents send heartbeats containing metrics and virtualization snapshots
+        and respond to terminal, VNC, power and update messages.
+      security:
+        - agentToken: []
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '101':
+          description: WebSocket upgrade (agent protocol JSON frames)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /agent/install.sh:
+    get:
+      tags: [Agent bootstrap]
+      summary: Download the rendered POSIX agent installer
+      description: The server URL placeholder is replaced with the request base URL.
+      security: []
+      responses:
+        '200':
+          description: POSIX shell installer
+          content:
+            text/x-shellscript:
+              schema:
+                type: string
+  /agent/uninstall.sh:
+    get:
+      tags: [Agent bootstrap]
+      summary: Download the POSIX agent uninstaller
+      security: []
+      responses:
+        '200':
+          description: POSIX shell uninstaller
+          content:
+            text/x-shellscript:
+              schema:
+                type: string
+  /agent/install.ps1:
+    get:
+      tags: [Agent bootstrap]
+      summary: Download the rendered Windows PowerShell installer
+      security: []
+      responses:
+        '200':
+          description: PowerShell installer
+          content:
+            text/plain:
+              schema:
+                type: string
+  /agent/uninstall.ps1:
+    get:
+      tags: [Agent bootstrap]
+      summary: Download the Windows PowerShell uninstaller
+      security: []
+      responses:
+        '200':
+          description: PowerShell uninstaller
+          content:
+            text/plain:
+              schema:
+                type: string
+  /agent/version/{target}:
+    get:
+      tags: [Agent bootstrap]
+      summary: Get the expected agent build version for a platform target
+      security: []
+      parameters:
+        - name: target
+          in: path
+          required: true
+          description: Target such as `linux-x86_64`, `macos-aarch64` or `windows-x86_64`.
+          schema:
+            type: string
+            enum:
+              - linux-x86_64
+              - linux-aarch64
+              - linux-armv7
+              - macos-aarch64
+              - macos-x86_64
+              - windows-x86_64
+              - windows-aarch64
+              - bsd-x86_64
+              - bsd-aarch64
+      responses:
+        '200':
+          description: Build version text
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /agent/source.zip:
+    get:
+      tags: [Agent bootstrap]
+      summary: Download the server's matching agent source archive
+      security: []
+      responses:
+        '200':
+          description: Zip archive of the Rust workspace sources
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: mangez_session
+    agentToken:
+      type: apiKey
+      in: header
+      name: x-mangez-agent-token
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    AgentId:
+      name: agent_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    MachineId:
+      name: machine_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    ResourceId:
+      name: resource_id
+      in: path
+      required: true
+      description: Provider resource identifier (e.g. Docker container ID or Proxmox VMID).
+      schema:
+        type: string
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    InvitationId:
+      name: invitation_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    ProviderId:
+      name: provider_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    PasskeyId:
+      name: passkey_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    InvitationToken:
+      name: token
+      in: path
+      required: true
+      schema:
+        type: string
+    AvatarKind:
+      name: kind
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [user, project, agent, resource]
+    OwnerId:
+      name: owner_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/SnowflakeId'
+    MetricsMinutes:
+      name: minutes
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 5
+        maximum: 1440
+        default: 60
+  responses:
+    Unauthorized:
+      description: Authentication required or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Resource state conflicts with the request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    SnowflakeId:
+      type: string
+      pattern: '^[0-9]+$'
+      description: 64-bit snowflake identifier serialized as a decimal string.
+      example: '396700580564697088'
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          example: true
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              example: validation_error
+            message:
+              type: string
+    Role:
+      type: string
+      enum: [owner, admin, operator, viewer]
+    User:
+      type: object
+      required: [id, email, display_name, avatar_url, two_factor_enabled, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        avatar_url:
+          type: string
+        two_factor_enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    LoginResult:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+    TwoFactorChallenge:
+      type: object
+      required: [two_factor_required, challenge_token]
+      properties:
+        two_factor_required:
+          type: boolean
+          example: true
+        challenge_token:
+          type: string
+    ProjectSummary:
+      type: object
+      required: [id, name, slug, icon_url, role]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
+          type: string
+        slug:
+          type: string
+        icon_url:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+    ProjectMembership:
+      type: object
+      required: [project_id, project_name, project_slug, icon_url, role]
+      properties:
+        project_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        project_name:
+          type: string
+        project_slug:
+          type: string
+        icon_url:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+    Member:
+      type: object
+      required: [user_id, email, display_name, avatar_url, role, created_at]
+      properties:
+        user_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        email:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        created_at:
+          type: string
+          format: date-time
+    Invitation:
+      type: object
+      required: [id, email, role, expires_at, created_at, expired]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        email:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        expired:
+          type: boolean
+    InvitationPreview:
+      type: object
+      required: [project_id, project_name, project_slug, icon_url, email, role, expires_at]
+      properties:
+        project_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        project_name:
+          type: string
+        project_slug:
+          type: string
+        icon_url:
+          type: string
+        email:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        expires_at:
+          type: string
+          format: date-time
+    InvitedProject:
+      type: object
+      required: [id, name, slug, role]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
+          type: string
+        slug:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+    Session:
+      type: object
+      required: [id, created_at, last_used_at, expires_at, current, expired]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        ip_address:
+          type: string
+          nullable: true
+        user_agent:
+          type: string
+          nullable: true
+        current:
+          type: boolean
+        expired:
+          type: boolean
+    Passkey:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
+    PasskeyChallenge:
+      type: object
+      required: [challenge_token, options]
+      properties:
+        challenge_token:
+          type: string
+        options:
+          type: object
+          description: WebAuthn `CreationChallengeResponse` or `RequestChallengeResponse`.
+          additionalProperties: true
+    Provider:
+      type: object
+      required: [id, project_id, name, kind, config, created_by, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        project_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [proxmox, docker, standalone]
+        config:
+          type: object
+          additionalProperties: true
+        created_by:
+          $ref: '#/components/schemas/SnowflakeId'
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AuditEvent:
+      type: object
+      required: [id, project_id, actor_user_id, action, target, metadata, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        project_id:
+          $ref: '#/components/schemas/SnowflakeId'
+          nullable: true
+        actor_user_id:
+          $ref: '#/components/schemas/SnowflakeId'
+          nullable: true
+        action:
+          type: string
+          example: agent.enroll
+        target:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+    VirtualizationInfoField:
+      type: object
+      required: [label, value]
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+    StorageDevice:
+      type: object
+      properties:
+        name:
+          type: string
+        model:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        size_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        mount_point:
+          type: string
+          nullable: true
+        file_system:
+          type: string
+          nullable: true
+    HostInfo:
+      type: object
+      properties:
+        os_name:
+          type: string
+          nullable: true
+        os_version:
+          type: string
+          nullable: true
+        kernel_version:
+          type: string
+          nullable: true
+        machine_model:
+          type: string
+          nullable: true
+        cpu_model:
+          type: string
+          nullable: true
+        cpu_physical_cores:
+          type: integer
+          nullable: true
+        cpu_logical_cores:
+          type: integer
+          nullable: true
+        memory_type:
+          type: string
+          nullable: true
+        memory_speed_mhz:
+          type: integer
+          nullable: true
+        memory_total_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        storage_devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/StorageDevice'
+    VirtualResource:
+      type: object
+      required: [id, agent_id, resource_id, name, reported_name, avatar_url, kind, state]
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+          description: Flat machine snowflake for this resource.
+        agent_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        resource_id:
+          type: string
+          description: Provider identifier used in action and terminal routes.
+        name:
+          type: string
+          description: Editable display name.
+        reported_name:
+          type: string
+        avatar_url:
+          type: string
+        kind:
+          type: string
+          description: Resource kind such as docker_container, qemu_vm or lxc_container.
+        state:
+          type: string
+          description: running, stopped, paused or unknown.
+        status:
+          type: string
+          nullable: true
+          description: Optional provider status text.
+        cpu_percent:
+          type: number
+          format: float
+          nullable: true
+        memory_used_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        memory_total_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        disk_used_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        disk_total_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        uptime_seconds:
+          type: integer
+          format: int64
+          nullable: true
+        node:
+          type: string
+          nullable: true
+        image:
+          type: string
+          nullable: true
+        vmid:
+          type: integer
+          nullable: true
+    Agent:
+      type: object
+      required:
+        - id
+        - project_id
+        - name
+        - avatar_url
+        - hostname
+        - os
+        - arch
+        - transient
+        - update_available
+        - provider_info
+        - resources
+        - status
+        - online
+        - created_at
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        project_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
+          type: string
+        avatar_url:
+          type: string
+        hostname:
+          type: string
+        os:
+          type: string
+        arch:
+          type: string
+        agent_version:
+          type: string
+          nullable: true
+        transient:
+          type: boolean
+        update_available:
+          type: boolean
+        provider_kind:
+          type: string
+          nullable: true
+          enum: [docker, proxmox]
+        provider_version:
+          type: string
+          nullable: true
+        provider_info:
+          type: array
+          items:
+            $ref: '#/components/schemas/VirtualizationInfoField'
+        host_info:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/HostInfo'
+        resources:
+          type: array
+          items:
+            $ref: '#/components/schemas/VirtualResource'
+        status:
+          type: string
+          enum: [online, offline]
+        online:
+          type: boolean
+        last_seen_at:
+          type: string
+          format: date-time
+          nullable: true
+        uptime_seconds:
+          type: integer
+          format: int64
+          nullable: true
+        cpu_percent:
+          type: number
+          format: float
+          nullable: true
+        memory_used_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        memory_total_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        disk_used_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        disk_total_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    MachineInstall:
+      type: object
+      required: [machine_id, api_key, install_command, install_commands]
+      properties:
+        machine_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        api_key:
+          type: string
+          nullable: true
+        install_command:
+          type: string
+          nullable: true
+        install_commands:
+          type: array
+          items:
+            $ref: '#/components/schemas/InstallTarget'
+    InstallTarget:
+      type: object
+      required: [target, label, available, commands]
+      properties:
+        target:
+          type: string
+          enum: [unix, windows]
+        label:
+          type: string
+        available:
+          type: boolean
+        commands:
+          type: object
+          properties:
+            system:
+              type: string
+              nullable: true
+            user:
+              type: string
+              nullable: true
+            transient:
+              type: string
+              nullable: true
+            transient-root:
+              type: string
+              nullable: true
+    MetricSample:
+      type: object
+      required:
+        - recorded_at
+        - cpu_percent
+        - memory_used_bytes
+        - memory_total_bytes
+        - disk_used_bytes
+        - disk_total_bytes
+      properties:
+        recorded_at:
+          type: string
+          format: date-time
+        cpu_percent:
+          type: number
+          format: float
+        memory_used_bytes:
+          type: integer
+          format: int64
+        memory_total_bytes:
+          type: integer
+          format: int64
+        disk_used_bytes:
+          type: integer
+          format: int64
+        disk_total_bytes:
+          type: integer
+          format: int64
+    MetricsResponse:
+      type: object
+      required: [minutes, samples]
+      properties:
+        minutes:
+          type: integer
+        samples:
+          type: array
+          items:
+            $ref: '#/components/schemas/MetricSample'
+    EnrollmentRequest:
+      type: object
+      required: [api_key, hostname, os, arch]
+      properties:
+        api_key:
+          type: string
+          description: Per-machine API key from the machine's Install Agent popup.
+        token:
+          type: string
+          description: Legacy alias for `api_key`.
+        name:
+          type: string
+        hostname:
+          type: string
+        os:
+          type: string
+          example: linux
+        arch:
+          type: string
+          example: x86_64
+        agent_version:
+          type: string
+        transient:
+          type: boolean
+          default: false
+    EnrollmentResponse:
+      type: object
+      required: [agent_id, agent_token, heartbeat_interval_seconds]
+      properties:
+        agent_id:
+          $ref: '#/components/schemas/SnowflakeId'
+        agent_token:
+          type: string
+        heartbeat_interval_seconds:
+          type: integer
+          example: 15

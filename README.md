@@ -13,6 +13,13 @@ The first milestone is deliberately small:
 
 The current focus is **agent-first host management**: an easy-to-install outbound agent that gives mangez a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
 
+## Documentation
+
+- Published documentation (mdBook): <https://lbirkert.github.io/mangez/>
+- Interactive API reference (Scalar): <https://lbirkert.github.io/mangez/api/>
+- OpenAPI specification: [`docs/openapi.yaml`](./docs/openapi.yaml) ([published copy](https://lbirkert.github.io/mangez/api/openapi.yaml))
+- Documentation source: [`docs/`](./docs) — the book and API reference are deployed to GitHub Pages by `.github/workflows/docs.yml`
+
 ## Status
 
 Implemented in the current scaffold:

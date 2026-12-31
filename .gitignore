@@ -12,3 +12,6 @@ apps/web/.env.*
 
 .DS_Store
 *.log
+
+# mdBook output
+docs/book

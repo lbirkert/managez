@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="940" viewBox="-40 -79 940 940" fill="none">
+  <defs>
+    <path id="hat-crown" d="M241 131C206 111 159 118 122 148C70 191 43 251 47 297C51 344 95 369 148 369C185 369 218 354 239 340L266 420H596L625 340C647 354 678 369 714 369C769 369 812 344 816 296C820 249 791 190 739 149C702 118 655 112 620 131C598 61 528 9 431 9C334 9 264 61 241 131Z"/>
+    <path id="hat-band" d="M232 423C320 410 540 410 628 423L628 480C540 494 320 494 232 480Z"/>
+    <path id="mustache-left" d="M430 535C394 510 350 499 300 503C238 508 185 530 140 573C115 598 85 628 54 620C24 612 16 577 36 546C50 523 77 507 104 492C68 491 30 512 10 550C-10 590 8 638 50 670C102 710 175 747 254 771C307 787 363 770 405 737C421 725 430 711 430 692Z"/>
+  </defs>
+  <g fill="#ffffff" stroke="#ffffff" stroke-linejoin="round">
+    <use href="#hat-crown" stroke-width="88"/>
+    <use href="#hat-band" stroke-width="72"/>
+    <use href="#mustache-left" stroke-width="48"/>
+    <use href="#mustache-left" transform="translate(860 0) scale(-1 1)" stroke-width="48"/>
+  </g>
+  <use href="#hat-crown" fill="#ffffff" stroke="#050505" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M430 242V420M260 247C310 286 344 346 349 420M599 247C551 286 516 346 510 420" stroke="#050505" stroke-width="22" stroke-linecap="round"/>
+  <use href="#hat-band" fill="#ffffff" stroke="#050505" stroke-width="22" stroke-linejoin="round"/>
+  <use href="#mustache-left" fill="#050505"/>
+  <use href="#mustache-left" transform="translate(860 0) scale(-1 1)" fill="#050505"/>
+</svg>
