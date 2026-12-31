@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AppShell from '#lib/AppShell.svelte';
+	import ConfirmDialog from '#lib/ConfirmDialog.svelte';
 	import {
 		defaultProjectHref,
 		loadAgents,
@@ -105,3 +106,5 @@
 		{@render children()}
 	</AppShell>
 {/if}
+
+<ConfirmDialog />

@@ -6,6 +6,7 @@
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.js';
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
@@ -143,7 +144,13 @@
 	async function runAction(action: 'shutdown' | 'reboot') {
 		if (!agent || !agent.online) return;
 		const label = action === 'shutdown' ? 'shut down' : 'reboot';
-		if (!window.confirm(`${label[0].toUpperCase()}${label.slice(1)} "${agent.name}"?`)) return;
+		const confirmed = await confirmAction({
+			title: action === 'shutdown' ? 'Shutdown machine' : 'Reboot machine',
+			message: `Are you sure you want to ${label} "${agent.name}"?`,
+			confirmLabel: action === 'shutdown' ? 'Shutdown' : 'Reboot',
+			danger: action === 'shutdown'
+		});
+		if (!confirmed) return;
 		activeAction = action;
 		actionMessage = '';
 		actionError = '';
@@ -240,7 +247,13 @@
 
 	async function removeAgent() {
 		if (!agent) return;
-		if (!window.confirm(`Remove machine "${agent.name}" from mangez?`)) return;
+		const confirmed = await confirmAction({
+			title: 'Remove machine',
+			message: `Remove machine "${agent.name}" from mangez?`,
+			confirmLabel: 'Remove machine',
+			danger: true
+		});
+		if (!confirmed) return;
 		removeBusy = true;
 		actionError = '';
 		try {

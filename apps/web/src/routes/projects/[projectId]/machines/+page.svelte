@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
 		apiBase,
@@ -209,7 +210,13 @@
 	}
 
 	async function deletePendingToken(token: IssuedToken) {
-		if (!window.confirm('Remove this pending add link?')) return;
+		const confirmed = await confirmAction({
+			title: 'Remove pending link',
+			message: 'Remove this pending add link? It will no longer be usable to enroll a machine.',
+			confirmLabel: 'Remove',
+			danger: true
+		});
+		if (!confirmed) return;
 		pendingBusyId = token.id;
 		pendingError = '';
 		try {

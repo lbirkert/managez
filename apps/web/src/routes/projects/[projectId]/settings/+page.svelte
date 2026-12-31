@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
 		defaultProjectHref,
@@ -63,13 +64,13 @@
 
 	async function deleteProject() {
 		if (!project || !projectId) return;
-		if (
-			!window.confirm(
-				`Delete project "${project.project_name}" and all of its machines and invitations?`
-			)
-		) {
-			return;
-		}
+		const confirmed = await confirmAction({
+			title: 'Delete project',
+			message: `Delete project "${project.project_name}" and all of its machines and invitations?`,
+			confirmLabel: 'Delete project',
+			danger: true
+		});
+		if (!confirmed) return;
 		projectDeleteBusy = true;
 		projectDeleteError = '';
 		try {

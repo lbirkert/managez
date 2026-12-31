@@ -4,7 +4,8 @@
 	import { ChevronDown, Plus, Server, Settings, Users } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
-	import type { Agent, Me } from '#lib/state.svelte.js';
+	import Popup from '#lib/Popup.svelte';
+	import { createProject, type Agent, type Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
 	const SIDEBAR_DEFAULT_WIDTH = 248;
@@ -26,6 +27,11 @@
 
 	let projectMenuOpen = $state(false);
 	let projectMenuEl: HTMLDivElement | undefined;
+	let createProjectOpen = $state(false);
+	let createProjectName = $state('');
+	let createProjectBusy = $state(false);
+	let createProjectError = $state('');
+	let createProjectInput: HTMLInputElement | undefined;
 	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	let resizingSidebar = $state(false);
 	let resizeStartX = 0;
@@ -117,9 +123,38 @@
 		}
 	}
 
-	async function openNewProject() {
+	$effect(() => {
+		if (!createProjectOpen) return;
+		requestAnimationFrame(() => createProjectInput?.focus());
+	});
+
+	function openNewProject() {
 		projectMenuOpen = false;
-		await goto('/projects/new');
+		createProjectName = '';
+		createProjectError = '';
+		createProjectOpen = true;
+	}
+
+	function closeNewProject() {
+		if (createProjectBusy) return;
+		createProjectOpen = false;
+		createProjectError = '';
+	}
+
+	async function submitNewProject(event: SubmitEvent) {
+		event.preventDefault();
+		const name = createProjectName.trim();
+		if (!name || createProjectBusy) return;
+		createProjectBusy = true;
+		createProjectError = '';
+		const result = await createProject(name);
+		createProjectBusy = false;
+		if ('error' in result) {
+			createProjectError = result.error;
+			return;
+		}
+		createProjectOpen = false;
+		await goto(`/projects/${result.project.id}/machines`);
 	}
 </script>
 
@@ -279,4 +314,43 @@
 	<main class="content">
 		{@render children()}
 	</main>
+
+	<Popup
+		open={createProjectOpen}
+		title="Create project"
+		onclose={closeNewProject}
+		size="sm"
+	>
+		<form id="create-project-popup-form" class="popup-form" onsubmit={submitNewProject}>
+			<p class="muted small">Projects group machines, providers, and team members.</p>
+			<label>
+				Project name
+				<input
+					bind:this={createProjectInput}
+					type="text"
+					required
+					maxlength="100"
+					placeholder="e.g. Production"
+					bind:value={createProjectName}
+					autocomplete="organization"
+				/>
+			</label>
+			{#if createProjectError}
+				<p class="error">{createProjectError}</p>
+			{/if}
+		</form>
+		{#snippet footer()}
+			<button
+				type="button"
+				class="secondary"
+				disabled={createProjectBusy}
+				onclick={closeNewProject}
+			>
+				Cancel
+			</button>
+			<button type="submit" form="create-project-popup-form" disabled={createProjectBusy}>
+				{createProjectBusy ? 'Creating…' : 'Create project'}
+			</button>
+		{/snippet}
+	</Popup>
 </div>

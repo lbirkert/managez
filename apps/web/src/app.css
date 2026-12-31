@@ -1229,6 +1229,72 @@ body.resizing-sidebar {
 	border-radius: 0;
 }
 
+/* Popups and confirmations -------------------------------------------------- */
+
+.modal.popup {
+	height: auto;
+	max-height: min(85vh, 720px);
+	width: min(560px, 94vw);
+}
+
+.modal.popup.popup-sm {
+	width: min(420px, 94vw);
+}
+
+.modal.popup.popup-lg {
+	width: min(760px, 94vw);
+}
+
+.popup-close {
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	flex: none;
+	padding: 0;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--text-muted);
+}
+
+.popup-close:hover:not(:disabled) {
+	border-color: var(--border-strong);
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.popup-body {
+	padding: 1rem;
+	overflow-y: auto;
+	color: var(--text-2);
+}
+
+.popup-footer {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	padding: 0.75rem 1rem;
+	border-top: 1px solid var(--border);
+	background: var(--surface);
+}
+
+.popup-form {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.popup-form p {
+	margin: 0;
+}
+
+.confirm-message {
+	margin: 0;
+	color: var(--text-2);
+	line-height: 1.5;
+}
+
 .pending-links {
 	margin-top: 1.25rem;
 	padding-top: 1rem;

@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
+	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
 		formatDateTime,
@@ -151,9 +152,13 @@
 
 	async function removeMember(member: Member) {
 		if (!projectId) return;
-		if (!window.confirm(`Remove ${member.display_name} (${member.email}) from this project?`)) {
-			return;
-		}
+		const confirmed = await confirmAction({
+			title: 'Remove member',
+			message: `Remove ${member.display_name} (${member.email}) from this project?`,
+			confirmLabel: 'Remove',
+			danger: true
+		});
+		if (!confirmed) return;
 		membersError = '';
 		try {
 			const res = await api(`/api/projects/${projectId}/members/${member.user_id}`, {
@@ -202,7 +207,13 @@
 
 	async function revokeInvitation(invitation: Invitation) {
 		if (!projectId) return;
-		if (!window.confirm(`Revoke invitation for ${invitation.email}?`)) return;
+		const confirmed = await confirmAction({
+			title: 'Revoke invitation',
+			message: `Revoke the invitation for ${invitation.email}?`,
+			confirmLabel: 'Revoke',
+			danger: true
+		});
+		if (!confirmed) return;
 		invitationsError = '';
 		try {
 			const res = await api(`/api/projects/${projectId}/invitations/${invitation.id}`, {
