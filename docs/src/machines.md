@@ -88,7 +88,7 @@ Host and resource pages share the same layout and behaviour:
 
 - Inline auto-saving display-name field (display name only for resources).
 - State badges, provider badge and update-available badge.
-- **Start / Stop / Restart** for resources; **Reboot / Shutdown** for hosts.
+- **Start / Stop / Restart** for resources; **Reboot / Shutdown** for hosts. Before a Docker or Proxmox host is shut down or rebooted, the agent stops its running child containers/VMs first and reports their stopped state to the server.
 - **Update agent** when the server build differs from the host agent build.
 - Resource history charts for CPU, memory and disk (60 minutes by default,
   colored line charts with average/peak and absolute + percentage values).

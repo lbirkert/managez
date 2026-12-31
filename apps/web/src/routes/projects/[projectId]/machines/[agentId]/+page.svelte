@@ -597,9 +597,14 @@
 	async function runAction(action: 'shutdown' | 'reboot') {
 		if (!agent || !agent.online) return;
 		const label = action === 'shutdown' ? 'shut down' : 'reboot';
+		const childCount = agent.resources?.length ?? 0;
+		const childNotice =
+			childCount > 0
+				? ` Its ${childCount} child machine${childCount === 1 ? '' : 's'} will be stopped first.`
+				: '';
 		const confirmed = await confirmAction({
 			title: action === 'shutdown' ? 'Shutdown machine' : 'Reboot machine',
-			message: `Are you sure you want to ${label} "${agent.name}"?`,
+			message: `Are you sure you want to ${label} "${agent.name}"?${childNotice}`,
 			confirmLabel: action === 'shutdown' ? 'Shutdown' : 'Reboot',
 			danger: action === 'shutdown'
 		});

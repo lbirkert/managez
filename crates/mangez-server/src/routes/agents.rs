@@ -868,6 +868,11 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     }
                                 }
                             }
+                            Ok(AgentToServer::VirtualizationUpdate { snapshot }) => {
+                                if let Err(err) = sync_virtualization(&state.db, agent_id, Some(&snapshot)).await {
+                                    tracing::warn!(%agent_id, error = %err, "failed to sync virtualization update");
+                                }
+                            }
                             Ok(AgentToServer::DockerImages {
                                 request_id,
                                 success,

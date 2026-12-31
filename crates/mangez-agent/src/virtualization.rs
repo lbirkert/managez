@@ -24,6 +24,7 @@ use tokio::sync::{Mutex, RwLock};
 pub struct VirtualizationManager {
     provider: Arc<Mutex<Option<DetectedProvider>>>,
     resources: Arc<RwLock<HashMap<String, VirtualResource>>>,
+    last_snapshot: Arc<RwLock<Option<VirtualizationSnapshot>>>,
     detect_lock: Arc<Mutex<()>>,
 }
 
@@ -51,6 +52,7 @@ impl VirtualizationManager {
         Self {
             provider: Arc::new(Mutex::new(None)),
             resources: Arc::new(RwLock::new(HashMap::new())),
+            last_snapshot: Arc::new(RwLock::new(None)),
             detect_lock: Arc::new(Mutex::new(())),
         }
     }
@@ -79,6 +81,7 @@ impl VirtualizationManager {
             .map(|resource| (resource.id.clone(), resource))
             .collect();
         *self.resources.write().await = resources;
+        *self.last_snapshot.write().await = Some(snapshot.clone());
     }
 
     async fn cached_resource(
@@ -294,6 +297,102 @@ impl VirtualizationManager {
                 Ok(None)
             }
         }
+    }
+
+    /// Stops all running child containers/VMs before the host is powered off
+    /// or rebooted. Returns `(stopped, failed, refreshed_snapshot)`.
+    ///
+    /// Failures are logged and reported, but never block the host power
+    /// action itself: the operating system/provider will stop any remaining
+    /// workloads during shutdown anyway.
+    pub async fn stop_children_for_host_power(
+        &self,
+    ) -> (usize, usize, Option<VirtualizationSnapshot>) {
+        let Some(provider) = self.ensure_provider().await else {
+            return (0, 0, None);
+        };
+        let snapshot = match self.last_snapshot.read().await.clone() {
+            Some(snapshot) => snapshot,
+            None => match collect_snapshot(&provider).await {
+                Ok(snapshot) => {
+                    self.store_snapshot(&snapshot).await;
+                    snapshot
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "failed to collect virtualization resources before host power action");
+                    let resources = self.resources.read().await.values().cloned().collect();
+                    VirtualizationSnapshot {
+                        provider: provider_name(&provider).to_owned(),
+                        provider_version: None,
+                        info: Vec::new(),
+                        resources,
+                    }
+                }
+            },
+        };
+
+        let targets: Vec<VirtualResource> = snapshot
+            .resources
+            .iter()
+            .filter(|resource| {
+                matches!(
+                    resource.state,
+                    ResourceState::Running | ResourceState::Paused
+                )
+            })
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            return (0, 0, Some(snapshot));
+        }
+
+        let results: Vec<(VirtualResource, Result<(), String>)> =
+            futures_util::stream::iter(targets)
+                .map(|resource| {
+                    let provider = provider.clone();
+                    async move {
+                        let result = tokio::time::timeout(
+                            Duration::from_secs(35),
+                            perform_provider_action(&provider, &resource, ResourceAction::Stop),
+                        )
+                        .await
+                        .map_err(|_| "stop timed out".to_owned())
+                        .and_then(|result| result);
+                        (resource, result)
+                    }
+                })
+                .buffer_unordered(6)
+                .collect()
+                .await;
+
+        let mut stopped: usize = 0;
+        let mut failed: usize = 0;
+        let mut resources = snapshot.resources;
+        for (target, result) in results {
+            match result {
+                Ok(()) => {
+                    stopped += 1;
+                    tracing::info!(resource = %target.name, "stopped child machine before host power action");
+                    if let Some(resource) = resources.iter_mut().find(|item| item.id == target.id) {
+                        resource.state = ResourceState::Stopped;
+                        resource.status = Some("stopped".to_owned());
+                    }
+                }
+                Err(err) => {
+                    failed += 1;
+                    tracing::warn!(resource = %target.name, error = %err, "failed to stop child machine before host power action");
+                }
+            }
+        }
+
+        let updated = VirtualizationSnapshot {
+            provider: snapshot.provider,
+            provider_version: snapshot.provider_version,
+            info: snapshot.info,
+            resources,
+        };
+        self.store_snapshot(&updated).await;
+        (stopped, failed, Some(updated))
     }
 
     pub async fn perform_action(
