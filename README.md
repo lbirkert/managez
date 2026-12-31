@@ -11,7 +11,7 @@ The first milestone is deliberately small:
 3. Console & VNC access
 4. Integrations — Proxmox VE, Docker, standalone machines
 
-The current focus is **agent-first standalone host management**: an easy-to-install outbound agent that gives mangez a durable foothold on a machine, with Docker and Proxmox integrations built on top later.
+The current focus is **agent-first host management**: an easy-to-install outbound agent that gives mangez a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
 
 ## Status
 
@@ -21,15 +21,16 @@ Implemented in the current scaffold:
 - **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent from an explicit `--binary`/`--binary-url`, a prebuilt GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never served by or uploaded to the server). The server ships no prebuilt binaries; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
 - **Agent management API + UI** — create enrollment tokens, list/remove pending install links, copy a ready-to-run install or uninstall command, view machines in a compact clickable list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk), and a machine detail page with inline rename, colored line-chart CPU/RAM/disk histograms (absolute + percentage values), an embedded VNC/console panel, shutdown/reboot actions, and machine removal. The install command no longer asks for a name; names are assigned at enrollment and edited from the machine page. The UI auto-refreshes every 5 seconds.
 - **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it exits and its service manager restarts the launcher to pick up the matching version.
-- **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); uses the bundled JetBrainsMono Nerd Font Mono so Nerd Font glyphs render in shells, supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
+- **Virtualization host auto-detection** — each agent probes its host on startup: a Proxmox VE node (`/etc/pve` + `pvesh`) reports VMs and LXC containers from `/cluster/resources`, while a Docker host (via `DOCKER_HOST` or `/var/run/docker.sock`) reports containers with CPU/memory/disk stats. Hosts and their children appear nested in the sidebar and machine list; permissions allow Start/Stop/Restart for VMs, containers, and Docker containers. The machine detail page includes a virtualization resources card with live state and controls. Unsupported hosts stay plain standalone machines.
+- **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); uses Ghostty's default macOS terminal font pairing (bundled JetBrains Mono + Symbols Nerd Font symbols-only) for the terminal so Nerd Font glyphs render in shells while UI headings stay on a non-Nerd font, supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **VNC console over the agent tunnel** — the official noVNC v1.7.0 interface embedded directly in the machine page (not a popup), with its standard sidebar (including a **Show local cursor** setting), fullscreen mode and shared clipboard, relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). The embedded console/VNC panel sits at the bottom of the machine page and preserves the remote aspect ratio; a floating **X** button in its top-right corner disconnects and returns to the VNC/Console chooser. When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Supports VNC password prompts and role-gated access (`console.access`).
 - **Projects, members, and invitations** — machines belong to projects; the first sidebar entry is **Project settings** (details, owner-only rename/delete). Owners/admins can invite teammates by email with a shareable link, assign roles (`owner`, `admin`, `operator`, `viewer`), change roles, and remove members. Pending invitations can be listed and revoked.
 - **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. Sign-in supports TOTP two-factor authentication (QR setup, replay protection, one-time recovery codes, disable with password + code) and passkeys/WebAuthn (register, list, remove, passwordless sign-in). The sidebar footer shows the signed-in user with a custom avatar; clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
 - **Custom avatars** — users, projects and machines share one avatar component and can upload a PNG/JPEG/WebP/GIF (up to 1.5 MB), regenerate a deterministic identicon, or reset to the default. Machine avatars appear in the machine list, machine detail page and collapsed sidebar rail; project icons appear in the sidebar project switcher.
-- **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, machine links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
+- **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, nested machine/virtualization links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events. Identifiers are 64-bit time-ordered snowflakes (`mangez-core::id`), stored as `BIGINT` and serialized as strings in JSON APIs; set `MANGEZ_WORKER_ID` (0–1023) when running multiple server instances.
 - **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx, and a Docker Compose stack for PostgreSQL, API, and web UI.
-- **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; provider endpoints still return `501` until implemented.
+- **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; direct server-side provider endpoints still return `501`, while the agent-first virtualization path (Proxmox VE / Docker host auto-detection) is implemented.
 - **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
 
 ## Design inspiration
@@ -72,18 +73,19 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
           Auth/RBAC      Provider          Audit
          (Argon2,       abstraction          log
           sessions)          │
-                             ├── ProxmoxProvider ──▶ Proxmox VE API / VNC / termproxy (planned)
-                             ├── DockerProvider  ──▶ Docker Engine API (planned, likely via agent)
+                             ├── ProxmoxProvider ──▶ Proxmox VE API / VNC / termproxy (direct mode planned)
+                             ├── DockerProvider  ──▶ Docker Engine API (direct mode planned)
                              └── StandaloneProvider
                                         │
-                                        │ outbound WebSocket (implemented: enrollment, metrics, PTY terminal, VNC)
+                                        │ outbound WebSocket (enrollment, metrics, PTY terminal, VNC, virtualization)
                                         ▼
                                   mangez-agent on host
-                                  (implemented: metrics, shell terminal, VNC; future: control, Docker)
+                                  (metrics, shell terminal, VNC, host power control;
+                                   auto-detects Proxmox VE or Docker resources + actions)
 ```
 
 - **Server**: `crates/mangez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
-- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `transient`, `status`), system metrics collector, PTY terminal manager, outbound WebSocket
+- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `transient`, `status`), system metrics collector, PTY terminal manager, VNC manager, Proxmox VE/Docker virtualization manager, outbound WebSocket
 - **Core**: `crates/mangez-core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
 - **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
@@ -217,8 +219,8 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | DELETE | `/api/projects/{id}/invitations/{iid}` | Revoke an invitation |
 | GET/POST | `/api/projects/{id}/providers` | List/create provider connections |
 | GET/PATCH/DELETE | `/api/projects/{id}/providers/{pid}` | Manage provider connection |
-| GET | `/api/projects/{id}/providers/{pid}/resources` | List resources (501 until provider implemented) |
-| GET | `/api/projects/{id}/agents` | List machines with status + latest metrics |
+| GET | `/api/projects/{id}/providers/{pid}/resources` | List resources (direct provider endpoints are `501`; agent-detected resources are returned by `GET /api/projects/{id}/agents`) |
+| GET | `/api/projects/{id}/agents` | List machines with status, latest metrics, provider kind/version, and nested virtualization resources |
 | GET/POST | `/api/projects/{id}/agents/enrollment-tokens` | List pending enrollment links / create one-time token + install commands |
 | DELETE | `/api/projects/{id}/agents/enrollment-tokens/{tid}` | Revoke a pending enrollment link |
 | DELETE | `/api/projects/{id}/agents/{aid}` | Remove a machine and disconnect it |
@@ -226,6 +228,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/agents/{aid}/vnc` | WebSocket: browser noVNC RFB relay through the agent (requires `console.access`) |
 | GET | `/api/projects/{id}/agents/{aid}/metrics?minutes=60` | Resource histograms (CPU, memory, disk samples) |
 | POST | `/api/projects/{id}/agents/{aid}/actions` | Send `shutdown` or `reboot` to the agent (requires `resources.control`) |
+| POST | `/api/projects/{id}/agents/{aid}/resources/{rid}/actions` | Send `start`, `stop`, or `restart` for a detected VM/container (requires `resources.control`) |
 | POST | `/api/agent/enroll` | Public: enroll using one-time token, returns agent token |
 | GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script (Linux/macOS/BSD) |
@@ -236,7 +239,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/agent/source.zip` | Public: embedded agent source archive for local builds |
 | GET | `/api/projects/{id}/audit` | Audit events |
 
-Invitation links are generated by the web UI using the browser's current origin (`/invite/<token>`). Planned routes: fuller true resource action controls (start/stop/restart), provider resource actions.
+Invitation links are generated by the web UI using the browser's current origin (`/invite/<token>`). Virtualization resources detected by agents support start/stop/restart actions; direct server-side provider connections remain planned.
 
 ## Roles & permissions
 
@@ -275,10 +278,10 @@ Agent enrollment token creation and agent removal require `agents.manage` (`owne
 
 1. **Foundation** — workspace, schema, projects + invitations + account/session management + RBAC, agent enrollment + metrics + dashboard, compose stack
 2. **Agent shell + live overview** — PTY web terminal over the agent tunnel and Cockpit-style overview/metrics
-3. **Agent console + power** — VNC console over the agent tunnel (implemented), start/stop/restart and service control, fuller Cockpit-style host pages (next)
-4. **Agent-managed Docker** — list/start/stop/restart containers and exec console via the agent
+3. **Agent console + power** — VNC console over the agent tunnel (implemented), host shutdown/reboot (implemented), start/stop/restart and service control, fuller Cockpit-style host pages (next)
+4. **Agent-managed virtualization** — Docker container and Proxmox VE VM/LXC inventory, metrics, and start/stop/restart via the agent (implemented); container/VM exec console and per-resource pages (next)
 5. **SSH bootstrap** — first install and restarting a failed agent over SSH, then hand off to the outbound agent
-6. **Proxmox VE** — API token support, resource inventory, lifecycle actions, shell/VNC console
+6. **Proxmox VE direct mode** — API token support, resource inventory, lifecycle actions, shell/VNC console
 7. **Hardening** — credential envelope encryption, CSRF, rate limits, password reset, OIDC/SSO, fuller tests
 
 ## License

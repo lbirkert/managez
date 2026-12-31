@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
+	import VirtualResources from '#lib/VirtualResources.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
@@ -11,6 +12,7 @@
 		formatRelative,
 		loadAgents,
 		projectState,
+		providerLabel,
 		responseError,
 		session,
 		usagePercent
@@ -40,6 +42,7 @@
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
 	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
+	const canControl = $derived(project ? ['owner', 'admin', 'operator'].includes(project.role) : false);
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
@@ -306,29 +309,33 @@
 	{:else}
 		<div class="agents-list">
 			{#each agents as agent (agent.id)}
-				<a class={`agent-row ${agent.online ? 'online' : 'offline'}`} href={`/projects/${projectId}/machines/${agent.id}`}>
-					<div class="agent-row-main">
-						<div class="agent-row-title">
-							<Avatar name={agent.name} url={agent.avatar_url} size={30} />
-							<h3>{agent.name}</h3>
-							<span class="badge-line">
-								<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
-									{agent.online ? 'online' : 'offline'}
+				<div class="agent-group">
+					<a class={`agent-row ${agent.online ? 'online' : 'offline'}`} href={`/projects/${projectId}/machines/${agent.id}`}>
+						<div class="agent-row-main">
+							<div class="agent-row-title">
+								<Avatar name={agent.name} url={agent.avatar_url} size={30} />
+								<h3>{agent.name}</h3>
+								<span class="badge-line">
+									<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
+										{agent.online ? 'online' : 'offline'}
+									</span>
+									{#if agent.transient}
+										<span class="badge">transient</span>
+									{/if}
+									{#if agent.provider_kind}
+										<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
+									{/if}
 								</span>
-								{#if agent.transient}
-									<span class="badge">transient</span>
-								{/if}
-							</span>
+							</div>
+							<p class="muted small">
+								{agent.hostname} · {agent.os}/{agent.arch}
+								{#if agent.agent_version}· v{agent.agent_version}{/if}
+							</p>
+							<p class="muted small">
+								Last seen {formatRelative(agent.last_seen_at)} · Uptime
+								{formatDuration(agent.uptime_seconds)}
+							</p>
 						</div>
-						<p class="muted small">
-							{agent.hostname} · {agent.os}/{agent.arch}
-							{#if agent.agent_version}· v{agent.agent_version}{/if}
-						</p>
-						<p class="muted small">
-							Last seen {formatRelative(agent.last_seen_at)} · Uptime
-							{formatDuration(agent.uptime_seconds)}
-						</p>
-					</div>
 
 					<div class="metrics agent-row-metrics">
 						<div class="metric">
@@ -378,8 +385,19 @@
 								></span>
 							</div>
 						</div>
-					</div>
-				</a>
+						</div>
+					</a>
+					{#if agent.resources && agent.resources.length > 0}
+						<VirtualResources
+							projectId={projectId}
+							agentId={agent.id}
+							resources={agent.resources}
+							canControl={canControl}
+							online={agent.online}
+							onchange={() => loadAgents(projectId, true)}
+						/>
+					{/if}
+				</div>
 			{/each}
 		</div>
 	{/if}

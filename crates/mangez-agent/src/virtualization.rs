@@ -1,0 +1,641 @@
+//! Local virtualization host detection and resource management.
+//!
+//! The agent looks for a Proxmox VE installation or a Docker daemon on the
+//! machine it runs on and reports discovered containers/VMs back to the
+//! server. This keeps virtualization hosts behind the same outbound,
+//! agent-first connection as standalone machines.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use mangez_core::{ResourceAction, ResourceState, VirtualResource, VirtualizationSnapshot};
+use serde_json::Value;
+use tokio::process::Command;
+use tokio::sync::Mutex;
+
+#[derive(Clone)]
+pub struct VirtualizationManager {
+    inner: Arc<Mutex<Inner>>,
+}
+
+struct Inner {
+    provider: Option<DetectedProvider>,
+    resources: HashMap<String, VirtualResource>,
+}
+
+#[derive(Clone)]
+enum DetectedProvider {
+    Docker(DockerClient),
+    Proxmox,
+}
+
+#[derive(Clone)]
+struct DockerClient {
+    http: reqwest::Client,
+    base: String,
+}
+
+impl VirtualizationManager {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                provider: None,
+                resources: HashMap::new(),
+            })),
+        }
+    }
+
+    pub async fn collect(&self) -> Option<VirtualizationSnapshot> {
+        let mut inner = self.inner.lock().await;
+        let provider = match ensure_provider(&mut inner).await {
+            Some(provider) => provider,
+            None => return None,
+        };
+        match collect_snapshot(&provider).await {
+            Ok(snapshot) => {
+                inner.resources = snapshot
+                    .resources
+                    .iter()
+                    .cloned()
+                    .map(|resource| (resource.id.clone(), resource))
+                    .collect();
+                tracing::debug!(
+                    provider = %snapshot.provider,
+                    resources = snapshot.resources.len(),
+                    "collected virtualization resources"
+                );
+                Some(snapshot)
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to collect virtualization resources");
+                Some(VirtualizationSnapshot {
+                    provider: provider_name(&provider).to_owned(),
+                    provider_version: None,
+                    resources: Vec::new(),
+                })
+            }
+        }
+    }
+
+    pub async fn perform_action(
+        &self,
+        resource_id: &str,
+        action: ResourceAction,
+    ) -> Result<Option<VirtualizationSnapshot>, String> {
+        let mut inner = self.inner.lock().await;
+        let provider = ensure_provider(&mut inner)
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        if !inner.resources.contains_key(resource_id) {
+            if let Ok(snapshot) = collect_snapshot(&provider).await {
+                inner.resources = snapshot
+                    .resources
+                    .iter()
+                    .cloned()
+                    .map(|resource| (resource.id.clone(), resource))
+                    .collect();
+            }
+        }
+        let resource = inner
+            .resources
+            .get(resource_id)
+            .cloned()
+            .ok_or_else(|| format!("resource not found: {resource_id}"))?;
+        perform_provider_action(&provider, &resource, action).await?;
+
+        // Give the provider a brief moment to settle, then report fresh state.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        match collect_snapshot(&provider).await {
+            Ok(snapshot) => {
+                inner.resources = snapshot
+                    .resources
+                    .iter()
+                    .cloned()
+                    .map(|resource| (resource.id.clone(), resource))
+                    .collect();
+                Ok(Some(snapshot))
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to refresh virtualization after action");
+                Ok(None)
+            }
+        }
+    }
+}
+
+impl Default for VirtualizationManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+async fn ensure_provider(inner: &mut Inner) -> Option<DetectedProvider> {
+    if let Some(provider) = &inner.provider {
+        return Some(provider.clone());
+    }
+    if let Some(provider) = detect_provider().await {
+        tracing::info!(provider = %provider_name(&provider), "detected virtualization host");
+        inner.provider = Some(provider.clone());
+        return Some(provider);
+    }
+    None
+}
+
+fn provider_name(provider: &DetectedProvider) -> &'static str {
+    match provider {
+        DetectedProvider::Docker(_) => "docker",
+        DetectedProvider::Proxmox => "proxmox",
+    }
+}
+
+async fn detect_provider() -> Option<DetectedProvider> {
+    if proxmox_available().await {
+        return Some(DetectedProvider::Proxmox);
+    }
+    if let Some(client) = DockerClient::connect().await {
+        return Some(DetectedProvider::Docker(client));
+    }
+    None
+}
+
+async fn proxmox_available() -> bool {
+    if !Path::new("/etc/pve").is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let status = Command::new("sh")
+            .args(["-c", "command -v pvesh >/dev/null 2>&1"])
+            .status()
+            .await;
+        matches!(status, Ok(status) if status.success())
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+async fn collect_snapshot(provider: &DetectedProvider) -> Result<VirtualizationSnapshot, String> {
+    match provider {
+        DetectedProvider::Docker(client) => client.collect().await,
+        DetectedProvider::Proxmox => collect_proxmox().await,
+    }
+}
+
+async fn perform_provider_action(
+    provider: &DetectedProvider,
+    resource: &VirtualResource,
+    action: ResourceAction,
+) -> Result<(), String> {
+    match provider {
+        DetectedProvider::Docker(client) => client.perform_action(&resource.id, action).await,
+        DetectedProvider::Proxmox => perform_proxmox_action(resource, action).await,
+    }
+}
+
+impl DockerClient {
+    async fn connect() -> Option<Self> {
+        let endpoint =
+            std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".into());
+        let (http, base) = if let Some(path) = endpoint.strip_prefix("unix://") {
+            #[cfg(unix)]
+            {
+                let client = reqwest::Client::builder()
+                    .unix_socket(path)
+                    .timeout(Duration::from_secs(2))
+                    .build()
+                    .ok()?;
+                (client, "http://localhost".to_owned())
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = path;
+                return None;
+            }
+        } else if let Some(rest) = endpoint.strip_prefix("tcp://") {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .ok()?;
+            (client, format!("http://{rest}"))
+        } else {
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .ok()?;
+            (client, endpoint.trim_end_matches('/').to_owned())
+        };
+        let client = Self { http, base };
+        match client.get_json("/version").await {
+            Ok(_) => Some(client),
+            Err(_) => None,
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value, String> {
+        let response = self
+            .http
+            .get(self.url(path))
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("Docker API returned {}", response.status()));
+        }
+        response.json().await.map_err(|err| err.to_string())
+    }
+
+    async fn collect(&self) -> Result<VirtualizationSnapshot, String> {
+        let version = self
+            .get_json("/version")
+            .await
+            .ok()
+            .and_then(|value| value["Version"].as_str().map(str::to_owned));
+        let containers = self
+            .get_json("/containers/json?all=true")
+            .await
+            .map_err(|err| format!("failed to list containers: {err}"))?;
+        let items = containers
+            .as_array()
+            .ok_or_else(|| "unexpected Docker container list response".to_owned())?;
+
+        let mut resources = Vec::with_capacity(items.len());
+        for item in items {
+            let Some(full_id) = item["Id"].as_str() else {
+                continue;
+            };
+            let state_raw = item["State"].as_str().unwrap_or("unknown");
+            let state = match state_raw {
+                "running" => ResourceState::Running,
+                "paused" => ResourceState::Paused,
+                "exited" | "created" | "dead" | "removing" => ResourceState::Stopped,
+                _ => ResourceState::Unknown,
+            };
+            let name = item["Names"]
+                .as_array()
+                .and_then(|names| names.first())
+                .and_then(Value::as_str)
+                .map(|name| name.trim_start_matches('/').to_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| full_id.chars().take(12).collect());
+            let image = item["Image"].as_str().map(str::to_owned);
+            let status = item["Status"].as_str().map(str::to_owned);
+
+            let mut resource = VirtualResource {
+                id: full_id.to_owned(),
+                name,
+                kind: "container".to_owned(),
+                state,
+                status,
+                cpu_percent: None,
+                memory_used_bytes: None,
+                memory_total_bytes: None,
+                disk_used_bytes: None,
+                disk_total_bytes: None,
+                uptime_seconds: None,
+                node: None,
+                image,
+                vmid: None,
+            };
+
+            if state == ResourceState::Running {
+                if let Ok(stats) = self
+                    .get_json(&format!("/containers/{full_id}/stats?stream=false"))
+                    .await
+                {
+                    apply_docker_stats(&mut resource, &stats);
+                }
+            }
+            if let Ok(inspect) = self
+                .get_json(&format!("/containers/{full_id}/json?size=1"))
+                .await
+            {
+                apply_docker_inspect(&mut resource, &inspect);
+            }
+            resources.push(resource);
+        }
+
+        resources.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(VirtualizationSnapshot {
+            provider: "docker".to_owned(),
+            provider_version: version,
+            resources,
+        })
+    }
+
+    async fn perform_action(
+        &self,
+        resource_id: &str,
+        action: ResourceAction,
+    ) -> Result<(), String> {
+        let verb = match action {
+            ResourceAction::Start => "start",
+            ResourceAction::Stop => "stop",
+            ResourceAction::Restart => "restart",
+        };
+        let mut url = self.url(&format!("/containers/{resource_id}/{verb}"));
+        if matches!(action, ResourceAction::Stop) {
+            url.push_str("?t=10");
+        }
+        let response = self
+            .http
+            .post(url)
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            Err(format!("Docker API returned {status}: {body}"))
+        }
+    }
+}
+
+fn apply_docker_stats(resource: &mut VirtualResource, stats: &Value) {
+    let cpu_total = stats["cpu_stats"]["cpu_usage"]["total_usage"].as_u64();
+    let cpu_prev = stats["precpu_stats"]["cpu_usage"]["total_usage"].as_u64();
+    let system_total = stats["cpu_stats"]["system_cpu_usage"].as_u64();
+    let system_prev = stats["precpu_stats"]["system_cpu_usage"].as_u64();
+    if let (Some(cpu_total), Some(cpu_prev), Some(system_total), Some(system_prev)) =
+        (cpu_total, cpu_prev, system_total, system_prev)
+    {
+        let cpu_delta = cpu_total.saturating_sub(cpu_prev) as f64;
+        let system_delta = system_total.saturating_sub(system_prev) as f64;
+        if cpu_delta > 0.0 && system_delta > 0.0 && cpu_prev > 0 {
+            let online = stats["cpu_stats"]["online_cpus"]
+                .as_u64()
+                .filter(|value| *value > 0)
+                .or_else(|| {
+                    stats["cpu_stats"]["cpu_usage"]["percpu_usage"]
+                        .as_array()
+                        .map(|cpus| cpus.len() as u64)
+                })
+                .unwrap_or(1) as f64;
+            resource.cpu_percent = Some(((cpu_delta / system_delta) * online * 100.0) as f32);
+        }
+    }
+
+    if let (Some(usage), Some(limit)) = (
+        stats["memory_stats"]["usage"].as_u64(),
+        stats["memory_stats"]["limit"].as_u64(),
+    ) {
+        // Docker's memory usage includes page cache; keep it simple and report usage directly.
+        resource.memory_used_bytes = Some(usage);
+        if limit > 0 {
+            resource.memory_total_bytes = Some(limit);
+        }
+    }
+}
+
+fn apply_docker_inspect(resource: &mut VirtualResource, inspect: &Value) {
+    if let Some(size) = inspect["SizeRw"].as_u64() {
+        resource.disk_used_bytes = Some(size);
+    }
+    if let Some(size) = inspect["SizeRootFs"].as_u64() {
+        resource.disk_total_bytes = Some(size);
+    }
+    if let Some(started) = inspect["State"]["StartedAt"].as_str() {
+        if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(started) {
+            let age = chrono::Utc::now().signed_duration_since(parsed.with_timezone(&chrono::Utc));
+            if age.num_seconds() >= 0 {
+                resource.uptime_seconds = Some(age.num_seconds() as u64);
+            }
+        }
+    }
+}
+
+async fn collect_proxmox() -> Result<VirtualizationSnapshot, String> {
+    let version = run_proxmox_command(&["get", "/version", "--output-format", "json"])
+        .await
+        .ok()
+        .and_then(|value| {
+            value["version"]
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value["release"].as_str().map(str::to_owned))
+        });
+    let value = run_proxmox_command(&[
+        "get",
+        "/cluster/resources",
+        "--type",
+        "vm",
+        "--output-format",
+        "json",
+    ])
+    .await
+    .map_err(|err| format!("failed to list Proxmox resources: {err}"))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| "unexpected Proxmox resources response".to_owned())?;
+
+    let mut resources = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(provider_id) = item["id"].as_str() else {
+            continue;
+        };
+        let resource_type = item["type"].as_str().unwrap_or("qemu");
+        let vmid = item["vmid"].as_u64().map(|value| value as u32);
+        let node = item["node"].as_str().map(str::to_owned);
+        let status = item["status"].as_str().unwrap_or("unknown");
+        let state = match status {
+            "running" => ResourceState::Running,
+            "stopped" => ResourceState::Stopped,
+            "paused" => ResourceState::Paused,
+            _ => ResourceState::Unknown,
+        };
+        let name = item["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                format!(
+                    "{}-{}",
+                    if resource_type == "lxc" { "lxc" } else { "vm" },
+                    vmid.unwrap_or(0)
+                )
+            });
+        let cpu_percent = item["cpu"]
+            .as_f64()
+            .map(|cpu| ((cpu * 100.0).clamp(0.0, 100.0)) as f32);
+        let kind = if resource_type == "lxc" { "lxc" } else { "vm" };
+        resources.push(VirtualResource {
+            id: provider_id.replace('/', "-"),
+            name,
+            kind: kind.to_owned(),
+            state,
+            status: Some(status.to_owned()),
+            cpu_percent,
+            memory_used_bytes: item["mem"].as_u64(),
+            memory_total_bytes: item["maxmem"].as_u64(),
+            disk_used_bytes: item["disk"].as_u64(),
+            disk_total_bytes: item["maxdisk"].as_u64(),
+            uptime_seconds: item["uptime"].as_u64(),
+            node,
+            image: None,
+            vmid,
+        });
+    }
+    resources.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(VirtualizationSnapshot {
+        provider: "proxmox".to_owned(),
+        provider_version: version,
+        resources,
+    })
+}
+
+async fn run_proxmox_command(args: &[&str]) -> Result<Value, String> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        Command::new("pvesh").args(args).output(),
+    )
+    .await
+    .map_err(|_| "pvesh timed out".to_owned())?
+    .map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("pvesh failed: {}", stderr.trim()));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(trimmed).map_err(|err| format!("invalid pvesh JSON: {err}"))
+}
+
+async fn perform_proxmox_action(
+    resource: &VirtualResource,
+    action: ResourceAction,
+) -> Result<(), String> {
+    let (resource_type, vmid) = parse_proxmox_resource(resource)?;
+    let node = resource
+        .node
+        .as_deref()
+        .ok_or_else(|| "Proxmox resource is missing its node".to_owned())?;
+    let verb = match action {
+        ResourceAction::Start => "start",
+        ResourceAction::Stop => "stop",
+        ResourceAction::Restart => "reboot",
+    };
+    let path = format!("/nodes/{node}/{resource_type}/{vmid}/status/{verb}");
+    let output = tokio::time::timeout(
+        Duration::from_secs(60),
+        Command::new("pvesh").args(["set", &path]).output(),
+    )
+    .await
+    .map_err(|_| "pvesh timed out".to_owned())?
+    .map_err(|err| err.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!("pvesh failed: {}", stderr.trim()))
+    }
+}
+
+fn parse_proxmox_resource(resource: &VirtualResource) -> Result<(String, u32), String> {
+    if let Some(vmid) = resource.vmid {
+        let resource_type = if resource.kind == "lxc" {
+            "lxc"
+        } else {
+            "qemu"
+        };
+        return Ok((resource_type.to_owned(), vmid));
+    }
+    let mut parts = resource.id.split('-');
+    let resource_type = match parts.next() {
+        Some("qemu") => "qemu",
+        Some("lxc") => "lxc",
+        _ => return Err(format!("invalid Proxmox resource id: {}", resource.id)),
+    };
+    let vmid = parts
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| format!("invalid Proxmox resource id: {}", resource.id))?;
+    Ok((resource_type.to_owned(), vmid))
+}
+
+// Keep the timestamp helper available on all platforms for deterministic tests.
+#[allow(dead_code)]
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proxmox_resource_ids() {
+        let resource = VirtualResource {
+            id: "qemu-100".to_owned(),
+            name: "test".to_owned(),
+            kind: "vm".to_owned(),
+            state: ResourceState::Running,
+            status: None,
+            cpu_percent: None,
+            memory_used_bytes: None,
+            memory_total_bytes: None,
+            disk_used_bytes: None,
+            disk_total_bytes: None,
+            uptime_seconds: None,
+            node: Some("pve".to_owned()),
+            image: None,
+            vmid: None,
+        };
+        assert_eq!(
+            parse_proxmox_resource(&resource).unwrap(),
+            ("qemu".to_owned(), 100)
+        );
+    }
+
+    #[test]
+    fn applies_docker_stats() {
+        let mut resource = VirtualResource {
+            id: "abc".to_owned(),
+            name: "web".to_owned(),
+            kind: "container".to_owned(),
+            state: ResourceState::Running,
+            status: None,
+            cpu_percent: None,
+            memory_used_bytes: None,
+            memory_total_bytes: None,
+            disk_used_bytes: None,
+            disk_total_bytes: None,
+            uptime_seconds: None,
+            node: None,
+            image: None,
+            vmid: None,
+        };
+        let stats = serde_json::json!({
+            "cpu_stats": {
+                "cpu_usage": { "total_usage": 200_000_000u64 },
+                "system_cpu_usage": 2_000_000_000u64,
+                "online_cpus": 2
+            },
+            "precpu_stats": {
+                "cpu_usage": { "total_usage": 100_000_000u64 },
+                "system_cpu_usage": 1_000_000_000u64
+            },
+            "memory_stats": { "usage": 128 * 1024 * 1024u64, "limit": 1024 * 1024 * 1024u64 }
+        });
+        apply_docker_stats(&mut resource, &stats);
+        assert!((resource.cpu_percent.unwrap() - 20.0).abs() < 0.01);
+        assert_eq!(resource.memory_used_bytes, Some(128 * 1024 * 1024));
+        assert_eq!(resource.memory_total_bytes, Some(1024 * 1024 * 1024));
+    }
+}

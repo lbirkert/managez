@@ -8,6 +8,7 @@
 	import MetricChart from '#lib/MetricChart.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import Terminal from '#lib/Terminal.svelte';
+	import VirtualResources from '#lib/VirtualResources.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
 		api,
@@ -17,6 +18,7 @@
 		formatRelative,
 		loadAgents,
 		projectState,
+		providerLabel,
 		responseError,
 		session,
 		setAgentAvatar,
@@ -324,6 +326,9 @@
 			<span class={`badge ${agent.online ? 'badge-online' : 'badge-offline'}`}>
 				{agent.online ? 'online' : 'offline'}
 			</span>
+			{#if agent.provider_kind}
+				<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
+			{/if}
 		</div>
 		<a class="btn secondary small-btn" href={`/projects/${projectId}/machines`}>
 			All machines
@@ -385,6 +390,30 @@
 			<strong>{formatDuration(agent.uptime_seconds)}</strong>
 		</div>
 	</div>
+
+	{#if agent.provider_kind}
+		<div class="card">
+			<div class="card-head">
+				<h3>{providerLabel(agent.provider_kind)} resources</h3>
+				<span class="muted small">
+					{#if agent.provider_version}v{agent.provider_version}{/if}
+					{agent.resources?.length ?? 0} resource{agent.resources?.length === 1 ? '' : 's'}
+				</span>
+			</div>
+			{#if agent.resources && agent.resources.length > 0}
+				<VirtualResources
+					projectId={projectId}
+					agentId={agent.id}
+					resources={agent.resources}
+					canControl={canControl}
+					online={agent.online}
+					onchange={() => loadAgents(projectId, true)}
+				/>
+			{:else}
+				<p class="muted small">No {providerLabel(agent.provider_kind)} resources reported by the agent yet.</p>
+			{/if}
+		</div>
+	{/if}
 
 	<section class="section-head">
 		<div>

@@ -10,9 +10,9 @@ use mangez_auth::{generate_opaque_token, hash_opaque_token};
 use mangez_core::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, Permission,
-    ServerToAgent, next_id, short_suffix,
+    ResourceAction, ServerToAgent, VirtualizationSnapshot, next_id, short_suffix,
 };
-use mangez_db::{agent, agent_enrollment_token, agent_metric};
+use mangez_db::{agent, agent_enrollment_token, agent_metric, agent_resource};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
     TransactionTrait,
@@ -204,10 +204,28 @@ pub async fn list_agents(
         .all(&state.db)
         .await?;
 
+    let agent_ids: Vec<i64> = agents.iter().map(|a| a.id).collect();
+    let mut resources_by_agent: std::collections::HashMap<i64, Vec<Value>> =
+        std::collections::HashMap::new();
+    if !agent_ids.is_empty() {
+        let resources = agent_resource::Entity::find()
+            .filter(agent_resource::Column::AgentId.is_in(agent_ids))
+            .order_by_asc(agent_resource::Column::Name)
+            .all(&state.db)
+            .await?;
+        for resource in resources {
+            resources_by_agent
+                .entry(resource.agent_id)
+                .or_default()
+                .push(resource_json(&resource));
+        }
+    }
+
     let mut items = Vec::with_capacity(agents.len());
     for a in agents {
         let online = state.agent_hub.is_online(&a.id).await;
         let avatar_url = versioned_avatar_url(&state.db, "agent", a.id).await?;
+        let resources = resources_by_agent.remove(&a.id).unwrap_or_default();
         items.push(json!({
             "id": a.id.to_string(),
             "project_id": a.project_id.to_string(),
@@ -218,6 +236,9 @@ pub async fn list_agents(
             "arch": a.arch,
             "agent_version": a.agent_version,
             "transient": is_transient_agent(&a),
+            "provider_kind": a.provider_kind,
+            "provider_version": a.provider_version,
+            "resources": resources,
             "status": if online { "online" } else { "offline" },
             "online": online,
             "last_seen_at": a.last_seen_at,
@@ -564,6 +585,8 @@ pub async fn enroll(
         memory_total_bytes: Set(None),
         disk_used_bytes: Set(None),
         disk_total_bytes: Set(None),
+        provider_kind: Set(None),
+        provider_version: Set(None),
         metadata: Set(json!({
             "protocol_version": AGENT_PROTOCOL_VERSION,
             "transient": payload.transient,
@@ -668,12 +691,16 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 protocol_version,
                                 uptime_seconds,
                                 metrics,
+                                virtualization,
                             }) => {
                                 if protocol_version != AGENT_PROTOCOL_VERSION {
                                     tracing::warn!(%agent_id, protocol_version, "agent protocol version mismatch");
                                 }
                                 if let Err(err) = record_heartbeat(&state.db, agent_id, uptime_seconds, metrics).await {
                                     tracing::warn!(%agent_id, error = %err, "failed to persist agent heartbeat");
+                                }
+                                if let Err(err) = sync_virtualization(&state.db, agent_id, virtualization.as_ref()).await {
+                                    tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources");
                                 }
                                 if let Ok(ack) = serde_json::to_string(&ServerToAgent::HeartbeatAck) {
                                     if sink.send(Message::Text(ack.into())).await.is_err() {
@@ -710,6 +737,25 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     tracing::info!(%agent_id, action = action.as_str(), "agent action accepted");
                                 } else {
                                     tracing::warn!(%agent_id, action = action.as_str(), %message, "agent action failed");
+                                }
+                            }
+                            Ok(AgentToServer::VirtualizationActionResult {
+                                action_id,
+                                resource_id,
+                                action,
+                                success,
+                                message,
+                                snapshot,
+                            }) => {
+                                if success {
+                                    tracing::info!(%agent_id, %action_id, %resource_id, action = action.as_str(), "virtualization action accepted");
+                                } else {
+                                    tracing::warn!(%agent_id, %action_id, %resource_id, action = action.as_str(), %message, "virtualization action failed");
+                                }
+                                if let Some(snapshot) = snapshot.as_ref() {
+                                    if let Err(err) = sync_virtualization(&state.db, agent_id, Some(snapshot)).await {
+                                        tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources after action");
+                                    }
                                 }
                             }
                             Err(err) => tracing::warn!(%agent_id, error = %err, "invalid agent message"),
@@ -1254,6 +1300,179 @@ pub async fn agent_action(
         "agent.action",
         Some(agent.id.to_string()),
         json!({ "name": agent.name, "action": action.as_str() }),
+    )
+    .await;
+
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "action": action.as_str() })),
+    ))
+}
+
+fn resource_json(resource: &agent_resource::Model) -> Value {
+    json!({
+        "id": resource.resource_id,
+        "name": resource.name,
+        "kind": resource.kind,
+        "state": resource.state,
+        "status": resource.status,
+        "cpu_percent": resource.cpu_percent,
+        "memory_used_bytes": resource.memory_used_bytes,
+        "memory_total_bytes": resource.memory_total_bytes,
+        "disk_used_bytes": resource.disk_used_bytes,
+        "disk_total_bytes": resource.disk_total_bytes,
+        "uptime_seconds": resource.uptime_seconds,
+        "node": resource.node,
+        "image": resource.image,
+        "vmid": resource.vmid,
+    })
+}
+
+fn truncate_field(raw: &str, max_len: usize) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(max_len)
+        .collect()
+}
+
+async fn sync_virtualization(
+    db: &DatabaseConnection,
+    agent_id: i64,
+    snapshot: Option<&VirtualizationSnapshot>,
+) -> Result<(), sea_orm::DbErr> {
+    let Some(snapshot) = snapshot else {
+        return Ok(());
+    };
+    let now = Utc::now().fixed_offset();
+    let provider = truncate_field(&snapshot.provider, 32);
+    agent::ActiveModel {
+        id: Set(agent_id),
+        provider_kind: Set(if provider.is_empty() {
+            None
+        } else {
+            Some(provider)
+        }),
+        provider_version: Set(snapshot
+            .provider_version
+            .as_deref()
+            .map(|version| truncate_field(version, 64))),
+        updated_at: Set(now),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
+
+    agent_resource::Entity::delete_many()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .exec(db)
+        .await?;
+
+    for resource in &snapshot.resources {
+        let resource_id = truncate_field(&resource.id, 200);
+        if resource_id.is_empty() {
+            continue;
+        }
+        agent_resource::ActiveModel {
+            id: Set(next_id()),
+            agent_id: Set(agent_id),
+            resource_id: Set(resource_id),
+            name: Set(truncate_field(&resource.name, 200)),
+            kind: Set(truncate_field(&resource.kind, 32)),
+            state: Set(resource.state.as_str().to_owned()),
+            status: Set(resource
+                .status
+                .as_deref()
+                .map(|status| truncate_field(status, 200))),
+            cpu_percent: Set(resource.cpu_percent.map(|value| value as f64)),
+            memory_used_bytes: Set(resource.memory_used_bytes.map(clamp_i64)),
+            memory_total_bytes: Set(resource.memory_total_bytes.map(clamp_i64)),
+            disk_used_bytes: Set(resource.disk_used_bytes.map(clamp_i64)),
+            disk_total_bytes: Set(resource.disk_total_bytes.map(clamp_i64)),
+            uptime_seconds: Set(resource.uptime_seconds.map(clamp_i64)),
+            node: Set(resource
+                .node
+                .as_deref()
+                .map(|node| truncate_field(node, 100))),
+            image: Set(resource
+                .image
+                .as_deref()
+                .map(|image| truncate_field(image, 200))),
+            vmid: Set(resource.vmid.map(|vmid| vmid as i64)),
+            updated_at: Set(now),
+        }
+        .insert(db)
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResourceActionRequest {
+    pub action: String,
+}
+
+pub async fn virtual_resource_action(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+    Json(payload): Json<ResourceActionRequest>,
+) -> ApiResult<(axum::http::StatusCode, Json<Value>)> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesControl,
+    )
+    .await?;
+
+    let agent = agent::Entity::find()
+        .filter(agent::Column::Id.eq(agent_id))
+        .filter(agent::Column::ProjectId.eq(project_id))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.clone()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+
+    let action = ResourceAction::parse(payload.action.trim()).ok_or_else(|| {
+        ApiError::Validation("action must be one of: start, stop, restart".to_owned())
+    })?;
+
+    if !state.agent_hub.is_online(&agent_id).await {
+        return Err(ApiError::Conflict("agent is offline".to_owned()));
+    }
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::VirtualizationAction {
+                action_id: next_id(),
+                resource_id: resource.resource_id.clone(),
+                action,
+            },
+        )
+        .await
+    {
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+
+    audit(
+        &state.db,
+        Some(project_id),
+        Some(auth_session.user.id),
+        "agent.resource.action",
+        Some(agent.id.to_string()),
+        json!({
+            "agent": agent.name,
+            "resource_id": resource.resource_id,
+            "resource": resource.name,
+            "action": action.as_str(),
+        }),
     )
     .await;
 

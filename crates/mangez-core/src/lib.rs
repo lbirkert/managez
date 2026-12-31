@@ -14,6 +14,7 @@ pub mod provider;
 pub use agent::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, ServerToAgent,
+    VirtualResource, VirtualizationSnapshot,
 };
 pub use error::CoreError;
 pub use id::{Snowflake, next_id, short_suffix};

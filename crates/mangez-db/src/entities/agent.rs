@@ -22,6 +22,8 @@ pub struct Model {
     pub memory_total_bytes: Option<i64>,
     pub disk_used_bytes: Option<i64>,
     pub disk_total_bytes: Option<i64>,
+    pub provider_kind: Option<String>,
+    pub provider_version: Option<String>,
     pub metadata: Json,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

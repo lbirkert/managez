@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::Snowflake;
+use crate::provider::{ResourceAction, ResourceState};
 
 pub const AGENT_PROTOCOL_VERSION: u32 = 1;
 pub const DEFAULT_HEARTBEAT_INTERVAL_SECS: u64 = 15;
@@ -59,6 +60,47 @@ impl AgentAction {
     }
 }
 
+/// A child resource discovered by a virtualization host (container, VM, ...).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VirtualResource {
+    /// Provider-local identifier, e.g. a Docker container id or `qemu-100`.
+    pub id: String,
+    pub name: String,
+    /// `container`, `vm` or `lxc`.
+    pub kind: String,
+    pub state: ResourceState,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub cpu_percent: Option<f32>,
+    #[serde(default)]
+    pub memory_used_bytes: Option<u64>,
+    #[serde(default)]
+    pub memory_total_bytes: Option<u64>,
+    #[serde(default)]
+    pub disk_used_bytes: Option<u64>,
+    #[serde(default)]
+    pub disk_total_bytes: Option<u64>,
+    #[serde(default)]
+    pub uptime_seconds: Option<u64>,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub vmid: Option<u32>,
+}
+
+/// Resources discovered on a host running Docker or Proxmox VE.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VirtualizationSnapshot {
+    pub provider: String,
+    #[serde(default)]
+    pub provider_version: Option<String>,
+    #[serde(default)]
+    pub resources: Vec<VirtualResource>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentMetrics {
     pub cpu_percent: f32,
@@ -75,6 +117,9 @@ pub enum AgentToServer {
         protocol_version: u32,
         uptime_seconds: u64,
         metrics: AgentMetrics,
+        /// Snapshot of the local virtualization provider (Docker/Proxmox VE), if any.
+        #[serde(default)]
+        virtualization: Option<VirtualizationSnapshot>,
     },
     /// Base64-encoded bytes produced by an interactive terminal session.
     TerminalOutput { session_id: Snowflake, data: String },
@@ -93,6 +138,16 @@ pub enum AgentToServer {
         action: AgentAction,
         success: bool,
         message: String,
+    },
+    /// Result of a virtualization resource action; includes a refreshed snapshot.
+    VirtualizationActionResult {
+        action_id: Snowflake,
+        resource_id: String,
+        action: ResourceAction,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        snapshot: Option<VirtualizationSnapshot>,
     },
 }
 
@@ -138,6 +193,12 @@ pub enum ServerToAgent {
     Action {
         action: AgentAction,
     },
+    /// Ask the agent to start, stop or restart a local container/VM.
+    VirtualizationAction {
+        action_id: Snowflake,
+        resource_id: String,
+        action: ResourceAction,
+    },
     Error {
         message: String,
     },
@@ -159,6 +220,26 @@ mod tests {
                 disk_used_bytes: 10,
                 disk_total_bytes: 20,
             },
+            virtualization: Some(VirtualizationSnapshot {
+                provider: "docker".to_owned(),
+                provider_version: Some("27.0.0".to_owned()),
+                resources: vec![VirtualResource {
+                    id: "abc123".to_owned(),
+                    name: "web".to_owned(),
+                    kind: "container".to_owned(),
+                    state: ResourceState::Running,
+                    status: Some("Up 2 hours".to_owned()),
+                    cpu_percent: Some(1.5),
+                    memory_used_bytes: Some(1024),
+                    memory_total_bytes: Some(4096),
+                    disk_used_bytes: None,
+                    disk_total_bytes: None,
+                    uptime_seconds: Some(7200),
+                    node: None,
+                    image: Some("nginx:latest".to_owned()),
+                    vmid: None,
+                }],
+            }),
         };
         let json = serde_json::to_value(&heartbeat).unwrap();
         assert_eq!(json["type"], "heartbeat");

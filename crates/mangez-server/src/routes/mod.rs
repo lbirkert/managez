@@ -149,6 +149,10 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{project_id}/agents/{agent_id}/actions",
             post(agents::agent_action),
         )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/actions",
+            post(agents::virtual_resource_action),
+        )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))
         .route("/agent/install.sh", get(agents::install_script))

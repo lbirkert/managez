@@ -2,6 +2,7 @@ mod config;
 mod metrics;
 mod power;
 mod terminal;
+mod virtualization;
 mod vnc;
 mod vnc_provision;
 
@@ -21,6 +22,7 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberI
 use crate::config::AgentConfig;
 use crate::metrics::MetricsCollector;
 use crate::terminal::TerminalManager;
+use crate::virtualization::VirtualizationManager;
 use crate::vnc::VncManager;
 
 #[derive(Debug, Parser)]
@@ -320,6 +322,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
+    let virtualization = VirtualizationManager::new();
     let mut terminals = TerminalManager::new(event_tx.clone());
     let mut vnc = VncManager::new(
         event_tx.clone(),
@@ -332,10 +335,12 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
         tokio::select! {
             _ = ticker.tick() => {
                 let metrics = collector.collect().await;
+                let virtualization_snapshot = virtualization.collect().await;
                 let message = AgentToServer::Heartbeat {
                     protocol_version: AGENT_PROTOCOL_VERSION,
                     uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
                     metrics,
+                    virtualization: virtualization_snapshot,
                 };
                 let text = serde_json::to_string(&message)?;
                 sink.send(Message::Text(text.into()))
@@ -429,6 +434,33 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                     action,
                                     success: message.ends_with("requested"),
                                     message,
+                                });
+                            }
+                            Ok(ServerToAgent::VirtualizationAction {
+                                action_id,
+                                resource_id,
+                                action,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = virtualization.perform_action(&resource_id, action).await;
+                                    let (success, message, snapshot) = match result {
+                                        Ok(snapshot) => (
+                                            true,
+                                            format!("{} requested", action.as_str()),
+                                            snapshot,
+                                        ),
+                                        Err(err) => (false, err, None),
+                                    };
+                                    let _ = event_tx.send(AgentToServer::VirtualizationActionResult {
+                                        action_id,
+                                        resource_id,
+                                        action,
+                                        success,
+                                        message,
+                                        snapshot,
+                                    });
                                 });
                             }
                             Ok(ServerToAgent::Error { message }) => {

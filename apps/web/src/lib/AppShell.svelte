@@ -260,22 +260,42 @@
 						</p>
 					{:else}
 						{#each agents as agent (agent.id)}
-							<a
-								class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
-								href={`${projectBase}/machines/${agent.id}`}
-								title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
-							>
-								<span class="sidebar-machine-avatar">
-									<Avatar name={agent.name} url={agent.avatar_url} size={20} />
-									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
-								</span>
-								<span class="sidebar-machine-name">{agent.name}</span>
-								{#if agent.online && agent.cpu_percent != null}
-									<span class="sidebar-machine-meta">
-										{Math.round(agent.cpu_percent)}%
+							<div class="sidebar-machine-group">
+								<a
+									class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
+									href={`${projectBase}/machines/${agent.id}`}
+									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
+								>
+									<span class="sidebar-machine-avatar">
+										<Avatar name={agent.name} url={agent.avatar_url} size={20} />
+										<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
 									</span>
+									<span class="sidebar-machine-name">{agent.name}</span>
+									{#if agent.online && agent.cpu_percent != null}
+										<span class="sidebar-machine-meta">
+											{Math.round(agent.cpu_percent)}%
+										</span>
+									{/if}
+								</a>
+								{#if agent.resources && agent.resources.length > 0}
+									<div class="sidebar-resource-children">
+										{#each agent.resources as resource (resource.id)}
+											<a
+												class="sidebar-resource"
+												href={`${projectBase}/machines/${agent.id}#resource-${resource.id}`}
+												title={`${resource.name} · ${resource.state}`}
+											>
+												<span
+													class={resource.state === 'running'
+														? 'status-dot active'
+														: 'status-dot'}
+												></span>
+												<span class="sidebar-resource-name">{resource.name}</span>
+											</a>
+										{/each}
+									</div>
 								{/if}
-							</a>
+							</div>
 						{/each}
 					{/if}
 				</div>

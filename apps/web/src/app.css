@@ -1847,3 +1847,141 @@ body.resizing-sidebar {
 	padding-bottom: 1rem;
 	border-bottom: 1px solid var(--border);
 }
+
+/* Virtualization resources ------------------------------------------------- */
+
+.agent-group {
+	display: grid;
+	gap: 0.35rem;
+}
+
+.agent-resources,
+.virtual-resources {
+	display: grid;
+	gap: 0.35rem;
+}
+
+.agent-group .virtual-resources {
+	margin: 0 0 0.45rem 1.15rem;
+	padding-left: 0.75rem;
+	border-left: 2px solid var(--border);
+}
+
+.badge-provider {
+	border-color: var(--border-strong);
+	color: var(--text-2);
+}
+
+.badge-paused {
+	background: rgba(229, 170, 0, 0.14);
+	border-color: rgba(229, 170, 0, 0.35);
+	color: #9a7000;
+}
+
+:root[data-theme='dark'] .badge-paused {
+	color: #f0c14b;
+}
+
+.virtual-resource-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.55rem 0.7rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-2);
+	background: var(--bg-sub);
+}
+
+.virtual-resource-main {
+	display: grid;
+	gap: 0.3rem;
+	min-width: 0;
+}
+
+.virtual-resource-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.45rem;
+	min-width: 0;
+}
+
+.virtual-resource-title strong {
+	font-size: 0.82rem;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.virtual-resource-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.7rem;
+}
+
+.virtual-resource-metric {
+	max-width: 260px;
+}
+
+.resource-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 0.35rem;
+}
+
+/* Sidebar nested resources ------------------------------------------------- */
+
+.sidebar-machine-group {
+	display: grid;
+	gap: 2px;
+}
+
+.sidebar-resource-children {
+	display: grid;
+	gap: 1px;
+	margin: 0 0 0.25rem 1.15rem;
+	padding-left: 0.6rem;
+	border-left: 1px solid var(--border);
+}
+
+.sidebar-resource {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-width: 0;
+	padding: 0.22rem 0.4rem;
+	border-radius: var(--radius-2);
+	color: var(--text-2);
+	font-size: 0.72rem;
+	text-decoration: none;
+}
+
+.sidebar-resource:hover {
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.sidebar-resource-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.sidebar-collapsed .sidebar-resource-children {
+	display: none;
+}
+
+@media (max-width: 780px) {
+	.virtual-resource-row {
+		grid-template-columns: 1fr;
+	}
+
+	.resource-actions {
+		justify-content: flex-start;
+	}
+
+	.agent-group .virtual-resources {
+		margin-left: 0.35rem;
+	}
+}

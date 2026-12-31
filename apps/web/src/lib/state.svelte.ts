@@ -30,6 +30,23 @@ export type Me = {
 	projects: ProjectMembership[];
 };
 
+export type VirtualResource = {
+	id: string;
+	name: string;
+	kind: string;
+	state: string;
+	status?: string | null;
+	cpu_percent?: number | null;
+	memory_used_bytes?: number | null;
+	memory_total_bytes?: number | null;
+	disk_used_bytes?: number | null;
+	disk_total_bytes?: number | null;
+	uptime_seconds?: number | null;
+	node?: string | null;
+	image?: string | null;
+	vmid?: number | null;
+};
+
 export type Agent = {
 	id: string;
 	project_id: string;
@@ -42,6 +59,9 @@ export type Agent = {
 	online: boolean;
 	transient: boolean;
 	avatar_url?: string;
+	provider_kind?: string | null;
+	provider_version?: string | null;
+	resources?: VirtualResource[];
 	last_seen_at: string | null;
 	uptime_seconds: number | null;
 	cpu_percent: number | null;
@@ -196,6 +216,13 @@ export function projectHref(me: Me | null, projectId: string) {
 
 export function roleLabel(role: string) {
 	return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+export function providerLabel(kind: string | null | undefined) {
+	if (!kind) return '';
+	if (kind === 'proxmox' || kind === 'pve') return 'Proxmox VE';
+	if (kind === 'docker') return 'Docker';
+	return kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
 export function roleAtLeast(role: string | null | undefined, allowed: string[]) {
