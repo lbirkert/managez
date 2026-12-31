@@ -13,6 +13,7 @@ use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use axum::routing::{delete, get, patch, post};
 use tower_http::cors::{AllowOrigin, CorsLayer};
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
@@ -166,9 +167,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/agent/source.zip", get(agents::agent_source_archive))
         .with_state(state.clone());
 
-    let mut router = Router::new()
-        .nest("/api", api)
-        .layer(TraceLayer::new_for_http());
+    let mut router = Router::new().nest("/api", api);
+
+    if let Some(web_dir) = &state.config.web_dir {
+        let mut fallback = web_dir.join("200.html");
+        if !fallback.is_file() {
+            fallback = web_dir.join("index.html");
+        }
+        router = router.fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(fallback)));
+    }
+
+    router = router.layer(TraceLayer::new_for_http());
 
     if !state.config.allowed_origins.is_empty() {
         let origins: Vec<HeaderValue> = state

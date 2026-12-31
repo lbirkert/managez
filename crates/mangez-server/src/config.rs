@@ -1,4 +1,5 @@
 use std::env;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -13,6 +14,8 @@ pub struct Config {
     pub webauthn_origins: Vec<String>,
     /// Optional explicit relying-party ID (usually the host of the web origin).
     pub webauthn_rp_id: Option<String>,
+    /// Optional directory containing the static web frontend build.
+    pub web_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -50,6 +53,11 @@ impl Config {
             .ok()
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty());
+        let web_dir = env::var("WEB_DIR")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
         Ok(Self {
             bind_addr,
             database_url,
@@ -59,6 +67,7 @@ impl Config {
             public_url,
             webauthn_origins,
             webauthn_rp_id,
+            web_dir,
         })
     }
 }
