@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build static frontend
+        working-directory: apps/web
+        env:
+          PUBLIC_API_URL: ''
+        run: |
+          npm ci
+          npm run build
+      - name: Build server and agent
+        run: cargo build --release --locked -p mangez-server -p mangez-agent
+      - name: Package Linux x64 artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p dist/bundle
+          cp target/release/mangez-server dist/bundle/mangez-server
+          cp -R apps/web/build dist/bundle/web
+          cp LICENSE README.md dist/bundle/
+          tar -C dist/bundle -czf dist/mangez-server-linux-x86_64.tar.gz .
+          cp target/release/mangez-agent dist/mangez-agent-linux-x86_64
+          cp scripts/install-server.sh dist/install-server.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-assets
+          path: dist/*
+          if-no-files-found: error
+
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build static frontend
+        working-directory: apps/web
+        env:
+          PUBLIC_API_URL: ''
+        run: |
+          npm ci
+          npm run build
+      - name: Build server and agent
+        run: cargo build --release --locked -p mangez-server -p mangez-agent
+      - name: Package Windows x64 artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist/bundle/web | Out-Null
+          Copy-Item target/release/mangez-server.exe dist/bundle/mangez-server.exe
+          Copy-Item -Recurse apps/web/build/* dist/bundle/web
+          Copy-Item LICENSE,README.md dist/bundle/
+          Compress-Archive -Path dist/bundle/* -DestinationPath dist/mangez-server-windows-x86_64.zip -Force
+          Copy-Item target/release/mangez-agent.exe dist/mangez-agent-windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-assets
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [linux-x64, windows-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-assets'
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: mangez ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist/*

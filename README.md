@@ -29,7 +29,7 @@ Implemented in the current scaffold:
 - **Custom avatars** — users, projects and machines share one avatar component and can upload a PNG/JPEG/WebP/GIF (up to 1.5 MB), regenerate a deterministic identicon, or reset to the default. Machine avatars appear in the machine list, machine detail page and collapsed sidebar rail; project icons appear in the sidebar project switcher.
 - **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, nested machine/virtualization links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
 - **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events. Identifiers are 64-bit time-ordered snowflakes (`mangez-core::id`), stored as `BIGINT` and serialized as strings in JSON APIs; set `MANGEZ_WORKER_ID` (0–1023) when running multiple server instances.
-- **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx, and a Docker Compose stack for PostgreSQL, API, and web UI.
+- **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx or directly by `mangez-server` via `WEB_DIR`, and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; direct server-side provider endpoints still return `501`, while the agent-first virtualization path (Proxmox VE / Docker host auto-detection) is implemented.
 - **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
 
@@ -91,7 +91,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
 - **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
 - **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
 - **Web**: `apps/web` — SvelteKit 3 / Svelte 5 static UI (adapter-static; output in `apps/web/build` with gzip/brotli assets) with a shared monochrome design system in `apps/web/src/theme.css`
-- **Installers**: `scripts/install-agent.sh` (POSIX) and `scripts/install-agent.ps1` (Windows), plus matching uninstall scripts — served by the API and embedded in the server binary
+- **Installers**: `scripts/install-agent.sh` (POSIX) and `scripts/install-agent.ps1` (Windows), plus matching uninstall scripts — served by the API and embedded in the server binary; `scripts/install-server.sh` installs the server and bundled web UI on Linux x86_64
 
 ## Quick start (Docker Compose)
 
@@ -125,6 +125,55 @@ docker compose up --build
 6. Use **Project settings** (first sidebar item) to rename/delete a project and change its icon, **Members** to invite people and manage roles, and click your avatar/name in the sidebar footer for **User settings** (profile/avatar, password, 2FA, passkeys, active sessions).
 
 For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. `PUBLIC_URL` is read by the API at runtime; `PUBLIC_API_URL` is baked into the static frontend at build time (Docker Compose passes it as the `PUBLIC_API_URL` build arg, defaulting to `http://localhost:8080`). Rebuild the web image if the browser-facing API URL changes. Use HTTPS in production; agent traffic carries the agent token.
+
+## Production deployment (CI release bundle)
+
+GitHub Actions builds the server and agent for **Linux x86_64** and **Windows x86_64**:
+
+- `.github/workflows/ci.yml` runs `cargo fmt`, the workspace tests, frontend type checks, and a static frontend build on pushes and pull requests.
+- `.github/workflows/release.yml` runs on `v*` tags (or manually via **Run workflow** with a tag such as `v0.1.0`) and publishes these release assets:
+  - `mangez-server-linux-x86_64.tar.gz` — `mangez-server`, the static `web/` UI, license, and README
+  - `mangez-server-windows-x86_64.zip` — `mangez-server.exe`, the static `web/` UI, license, and README
+  - `mangez-agent-linux-x86_64` — standalone Linux agent binary for the auto-updating agent launcher
+  - `mangez-agent-windows-x86_64.exe` — standalone Windows agent binary
+  - `install-server.sh` — Linux server installer
+
+Create a release with:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+### Linux server install
+
+The installer needs only a base Linux x86_64 system; it does not require Rust, Node, nginx, or a manually installed PostgreSQL server:
+
+```bash
+curl -fsSL https://github.com/lbirkert/mangez/releases/latest/download/install-server.sh | sudo sh
+```
+
+Or pin a version and public URL:
+
+```bash
+curl -fsSL https://github.com/lbirkert/mangez/releases/download/v0.1.0/install-server.sh | sudo sh -s -- \
+  --public-url https://mangez.example.com
+```
+
+What `install-server.sh` does:
+
+- Downloads `mangez-server-linux-x86_64.tar.gz` from the matching GitHub release (or use `--archive /path/to/bundle.tar.gz`).
+- Installs the binary to `/opt/mangez/mangez-server` and the static frontend to `/opt/mangez/web`, and configures `mangez-server` to serve both on port 8080 with SPA fallback.
+- Writes `/etc/mangez/server.env` (preserving a timestamped backup of any existing file) with `DATABASE_URL`, `BIND_ADDR`, `PUBLIC_URL`, and `WEB_DIR`. `COOKIE_SECURE` is enabled automatically for `https://` public URLs.
+- If no `--database-url` (or existing `DATABASE_URL`) is provided, installs and starts local PostgreSQL via `apt-get`, `dnf`/`yum`, or `pacman`, creates the `mangez` role/database with a random password, and writes the connection string to the config. Use `--no-postgres` to forbid package installation and supply `--database-url` yourself.
+- Creates the `mangez` system user and a `mangez-server.service` systemd unit (`Restart=always`), enables and starts it. The server runs SeaORM migrations automatically on startup.
+- Use `--no-service` with `--prefix`/`--config-dir` to install files without systemd (e.g. testing or a custom process manager), or `--version`/`--bind-addr` to override defaults.
+
+Check it with `systemctl status mangez-server` and `journalctl -u mangez-server -f`, then open the `PUBLIC_URL` (default `http://localhost:8080`). On a real server, put HTTPS in front (reverse proxy) and re-run the installer with the `https://` public URL so cookies and passkeys use the right origin.
+
+### Windows server (manual)
+
+Unpack `mangez-server-windows-x86_64.zip` and run `mangez-server.exe` with `DATABASE_URL` pointing at PostgreSQL and `WEB_DIR` set to the extracted `web` directory (for example `WEB_DIR=.\web`). The server then serves the UI and API on the same port.
 
 ## Local development
 
