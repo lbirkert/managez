@@ -1,4 +1,5 @@
 mod config;
+mod hostinfo;
 mod metrics;
 mod power;
 mod terminal;
@@ -317,6 +318,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
 
     let (mut sink, mut stream) = socket.split();
     let mut collector = MetricsCollector::new()?;
+    let host_info = hostinfo::collect();
     let interval_secs = config.heartbeat_interval_seconds.max(5);
     let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -341,6 +343,7 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                     uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
                     metrics,
                     virtualization: virtualization_snapshot,
+                    host_info: Some(host_info.clone()),
                 };
                 let text = serde_json::to_string(&message)?;
                 sink.send(Message::Text(text.into()))

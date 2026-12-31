@@ -8,7 +8,7 @@ use sysinfo::{Disks, System};
 /// `/System/Volumes`, all backed by the same physical container. Counting
 /// them alongside `/` multiplies the reported disk size (e.g. ~1.8 TB on a
 /// 1 TB Mac).
-fn is_internal_apfs_mount(mount_point: &Path, file_system: &str) -> bool {
+pub(crate) fn is_internal_apfs_mount(mount_point: &Path, file_system: &str) -> bool {
     file_system.eq_ignore_ascii_case("apfs") && mount_point.starts_with("/System/Volumes")
 }
 

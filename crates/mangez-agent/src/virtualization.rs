@@ -6,11 +6,13 @@
 //! agent-first connection as standalone machines.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mangez_core::{ResourceAction, ResourceState, VirtualResource, VirtualizationSnapshot};
+use mangez_core::{
+    ResourceAction, ResourceState, VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
+};
 use serde_json::Value;
 use tokio::process::Command;
 use tokio::sync::Mutex;
@@ -35,6 +37,7 @@ enum DetectedProvider {
 struct DockerClient {
     http: reqwest::Client,
     base: String,
+    endpoint: String,
 }
 
 impl VirtualizationManager {
@@ -73,6 +76,7 @@ impl VirtualizationManager {
                 Some(VirtualizationSnapshot {
                     provider: provider_name(&provider).to_owned(),
                     provider_version: None,
+                    info: Vec::new(),
                     resources: Vec::new(),
                 })
             }
@@ -198,8 +202,18 @@ async fn perform_provider_action(
 
 impl DockerClient {
     async fn connect() -> Option<Self> {
-        let endpoint =
-            std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".into());
+        let endpoints = docker_endpoints();
+        for endpoint in endpoints {
+            if let Some(client) = Self::from_endpoint(&endpoint).await {
+                tracing::info!(%endpoint, "detected Docker endpoint");
+                return Some(client);
+            }
+        }
+        tracing::debug!("no reachable Docker endpoint found");
+        None
+    }
+
+    async fn from_endpoint(endpoint: &str) -> Option<Self> {
         let (http, base) = if let Some(path) = endpoint.strip_prefix("unix://") {
             #[cfg(unix)]
             {
@@ -228,7 +242,11 @@ impl DockerClient {
                 .ok()?;
             (client, endpoint.trim_end_matches('/').to_owned())
         };
-        let client = Self { http, base };
+        let client = Self {
+            http,
+            base,
+            endpoint: endpoint.to_owned(),
+        };
         match client.get_json("/version").await {
             Ok(_) => Some(client),
             Err(_) => None,
@@ -254,11 +272,11 @@ impl DockerClient {
     }
 
     async fn collect(&self) -> Result<VirtualizationSnapshot, String> {
-        let version = self
-            .get_json("/version")
-            .await
-            .ok()
+        let version_json = self.get_json("/version").await.ok();
+        let version = version_json
+            .as_ref()
             .and_then(|value| value["Version"].as_str().map(str::to_owned));
+        let info = self.collect_info(version_json.as_ref()).await;
         let containers = self
             .get_json("/containers/json?all=true")
             .await
@@ -327,8 +345,52 @@ impl DockerClient {
         Ok(VirtualizationSnapshot {
             provider: "docker".to_owned(),
             provider_version: version,
+            info,
             resources,
         })
+    }
+
+    async fn collect_info(&self, version_json: Option<&Value>) -> Vec<VirtualizationInfoField> {
+        let mut fields = Vec::new();
+        push_info(&mut fields, "Endpoint", &self.endpoint);
+        if let Some(value) = version_json
+            .and_then(|value| value["ApiVersion"].as_str())
+            .filter(|value| !value.is_empty())
+        {
+            push_info(&mut fields, "API version", value);
+        }
+        if let Ok(info) = self.get_json("/info").await {
+            if let Some(value) = info["OperatingSystem"].as_str().filter(|v| !v.is_empty()) {
+                push_info(&mut fields, "Operating system", value);
+            }
+            if let Some(value) = info["Architecture"].as_str().filter(|v| !v.is_empty()) {
+                push_info(&mut fields, "Architecture", value);
+            }
+            if let Some(value) = info["KernelVersion"].as_str().filter(|v| !v.is_empty()) {
+                push_info(&mut fields, "Kernel version", value);
+            }
+            if let Some(value) = info["Driver"].as_str().filter(|v| !v.is_empty()) {
+                push_info(&mut fields, "Storage driver", value);
+            }
+            if let Some(value) = info["DockerRootDir"].as_str().filter(|v| !v.is_empty()) {
+                push_info(&mut fields, "Docker root dir", value);
+            }
+            if let Some(cpus) = info["NCPU"].as_u64() {
+                push_info(&mut fields, "CPUs", &cpus.to_string());
+            }
+            if let Some(memory) = info["MemTotal"].as_u64().filter(|value| *value > 0) {
+                push_info(&mut fields, "Memory", &format_bytes(memory));
+            }
+            if let Some(count) = info["Containers"].as_u64() {
+                let running = info["ContainersRunning"].as_u64().unwrap_or(0);
+                push_info(
+                    &mut fields,
+                    "Containers",
+                    &format!("{running} running / {count} total"),
+                );
+            }
+        }
+        fields
     }
 
     async fn perform_action(
@@ -416,15 +478,16 @@ fn apply_docker_inspect(resource: &mut VirtualResource, inspect: &Value) {
 }
 
 async fn collect_proxmox() -> Result<VirtualizationSnapshot, String> {
-    let version = run_proxmox_command(&["get", "/version", "--output-format", "json"])
+    let version_value = run_proxmox_command(&["get", "/version", "--output-format", "json"])
         .await
-        .ok()
-        .and_then(|value| {
-            value["version"]
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value["release"].as_str().map(str::to_owned))
-        });
+        .ok();
+    let version = version_value.as_ref().and_then(|value| {
+        value["version"]
+            .as_str()
+            .or_else(|| value["release"].as_str())
+            .map(str::to_owned)
+    });
+    let info = collect_proxmox_info(version_value.as_ref()).await;
     let value = run_proxmox_command(&[
         "get",
         "/cluster/resources",
@@ -490,8 +553,52 @@ async fn collect_proxmox() -> Result<VirtualizationSnapshot, String> {
     Ok(VirtualizationSnapshot {
         provider: "proxmox".to_owned(),
         provider_version: version,
+        info,
         resources,
     })
+}
+
+async fn collect_proxmox_info(version_value: Option<&Value>) -> Vec<VirtualizationInfoField> {
+    let mut fields = Vec::new();
+    if let Some(value) = version_value {
+        if let Some(version) = value["version"].as_str().filter(|v| !v.is_empty()) {
+            push_info(&mut fields, "Manager version", version);
+        }
+        if let Some(release) = value["release"].as_str().filter(|v| !v.is_empty()) {
+            push_info(&mut fields, "Release", release);
+        }
+        if let Some(repoid) = value["repoid"].as_str().filter(|v| !v.is_empty()) {
+            push_info(&mut fields, "Repository", repoid);
+        }
+    }
+    if let Ok(status) =
+        run_proxmox_command(&["get", "/cluster/status", "--output-format", "json"]).await
+    {
+        if let Some(items) = status.as_array() {
+            let mut cluster_name = None;
+            let mut nodes = Vec::new();
+            for item in items {
+                match item["type"].as_str() {
+                    Some("cluster") => {
+                        cluster_name = item["name"].as_str().map(str::to_owned);
+                    }
+                    Some("node") => {
+                        if let Some(name) = item["name"].as_str() {
+                            nodes.push(name.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(cluster) = cluster_name.filter(|name| !name.is_empty()) {
+                push_info(&mut fields, "Cluster", &cluster);
+            }
+            if !nodes.is_empty() {
+                push_info(&mut fields, "Nodes", &nodes.join(", "));
+            }
+        }
+    }
+    fields
 }
 
 async fn run_proxmox_command(args: &[&str]) -> Result<Value, String> {
@@ -541,6 +648,91 @@ async fn perform_proxmox_action(
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(format!("pvesh failed: {}", stderr.trim()))
+    }
+}
+
+fn docker_endpoints() -> Vec<String> {
+    let mut endpoints = Vec::new();
+    let mut push = |value: String| {
+        let value = value.trim().trim_end_matches('/').to_owned();
+        if !value.is_empty() && !endpoints.contains(&value) {
+            endpoints.push(value);
+        }
+    };
+    if let Ok(host) = std::env::var("DOCKER_HOST") {
+        push(host);
+    }
+
+    let mut homes: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        homes.push(home);
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        homes.push(home);
+    }
+    #[cfg(unix)]
+    {
+        // A system-mode agent runs as root, so Docker Desktop/Colima/OrbStack
+        // sockets owned by the desktop users live outside root's HOME.
+        for base in ["/Users", "/home"] {
+            if let Ok(entries) = std::fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        homes.push(entry.path());
+                    }
+                }
+            }
+        }
+    }
+    for home in homes {
+        for relative in [
+            ".docker/run/docker.sock",
+            ".docker/desktop/docker.sock",
+            ".colima/default/docker.sock",
+            ".colima/docker.sock",
+            ".orbstack/run/docker.sock",
+            ".rd/docker.sock",
+        ] {
+            let path = home.join(relative);
+            if path.exists() {
+                push(format!("unix://{}", path.display()));
+            }
+        }
+    }
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        let path = PathBuf::from(runtime).join("docker.sock");
+        if path.exists() {
+            push(format!("unix://{}", path.display()));
+        }
+    }
+    push("unix:///var/run/docker.sock".to_owned());
+    push("unix:///run/docker.sock".to_owned());
+    endpoints
+}
+
+fn push_info(fields: &mut Vec<VirtualizationInfoField>, label: &str, value: &str) {
+    let value = value.trim();
+    if value.is_empty() || fields.iter().any(|field| field.label == label) {
+        return;
+    }
+    fields.push(VirtualizationInfoField {
+        label: label.to_owned(),
+        value: value.to_owned(),
+    });
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 

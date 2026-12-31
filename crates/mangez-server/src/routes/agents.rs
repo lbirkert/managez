@@ -9,8 +9,9 @@ use futures_util::{SinkExt, StreamExt};
 use mangez_auth::{generate_opaque_token, hash_opaque_token};
 use mangez_core::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
-    DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, Permission,
-    ResourceAction, ServerToAgent, VirtualizationSnapshot, next_id, short_suffix,
+    DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, HostInfo, Permission,
+    ResourceAction, ServerToAgent, VirtualizationInfoField, VirtualizationSnapshot, next_id,
+    short_suffix,
 };
 use mangez_db::{agent, agent_enrollment_token, agent_metric, agent_resource};
 use sea_orm::{
@@ -238,6 +239,8 @@ pub async fn list_agents(
             "transient": is_transient_agent(&a),
             "provider_kind": a.provider_kind,
             "provider_version": a.provider_version,
+            "provider_info": a.provider_info,
+            "host_info": a.host_info,
             "resources": resources,
             "status": if online { "online" } else { "offline" },
             "online": online,
@@ -587,6 +590,8 @@ pub async fn enroll(
         disk_total_bytes: Set(None),
         provider_kind: Set(None),
         provider_version: Set(None),
+        host_info: Set(json!({})),
+        provider_info: Set(json!([])),
         metadata: Set(json!({
             "protocol_version": AGENT_PROTOCOL_VERSION,
             "transient": payload.transient,
@@ -692,11 +697,12 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 uptime_seconds,
                                 metrics,
                                 virtualization,
+                                host_info,
                             }) => {
                                 if protocol_version != AGENT_PROTOCOL_VERSION {
                                     tracing::warn!(%agent_id, protocol_version, "agent protocol version mismatch");
                                 }
-                                if let Err(err) = record_heartbeat(&state.db, agent_id, uptime_seconds, metrics).await {
+                                if let Err(err) = record_heartbeat(&state.db, agent_id, uptime_seconds, metrics, host_info.as_ref()).await {
                                     tracing::warn!(%agent_id, error = %err, "failed to persist agent heartbeat");
                                 }
                                 if let Err(err) = sync_virtualization(&state.db, agent_id, virtualization.as_ref()).await {
@@ -1153,6 +1159,7 @@ async fn record_heartbeat(
     agent_id: i64,
     uptime_seconds: u64,
     metrics: AgentMetrics,
+    host_info: Option<&HostInfo>,
 ) -> Result<(), sea_orm::DbErr> {
     let now = Utc::now().fixed_offset();
     let cpu_percent = if metrics.cpu_percent.is_finite() {
@@ -1164,7 +1171,7 @@ async fn record_heartbeat(
     let memory_total = clamp_i64(metrics.memory_total_bytes);
     let disk_used = clamp_i64(metrics.disk_used_bytes);
     let disk_total = clamp_i64(metrics.disk_total_bytes);
-    agent::ActiveModel {
+    let mut active = agent::ActiveModel {
         id: Set(agent_id),
         status: Set("online".to_owned()),
         last_seen_at: Set(Some(now)),
@@ -1176,9 +1183,11 @@ async fn record_heartbeat(
         disk_total_bytes: Set(Some(disk_total)),
         updated_at: Set(now),
         ..Default::default()
+    };
+    if let Some(info) = host_info {
+        active.host_info = Set(host_info_json(info));
     }
-    .update(db)
-    .await?;
+    active.update(db).await?;
 
     agent_metric::ActiveModel {
         id: Set(next_id()),
@@ -1335,6 +1344,54 @@ fn truncate_field(raw: &str, max_len: usize) -> String {
         .collect()
 }
 
+fn host_info_json(info: &HostInfo) -> Value {
+    let clean = |value: &Option<String>, max: usize| -> Option<String> {
+        value
+            .as_deref()
+            .map(|raw| truncate_field(raw, max))
+            .filter(|value| !value.trim().is_empty())
+    };
+    json!({
+        "os_name": clean(&info.os_name, 120),
+        "os_version": clean(&info.os_version, 120),
+        "kernel_version": clean(&info.kernel_version, 120),
+        "machine_model": clean(&info.machine_model, 160),
+        "cpu_model": clean(&info.cpu_model, 200),
+        "cpu_physical_cores": info.cpu_physical_cores,
+        "cpu_logical_cores": info.cpu_logical_cores,
+        "memory_type": clean(&info.memory_type, 80),
+        "memory_speed_mhz": info.memory_speed_mhz,
+        "memory_total_bytes": info.memory_total_bytes.map(clamp_i64),
+        "storage_devices": info.storage_devices.iter().take(24).map(|device| {
+            json!({
+                "name": truncate_field(&device.name, 160),
+                "model": clean(&device.model, 200),
+                "kind": clean(&device.kind, 40),
+                "size_bytes": device.size_bytes.map(clamp_i64),
+                "mount_point": clean(&device.mount_point, 200),
+                "file_system": clean(&device.file_system, 60),
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+fn virtualization_info_json(info: &[VirtualizationInfoField]) -> Value {
+    Value::Array(
+        info.iter()
+            .filter_map(|field| {
+                let label = truncate_field(&field.label, 80);
+                let value = truncate_field(&field.value, 300);
+                if label.trim().is_empty() || value.trim().is_empty() {
+                    None
+                } else {
+                    Some(json!({ "label": label, "value": value }))
+                }
+            })
+            .take(24)
+            .collect(),
+    )
+}
+
 async fn sync_virtualization(
     db: &DatabaseConnection,
     agent_id: i64,
@@ -1356,6 +1413,7 @@ async fn sync_virtualization(
             .provider_version
             .as_deref()
             .map(|version| truncate_field(version, 64))),
+        provider_info: Set(virtualization_info_json(&snapshot.info)),
         updated_at: Set(now),
         ..Default::default()
     }

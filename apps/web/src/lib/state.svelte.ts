@@ -47,6 +47,34 @@ export type VirtualResource = {
 	vmid?: number | null;
 };
 
+export type VirtualizationInfoField = {
+	label: string;
+	value: string;
+};
+
+export type StorageDevice = {
+	name: string;
+	model?: string | null;
+	kind?: string | null;
+	size_bytes?: number | null;
+	mount_point?: string | null;
+	file_system?: string | null;
+};
+
+export type HostInfo = {
+	os_name?: string | null;
+	os_version?: string | null;
+	kernel_version?: string | null;
+	machine_model?: string | null;
+	cpu_model?: string | null;
+	cpu_physical_cores?: number | null;
+	cpu_logical_cores?: number | null;
+	memory_type?: string | null;
+	memory_speed_mhz?: number | null;
+	memory_total_bytes?: number | null;
+	storage_devices?: StorageDevice[];
+};
+
 export type Agent = {
 	id: string;
 	project_id: string;
@@ -61,6 +89,8 @@ export type Agent = {
 	avatar_url?: string;
 	provider_kind?: string | null;
 	provider_version?: string | null;
+	provider_info?: VirtualizationInfoField[];
+	host_info?: HostInfo | null;
 	resources?: VirtualResource[];
 	last_seen_at: string | null;
 	uptime_seconds: number | null;

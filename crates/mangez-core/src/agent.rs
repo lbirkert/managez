@@ -91,6 +91,13 @@ pub struct VirtualResource {
     pub vmid: Option<u32>,
 }
 
+/// A labelled provider detail shown in the machine inspection view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VirtualizationInfoField {
+    pub label: String,
+    pub value: String,
+}
+
 /// Resources discovered on a host running Docker or Proxmox VE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VirtualizationSnapshot {
@@ -98,7 +105,53 @@ pub struct VirtualizationSnapshot {
     #[serde(default)]
     pub provider_version: Option<String>,
     #[serde(default)]
+    pub info: Vec<VirtualizationInfoField>,
+    #[serde(default)]
     pub resources: Vec<VirtualResource>,
+}
+
+/// A physical storage device or mounted volume reported by the agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StorageDevice {
+    pub name: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    /// e.g. `ssd`, `hdd`, `nvme`, `volume`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
+    #[serde(default)]
+    pub mount_point: Option<String>,
+    #[serde(default)]
+    pub file_system: Option<String>,
+}
+
+/// Static hardware and operating-system information collected by the agent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct HostInfo {
+    #[serde(default)]
+    pub os_name: Option<String>,
+    #[serde(default)]
+    pub os_version: Option<String>,
+    #[serde(default)]
+    pub kernel_version: Option<String>,
+    #[serde(default)]
+    pub machine_model: Option<String>,
+    #[serde(default)]
+    pub cpu_model: Option<String>,
+    #[serde(default)]
+    pub cpu_physical_cores: Option<u32>,
+    #[serde(default)]
+    pub cpu_logical_cores: Option<u32>,
+    #[serde(default)]
+    pub memory_type: Option<String>,
+    #[serde(default)]
+    pub memory_speed_mhz: Option<u32>,
+    #[serde(default)]
+    pub memory_total_bytes: Option<u64>,
+    #[serde(default)]
+    pub storage_devices: Vec<StorageDevice>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -120,6 +173,9 @@ pub enum AgentToServer {
         /// Snapshot of the local virtualization provider (Docker/Proxmox VE), if any.
         #[serde(default)]
         virtualization: Option<VirtualizationSnapshot>,
+        /// Static machine/OS/hardware information, if known.
+        #[serde(default)]
+        host_info: Option<HostInfo>,
     },
     /// Base64-encoded bytes produced by an interactive terminal session.
     TerminalOutput { session_id: Snowflake, data: String },
@@ -223,6 +279,10 @@ mod tests {
             virtualization: Some(VirtualizationSnapshot {
                 provider: "docker".to_owned(),
                 provider_version: Some("27.0.0".to_owned()),
+                info: vec![VirtualizationInfoField {
+                    label: "Endpoint".to_owned(),
+                    value: "unix:///var/run/docker.sock".to_owned(),
+                }],
                 resources: vec![VirtualResource {
                     id: "abc123".to_owned(),
                     name: "web".to_owned(),
@@ -238,6 +298,26 @@ mod tests {
                     node: None,
                     image: Some("nginx:latest".to_owned()),
                     vmid: None,
+                }],
+            }),
+            host_info: Some(HostInfo {
+                os_name: Some("Linux".to_owned()),
+                os_version: Some("24.04".to_owned()),
+                kernel_version: Some("6.8.0".to_owned()),
+                machine_model: Some("ThinkPad".to_owned()),
+                cpu_model: Some("AMD Ryzen 7".to_owned()),
+                cpu_physical_cores: Some(8),
+                cpu_logical_cores: Some(16),
+                memory_type: Some("DDR5".to_owned()),
+                memory_speed_mhz: Some(5600),
+                memory_total_bytes: Some(4096),
+                storage_devices: vec![StorageDevice {
+                    name: "nvme0n1".to_owned(),
+                    model: Some("Samsung 990 PRO".to_owned()),
+                    kind: Some("nvme".to_owned()),
+                    size_bytes: Some(1024),
+                    mount_point: Some("/".to_owned()),
+                    file_system: Some("ext4".to_owned()),
                 }],
             }),
         };

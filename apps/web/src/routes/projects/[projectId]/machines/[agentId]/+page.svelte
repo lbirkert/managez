@@ -79,6 +79,51 @@
 		}))
 	);
 	const latestSample = $derived(samples.length > 0 ? samples[samples.length - 1] : null);
+	const hostInfo = $derived(agent?.host_info ?? null);
+	const osDisplay = $derived.by(() => {
+		const name = hostInfo?.os_name?.trim();
+		const version = hostInfo?.os_version?.trim();
+		if (name && version && !name.toLowerCase().includes(version.toLowerCase())) {
+			return `${name} ${version}`;
+		}
+		return name || version || `${agent?.os ?? 'unknown'}/${agent?.arch ?? 'unknown'}`;
+	});
+	const cpuDisplay = $derived.by(() => {
+		const model = hostInfo?.cpu_model?.trim();
+		const physical = hostInfo?.cpu_physical_cores;
+		const logical = hostInfo?.cpu_logical_cores;
+		const counts =
+			physical && logical && physical !== logical
+				? `${physical} cores / ${logical} threads`
+				: physical
+					? `${physical} cores`
+					: logical
+						? `${logical} threads`
+						: '';
+		if (model && counts) return `${model} · ${counts}`;
+		return model || counts || null;
+	});
+	const memoryDisplay = $derived.by(() => {
+		const total = hostInfo?.memory_total_bytes ?? agent?.memory_total_bytes;
+		return total != null ? formatBytes(total) : null;
+	});
+	const memoryTypeDisplay = $derived.by(() => {
+		const type = hostInfo?.memory_type?.trim();
+		const speed = hostInfo?.memory_speed_mhz;
+		if (type && speed) return `${type} · ${speed} MHz`;
+		if (type) return type;
+		if (speed) return `${speed} MHz`;
+		return null;
+	});
+	const storageDevices = $derived(
+		Array.isArray(hostInfo?.storage_devices) ? hostInfo.storage_devices : []
+	);
+	const providerInfoFields = $derived(
+		Array.isArray(agent?.provider_info) ? agent.provider_info : []
+	);
+	const resourceHeading = $derived(
+		agent?.provider_kind === 'docker' ? 'Containers' : 'Virtual machines & containers'
+	);
 
 	$effect(() => {
 		const current = agent;
@@ -392,26 +437,45 @@
 	</div>
 
 	{#if agent.provider_kind}
-		<div class="card">
+		<div class="card virtualization-card">
 			<div class="card-head">
-				<h3>{providerLabel(agent.provider_kind)} resources</h3>
+				<div>
+					<h3>{providerLabel(agent.provider_kind)}</h3>
+					<p class="muted small">Virtualization host detected by the agent</p>
+				</div>
 				<span class="muted small">
 					{#if agent.provider_version}v{agent.provider_version}{/if}
-					{agent.resources?.length ?? 0} resource{agent.resources?.length === 1 ? '' : 's'}
 				</span>
 			</div>
-			{#if agent.resources && agent.resources.length > 0}
-				<VirtualResources
-					projectId={projectId}
-					agentId={agent.id}
-					resources={agent.resources}
-					canControl={canControl}
-					online={agent.online}
-					onchange={() => loadAgents(projectId, true)}
-				/>
-			{:else}
-				<p class="muted small">No {providerLabel(agent.provider_kind)} resources reported by the agent yet.</p>
+			{#if providerInfoFields.length > 0}
+				<div class="meta-grid provider-info-grid">
+					{#each providerInfoFields as field (field.label)}
+						<div>
+							<span class="meta-label">{field.label}</span>
+							<code>{field.value}</code>
+						</div>
+					{/each}
+				</div>
 			{/if}
+			<div class="detail-section">
+				<h4 class="detail-subhead">
+					{resourceHeading} ({agent.resources?.length ?? 0})
+				</h4>
+				{#if agent.resources && agent.resources.length > 0}
+					<VirtualResources
+						projectId={projectId}
+						agentId={agent.id}
+						resources={agent.resources}
+						canControl={canControl}
+						online={agent.online}
+						onchange={() => loadAgents(projectId, true)}
+					/>
+				{:else}
+					<p class="muted small">
+						No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
+					</p>
+				{/if}
+			</div>
 		</div>
 	{/if}
 
@@ -479,33 +543,108 @@
 		</div>
 	{/if}
 
-	<div class="card">
+	<div class="card machine-details-card">
 		<h3>Machine details</h3>
-		<div class="meta-grid">
-			<div>
-				<span class="meta-label">Machine ID</span>
-				<code>{agent.id}</code>
+		<div class="detail-section">
+			<h4 class="detail-subhead">Operating system</h4>
+			<div class="meta-grid">
+				<div>
+					<span class="meta-label">OS</span>
+					<code>{osDisplay}</code>
+				</div>
+				{#if hostInfo?.kernel_version}
+					<div>
+						<span class="meta-label">Kernel</span>
+						<code>{hostInfo.kernel_version}</code>
+					</div>
+				{/if}
+				{#if hostInfo?.machine_model}
+					<div>
+						<span class="meta-label">Machine model</span>
+						<code>{hostInfo.machine_model}</code>
+					</div>
+				{/if}
+				<div>
+					<span class="meta-label">Hostname</span>
+					<code>{agent.hostname}</code>
+				</div>
+				<div>
+					<span class="meta-label">Platform</span>
+					<code>{agent.os}/{agent.arch}</code>
+				</div>
+				<div>
+					<span class="meta-label">Virtualization</span>
+					<code>
+						{agent.provider_kind ? providerLabel(agent.provider_kind) : 'None detected'}
+					</code>
+				</div>
+				<div>
+					<span class="meta-label">Agent version</span>
+					<code>{agent.agent_version ?? 'unknown'}</code>
+				</div>
+				<div>
+					<span class="meta-label">Machine ID</span>
+					<code>{agent.id}</code>
+				</div>
+				<div>
+					<span class="meta-label">Last seen</span>
+					<code>{formatDateTime(agent.last_seen_at)}</code>
+				</div>
+				<div>
+					<span class="meta-label">Enrolled</span>
+					<code>{formatDateTime(agent.created_at)}</code>
+				</div>
 			</div>
-			<div>
-				<span class="meta-label">Hostname</span>
-				<code>{agent.hostname}</code>
+		</div>
+
+		<div class="detail-section">
+			<h4 class="detail-subhead">Hardware</h4>
+			<div class="meta-grid">
+				<div>
+					<span class="meta-label">CPU</span>
+					<code>{cpuDisplay ?? '—'}</code>
+				</div>
+				<div>
+					<span class="meta-label">Memory</span>
+					<code>{memoryDisplay ?? '—'}</code>
+				</div>
+				<div>
+					<span class="meta-label">RAM type</span>
+					<code>{memoryTypeDisplay ?? 'unknown'}</code>
+				</div>
 			</div>
-			<div>
-				<span class="meta-label">Platform</span>
-				<code>{agent.os}/{agent.arch}</code>
-			</div>
-			<div>
-				<span class="meta-label">Agent version</span>
-				<code>{agent.agent_version ?? 'unknown'}</code>
-			</div>
-			<div>
-				<span class="meta-label">Last seen</span>
-				<code>{formatDateTime(agent.last_seen_at)}</code>
-			</div>
-			<div>
-				<span class="meta-label">Enrolled</span>
-				<code>{formatDateTime(agent.created_at)}</code>
-			</div>
+
+			{#if storageDevices.length > 0}
+				<div class="storage-section">
+					<h4 class="detail-subhead">Storage devices</h4>
+					<div class="storage-list">
+						{#each storageDevices as device, index (device.name + '-' + index)}
+							<div class="storage-row">
+								<div class="storage-name">
+									<strong>{device.name}</strong>
+									{#if device.model}
+										<span class="muted small">{device.model}</span>
+									{/if}
+								</div>
+								<div class="storage-meta">
+									{#if device.kind}
+										<span class="badge">{device.kind}</span>
+									{/if}
+									{#if device.mount_point}
+										<code>{device.mount_point}</code>
+									{/if}
+									{#if device.file_system}
+										<span>{device.file_system}</span>
+									{/if}
+								</div>
+								<span class="storage-size">{formatBytes(device.size_bytes)}</span>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{:else}
+				<p class="muted small">No storage device details reported by the agent yet.</p>
+			{/if}
 		</div>
 	</div>
 
