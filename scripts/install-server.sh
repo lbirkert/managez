@@ -207,11 +207,20 @@ else
 		*) RELEASE_TAG="v$VERSION" ;;
 		esac
 		URL="${RELEASE_BASE_URL%/}/${RELEASE_TAG}/${ASSET_NAME}"
+		log "Downloading $URL"
+		download_file "$URL" "$PACKAGE_ARCHIVE"
 	else
-		URL="${RELEASE_BASE_URL%/}/latest/download/${ASSET_NAME}"
+		case "${RELEASE_BASE_URL%/}" in
+		*/releases/download) URL="${RELEASE_BASE_URL%/download}/latest/download/${ASSET_NAME}" ;;
+		*) URL="${RELEASE_BASE_URL%/}/latest/download/${ASSET_NAME}" ;;
+		esac
+		log "Downloading $URL"
+		if ! download_file "$URL" "$PACKAGE_ARCHIVE"; then
+			URL="${RELEASE_BASE_URL%/}/main-nightly/${ASSET_NAME}"
+			log "No stable release found; downloading $URL"
+			download_file "$URL" "$PACKAGE_ARCHIVE"
+		fi
 	fi
-	log "Downloading $URL"
-	download_file "$URL" "$PACKAGE_ARCHIVE"
 fi
 
 log "Extracting server package"
