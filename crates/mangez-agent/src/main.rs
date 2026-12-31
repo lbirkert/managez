@@ -3,6 +3,7 @@ mod hostinfo;
 mod metrics;
 mod power;
 mod terminal;
+mod update;
 mod virtualization;
 mod vnc;
 mod vnc_provision;
@@ -83,6 +84,12 @@ enum Command {
 #[tokio::main]
 async fn main() -> Result<()> {
     init_tracing();
+    if let Ok(path) = std::env::var(update::ENV_REMOVE_EXE) {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Ok(path) = std::env::var(update::ENV_CLEANUP_DIR) {
+        let _ = std::fs::remove_dir_all(path);
+    }
     let cli = Cli::parse();
 
     match cli.command {
@@ -228,7 +235,7 @@ async fn run_transient(
         "Enrolled {} transiently as agent {} (no configuration written)",
         hostname, config.agent_id
     );
-    run_agent_config(&config).await
+    run_agent_config(&config, update::RunOrigin::Transient).await
 }
 
 #[derive(Debug)]
@@ -243,11 +250,20 @@ impl std::fmt::Display for RestartForUpdate {
 impl std::error::Error for RestartForUpdate {}
 
 async fn run_agent(config_path: &Path) -> Result<()> {
-    let config = AgentConfig::load(config_path)?;
-    run_agent_config(&config).await
+    let config = match std::env::var(update::ENV_CONFIG_JSON) {
+        Ok(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(&raw).context("invalid inline agent config")?
+        }
+        _ => AgentConfig::load(config_path)?,
+    };
+    run_agent_config(
+        &config,
+        update::RunOrigin::ConfigFile(config_path.to_path_buf()),
+    )
+    .await
 }
 
-async fn run_agent_config(config: &AgentConfig) -> Result<()> {
+async fn run_agent_config(config: &AgentConfig, origin: update::RunOrigin) -> Result<()> {
     tracing::info!(
         server = %config.server_url,
         agent_id = %config.agent_id,
@@ -256,7 +272,7 @@ async fn run_agent_config(config: &AgentConfig) -> Result<()> {
     );
 
     let result = tokio::select! {
-        result = run_loop(config) => result,
+        result = run_loop(config, &origin) => result,
         _ = tokio::signal::ctrl_c() => {
             tracing::info!("shutting down");
             Ok(())
@@ -271,10 +287,10 @@ async fn run_agent_config(config: &AgentConfig) -> Result<()> {
     result
 }
 
-async fn run_loop(config: &AgentConfig) -> Result<()> {
+async fn run_loop(config: &AgentConfig, origin: &update::RunOrigin) -> Result<()> {
     let mut backoff = Duration::from_secs(1);
     loop {
-        let connected = match run_connection(config).await {
+        let connected = match run_connection(config, origin).await {
             Ok(()) => {
                 tracing::warn!("connection closed; reconnecting");
                 true
@@ -297,7 +313,7 @@ async fn run_loop(config: &AgentConfig) -> Result<()> {
     }
 }
 
-async fn run_connection(config: &AgentConfig) -> Result<()> {
+async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Result<()> {
     let base = config.server_url.trim_end_matches('/');
     let ws_base = if let Some(rest) = base.strip_prefix("https://") {
         format!("wss://{rest}")
@@ -378,11 +394,25 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                     tracing::info!(
                                         %server_version,
                                         own_version,
-                                        "server version differs; restarting to update agent"
+                                        "server version differs; updating agent automatically"
                                     );
-                                    return Err(anyhow::Error::new(RestartForUpdate(format!(
-                                        "agent version {own_version} does not match server version {server_version}; restart the service to download the matching agent"
-                                    ))));
+                                    if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
+                                        return Err(anyhow::Error::new(RestartForUpdate(format!(
+                                            "agent version {own_version} does not match server version {server_version}; restarting via launcher"
+                                        ))));
+                                    }
+                                    if let Err(err) = update::update_and_reexec(
+                                        config,
+                                        origin,
+                                        &server_version,
+                                    )
+                                    .await
+                                    {
+                                        tracing::warn!(
+                                            error = %err,
+                                            "automatic agent update failed; continuing with current version"
+                                        );
+                                    }
                                 }
                                 tracing::debug!(
                                     protocol_version,
@@ -492,11 +522,25 @@ async fn run_connection(config: &AgentConfig) -> Result<()> {
                                 tracing::info!(
                                     target_version = %version,
                                     own_version = mangez_core::BUILD_VERSION,
-                                    "server requested an agent update; restarting"
+                                    "server requested an agent update"
                                 );
-                                return Err(anyhow::Error::new(RestartForUpdate(format!(
-                                    "server requested agent update to {version}"
-                                ))));
+                                if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
+                                    return Err(anyhow::Error::new(RestartForUpdate(format!(
+                                        "server requested agent update to {version}"
+                                    ))));
+                                }
+                                if let Err(err) = update::update_and_reexec(
+                                    config,
+                                    origin,
+                                    &version,
+                                )
+                                .await
+                                {
+                                    tracing::warn!(
+                                        error = %err,
+                                        "automatic agent update failed; continuing with current version"
+                                    );
+                                }
                             }
                             Ok(ServerToAgent::Error { message }) => {
                                 bail!("server reported error: {message}");

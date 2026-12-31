@@ -898,12 +898,29 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
     if was_current {
         match agent::Entity::find_by_id(agent_id).one(&state.db).await {
             Ok(Some(record)) if is_transient_agent(&record) => {
-                if let Err(err) = agent::Entity::delete_by_id(agent_id).exec(&state.db).await {
-                    tracing::warn!(%agent_id, error = %err, "failed to remove transient agent");
-                } else {
-                    let _ = remove_owner_avatar(&state.db, "agent", agent_id).await;
-                    tracing::info!(%agent_id, agent_name = %record.name, "transient agent disconnected and removed");
+                if let Err(err) = record_status(&state.db, agent_id, "offline").await {
+                    tracing::warn!(%agent_id, error = %err, "failed to mark transient agent offline");
                 }
+                let record_name = record.name.clone();
+                let cleanup_state = state.clone();
+                tokio::spawn(async move {
+                    // Give transient agents that are self-updating a window to
+                    // reconnect with the same credentials before deleting them.
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    if cleanup_state.agent_hub.is_online(&agent_id).await {
+                        return;
+                    }
+                    if let Err(err) = agent::Entity::delete_by_id(agent_id)
+                        .exec(&cleanup_state.db)
+                        .await
+                    {
+                        tracing::warn!(%agent_id, error = %err, "failed to remove transient agent");
+                        return;
+                    }
+                    let _ = remove_owner_avatar(&cleanup_state.db, "agent", agent_id).await;
+                    tracing::info!(%agent_id, agent_name = %record_name, "transient agent disconnected and removed");
+                });
+                tracing::info!(%agent_id, "transient agent disconnected; cleanup scheduled");
             }
             Ok(_) => {
                 if let Err(err) = record_status(&state.db, agent_id, "offline").await {
