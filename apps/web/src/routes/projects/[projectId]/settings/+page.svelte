@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
@@ -7,6 +8,7 @@
 	import {
 		api,
 		defaultProjectHref,
+		hasPermission,
 		loadMe,
 		responseError,
 		roleLabel,
@@ -18,47 +20,108 @@
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
-	const canManageProject = $derived(project?.role === 'owner');
+	const canManageProject = $derived(hasPermission(project, 'project.manage'));
 
-	let projectRename = $state('');
+	let nameDraft = $state('');
+	let nameFocused = $state(false);
+	let nameBusy = $state(false);
+	let nameError = $state('');
+	let nameTimer: ReturnType<typeof setTimeout> | undefined;
+	let nameBase = '';
 	let lastProjectId = '';
-	let projectRenameBusy = $state(false);
-	let projectRenameError = $state('');
-	let projectRenameSaved = $state('');
 	let projectDeleteBusy = $state(false);
 	let projectDeleteError = $state('');
 
 	$effect(() => {
-		if (project && project.project_id !== lastProjectId) {
+		if (!project) return;
+		if (project.project_id !== lastProjectId) {
 			lastProjectId = project.project_id;
-			projectRename = project.project_name;
-			projectRenameSaved = '';
-			projectRenameError = '';
+			nameDraft = project.project_name;
+			nameBase = project.project_name;
+			nameError = '';
 			projectDeleteError = '';
+		} else if (!nameFocused && !nameBusy && nameBase !== project.project_name) {
+			nameBase = project.project_name;
+			nameDraft = project.project_name;
 		}
 	});
 
-	async function saveProjectName(event: SubmitEvent) {
-		event.preventDefault();
-		if (!projectId || !projectRename.trim()) return;
-		projectRenameBusy = true;
-		projectRenameError = '';
-		projectRenameSaved = '';
+	onDestroy(() => {
+		if (nameTimer) clearTimeout(nameTimer);
+	});
+
+	function scheduleNameSave() {
+		if (nameTimer) clearTimeout(nameTimer);
+		nameTimer = setTimeout(() => {
+			nameTimer = undefined;
+			void saveProjectName();
+		}, 700);
+	}
+
+	async function saveProjectName() {
+		if (!project || !projectId || nameBusy || !canManageProject) return;
+		if (nameTimer) {
+			clearTimeout(nameTimer);
+			nameTimer = undefined;
+		}
+		const nextName = nameDraft.trim();
+		if (nextName === project.project_name) {
+			nameDraft = project.project_name;
+			nameError = '';
+			return;
+		}
+		if (!nextName) {
+			nameError = 'Project name cannot be empty.';
+			return;
+		}
+		if (nextName.length > 100) {
+			nameError = 'Project name must be at most 100 characters.';
+			return;
+		}
+		nameBusy = true;
+		nameError = '';
 		try {
 			const res = await api(`/api/projects/${projectId}`, {
 				method: 'PATCH',
-				body: JSON.stringify({ name: projectRename.trim() })
+				body: JSON.stringify({ name: nextName })
 			});
 			if (!res.ok) {
-				projectRenameError = await responseError(res, 'Could not rename project');
+				nameError = await responseError(res, 'Could not rename project');
 				return;
 			}
+			nameDraft = nextName;
+			nameBase = nextName;
 			await loadMe(true);
-			projectRenameSaved = 'Project name saved.';
 		} catch {
-			projectRenameError = 'API unreachable';
+			nameError = 'API unreachable';
 		} finally {
-			projectRenameBusy = false;
+			nameBusy = false;
+		}
+	}
+
+	function handleNameBlur() {
+		nameFocused = false;
+		if (nameTimer) {
+			clearTimeout(nameTimer);
+			nameTimer = undefined;
+		}
+		if (!nameDraft.trim()) {
+			nameDraft = project?.project_name ?? '';
+			nameError = '';
+			return;
+		}
+		void saveProjectName();
+	}
+
+	function handleNameKeydown(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			event.currentTarget instanceof HTMLElement && event.currentTarget.blur();
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			nameDraft = project?.project_name ?? '';
+			nameError = '';
+			if (event.currentTarget instanceof HTMLElement) event.currentTarget.blur();
 		}
 	}
 
@@ -93,16 +156,40 @@
 	<div class="card empty">
 		<h3>Project unavailable</h3>
 		<p class="muted">Create a project first.</p>
-		<a class="btn" href="/projects/new">Create project</a>
+		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
 	<section class="section-head">
 		<div>
 			<div class="machine-title">
-				<Avatar name={project.project_name} url={project.icon_url} size={28} />
-				<h2>Project settings</h2>
+				<Avatar name={project.project_name} url={project.icon_url} size={34} />
+				{#if canManageProject}
+					<input
+						class="machine-title-input"
+						type="text"
+						maxlength="100"
+						aria-label="Project name"
+						spellcheck="false"
+						value={nameDraft}
+						onfocus={() => {
+							nameFocused = true;
+							nameError = '';
+						}}
+						oninput={(event) => {
+							nameDraft = event.currentTarget.value;
+							scheduleNameSave();
+						}}
+						onblur={handleNameBlur}
+						onkeydown={handleNameKeydown}
+					/>
+				{:else}
+					<h2>{project.project_name}</h2>
+				{/if}
 			</div>
-			<p class="muted">Manage {project.project_name} and its access.</p>
+			<p class="muted">Project settings and access.</p>
+			{#if nameError}
+				<p class="error small">{nameError}</p>
+			{/if}
 		</div>
 	</section>
 
@@ -139,24 +226,7 @@
 
 	{#if canManageProject}
 		<div class="card">
-			<h3>General</h3>
-			<form class="project-settings-form" onsubmit={saveProjectName}>
-				<label>
-					Project name
-					<input type="text" required maxlength="100" bind:value={projectRename} />
-				</label>
-				{#if projectRenameError}
-					<p class="error">{projectRenameError}</p>
-				{/if}
-				{#if projectRenameSaved}
-					<p class="ok">{projectRenameSaved}</p>
-				{/if}
-				<div class="inline-actions">
-					<button type="submit" disabled={projectRenameBusy}>
-						{projectRenameBusy ? 'Saving…' : 'Save name'}
-					</button>
-				</div>
-			</form>
+			<h3>Danger zone</h3>
 			<div class="danger-zone">
 				<p class="muted small">
 					Deleting the project also removes its machines, invitations, and audit history.
@@ -170,6 +240,6 @@
 			</div>
 		</div>
 	{:else}
-		<p class="hint">Only project owners can rename or delete this project.</p>
+		<p class="hint">You need the Manage project permission to rename or delete this project.</p>
 	{/if}
 {/if}

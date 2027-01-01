@@ -11,6 +11,7 @@ pub struct Model {
     pub password_hash: Option<String>,
     pub display_name: String,
     pub is_active: bool,
+    pub is_guest: bool,
     pub email_verified_at: Option<DateTimeWithTimeZone>,
     #[serde(skip_serializing)]
     pub totp_secret: Option<String>,

@@ -5,7 +5,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use mangez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
-use mangez_core::{Role, next_id, short_suffix};
+use mangez_core::next_id;
 use mangez_db::{membership, project, session, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
@@ -14,11 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::AuthSession;
-use crate::authz::audit;
+use crate::authz::{audit, membership_permissions};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth_email::{ensure_email_verified, send_verification_mail};
 use crate::routes::util::{
-    client_meta, slugify, validate_display_name, versioned_avatar_url, versioned_project_icon_url,
+    client_meta, validate_display_name, versioned_avatar_url, versioned_project_icon_url,
 };
 use crate::session::{build_session_cookie, clear_session_cookie, create_session, destroy_session};
 use crate::settings::load_settings;
@@ -29,9 +29,9 @@ pub struct RegisterRequest {
     pub email: String,
     pub password: String,
     pub display_name: String,
-    #[serde(alias = "organization_name")]
-    pub project_name: String,
 }
+
+pub const GUEST_EMAIL: &str = "guest@mangez.local";
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
@@ -59,6 +59,7 @@ pub struct UserResponse {
     pub avatar_url: String,
     pub two_factor_enabled: bool,
     pub email_verified: bool,
+    pub is_guest: bool,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
 }
 
@@ -74,6 +75,7 @@ impl UserResponse {
             avatar_url: versioned_avatar_url(db, "user", user.id).await?,
             two_factor_enabled: user.totp_enabled,
             email_verified: user.email_verified_at.is_some(),
+            is_guest: user.is_guest,
             created_at: user.created_at,
         })
     }
@@ -98,7 +100,92 @@ pub(crate) fn with_session_cookie(
     response
 }
 
-/// Register a new user, create their first project and sign them in.
+pub(crate) fn reject_guest(auth_session: &AuthSession) -> ApiResult<()> {
+    if auth_session.user.is_guest {
+        return Err(ApiError::ForbiddenDetail(
+            "guest accounts cannot be modified".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Find or create the shared read-only guest account used by guest sign-in.
+pub(crate) async fn ensure_guest_user(state: &AppState) -> ApiResult<user::Model> {
+    if let Some(existing) = user::Entity::find()
+        .filter(user::Column::Email.eq(GUEST_EMAIL))
+        .one(&state.db)
+        .await?
+    {
+        if !existing.is_guest {
+            return Err(ApiError::Conflict(
+                "the reserved guest account email is already in use".to_owned(),
+            ));
+        }
+        return Ok(existing);
+    }
+    let now = Utc::now().fixed_offset();
+    let created = user::ActiveModel {
+        id: Set(next_id()),
+        email: Set(GUEST_EMAIL.to_owned()),
+        password_hash: Set(None),
+        display_name: Set("Guest".to_owned()),
+        is_active: Set(true),
+        is_guest: Set(true),
+        email_verified_at: Set(Some(now)),
+        totp_secret: Set(None),
+        totp_pending_secret: Set(None),
+        totp_enabled: Set(false),
+        totp_last_step: Set(None),
+        totp_recovery_codes: Set(json!([])),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&state.db)
+    .await?;
+    Ok(created)
+}
+
+/// Sign in as the shared guest account when guest access is enabled.
+pub async fn guest_login(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let settings = load_settings(&state.db).await?;
+    if !settings.guest_access_enabled {
+        return Err(ApiError::ForbiddenDetail(
+            "guest access is disabled on this server".to_owned(),
+        ));
+    }
+    let guest = ensure_guest_user(&state).await?;
+    let (ip, user_agent) = client_meta(&headers);
+    let token = create_session(
+        &state.db,
+        guest.id,
+        state.config.session_ttl_days,
+        ip,
+        user_agent,
+    )
+    .await?;
+    audit(
+        &state.db,
+        None,
+        Some(guest.id),
+        "auth.guest_login",
+        Some(guest.id.to_string()),
+        json!({}),
+    )
+    .await;
+    let cookie = build_session_cookie(
+        &token,
+        state.config.session_ttl_days * 86_400,
+        state.config.cookie_secure,
+    );
+    let user_response = UserResponse::load(&state.db, &guest).await?;
+    Ok(with_session_cookie(
+        StatusCode::OK,
+        &json!({ "user": user_response }),
+        cookie,
+    ))
+}
+
+/// Register a new user and sign them in. Projects are created separately.
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -115,14 +202,12 @@ pub async fn register(
     if !is_valid_email(&email) {
         return Err(ApiError::Validation("invalid email address".to_owned()));
     }
-    let display_name = validate_display_name(&payload.display_name)?;
-    let project_name = payload.project_name.trim();
-    if project_name.is_empty() || project_name.len() > 100 {
+    if email == GUEST_EMAIL {
         return Err(ApiError::Validation(
-            "project_name must be between 1 and 100 characters".to_owned(),
+            "this email address is reserved for guest access".to_owned(),
         ));
     }
-
+    let display_name = validate_display_name(&payload.display_name)?;
     let password_hash = hash_password(&payload.password).map_err(auth_error_to_api)?;
 
     let existing = user::Entity::find()
@@ -134,32 +219,9 @@ pub async fn register(
     }
 
     let now = Utc::now().fixed_offset();
-    let project_id = next_id();
     let user_id = next_id();
 
     let txn = state.db.begin().await?;
-
-    let base_slug = slugify(project_name, "project");
-    let mut slug = base_slug.clone();
-    if project::Entity::find()
-        .filter(project::Column::Slug.eq(&slug))
-        .one(&txn)
-        .await?
-        .is_some()
-    {
-        let suffix = short_suffix(8);
-        slug = format!("{base_slug}-{suffix}");
-    }
-
-    project::ActiveModel {
-        id: Set(project_id),
-        name: Set(project_name.to_owned()),
-        slug: Set(slug.clone()),
-        created_at: Set(now),
-        updated_at: Set(now),
-    }
-    .insert(&txn)
-    .await?;
 
     user::ActiveModel {
         id: Set(user_id),
@@ -167,6 +229,7 @@ pub async fn register(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        is_guest: Set(false),
         email_verified_at: Set(if needs_verification { None } else { Some(now) }),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
@@ -175,16 +238,6 @@ pub async fn register(
         totp_recovery_codes: Set(json!([])),
         created_at: Set(now),
         updated_at: Set(now),
-    }
-    .insert(&txn)
-    .await?;
-
-    membership::ActiveModel {
-        id: Set(next_id()),
-        project_id: Set(project_id),
-        user_id: Set(user_id),
-        role: Set(Role::Owner.as_str().to_owned()),
-        created_at: Set(now),
     }
     .insert(&txn)
     .await?;
@@ -198,7 +251,7 @@ pub async fn register(
 
     audit(
         &txn,
-        Some(project_id),
+        None,
         Some(user_id),
         "auth.register",
         Some(user_id.to_string()),
@@ -217,14 +270,8 @@ pub async fn register(
             "avatar_url": versioned_avatar_url(&state.db, "user", user_id).await?,
             "two_factor_enabled": false,
             "email_verified": !needs_verification,
+            "is_guest": false,
             "created_at": now,
-        },
-        "project": {
-            "id": project_id.to_string(),
-            "name": project_name,
-            "slug": slug,
-            "icon_url": versioned_project_icon_url(&state.db, project_id).await?,
-            "role": Role::Owner.as_str(),
         }
     });
 
@@ -354,6 +401,8 @@ struct ProjectMembershipResponse {
     project_slug: String,
     icon_url: String,
     role: String,
+    permissions: Vec<String>,
+    shared: bool,
 }
 
 pub async fn me(
@@ -371,12 +420,19 @@ pub async fn me(
             .one(&state.db)
             .await?
         {
+            let permissions = membership_permissions(&membership)?
+                .into_iter()
+                .map(|permission| permission.as_str().to_owned())
+                .collect();
+            let shared = membership.role != "owner";
             items.push(ProjectMembershipResponse {
                 project_id: project.id,
                 project_name: project.name,
                 project_slug: project.slug,
                 icon_url: versioned_project_icon_url(&state.db, project.id).await?,
                 role: membership.role,
+                permissions,
+                shared,
             });
         }
     }
@@ -393,6 +449,7 @@ pub async fn update_me(
     auth_session: AuthSession,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> ApiResult<Json<Value>> {
+    reject_guest(&auth_session)?;
     let display_name = validate_display_name(&payload.display_name)?;
     let mut active: user::ActiveModel = auth_session.user.clone().into();
     active.display_name = Set(display_name);
@@ -419,6 +476,7 @@ pub async fn change_password(
     auth_session: AuthSession,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> ApiResult<Response> {
+    reject_guest(&auth_session)?;
     match auth_session.user.password_hash.as_deref() {
         Some(stored) => {
             let current = payload.current_password.as_deref().unwrap_or_default();
@@ -496,8 +554,12 @@ pub async fn list_sessions(
     State(state): State<AppState>,
     auth_session: AuthSession,
 ) -> ApiResult<Json<Value>> {
-    let sessions = session::Entity::find()
-        .filter(session::Column::UserId.eq(auth_session.user.id))
+    let mut query =
+        session::Entity::find().filter(session::Column::UserId.eq(auth_session.user.id));
+    if auth_session.user.is_guest {
+        query = query.filter(session::Column::Id.eq(auth_session.session.id));
+    }
+    let sessions = query
         .order_by_desc(session::Column::CreatedAt)
         .all(&state.db)
         .await?;
@@ -527,6 +589,11 @@ pub async fn revoke_session(
     auth_session: AuthSession,
     Path(session_id): Path<i64>,
 ) -> ApiResult<Response> {
+    if auth_session.user.is_guest && session_id != auth_session.session.id {
+        return Err(ApiError::ForbiddenDetail(
+            "guest accounts cannot revoke other sessions".to_owned(),
+        ));
+    }
     let result = session::Entity::delete_many()
         .filter(session::Column::Id.eq(session_id))
         .filter(session::Column::UserId.eq(auth_session.user.id))
@@ -561,6 +628,11 @@ pub async fn revoke_other_sessions(
     State(state): State<AppState>,
     auth_session: AuthSession,
 ) -> ApiResult<Json<Value>> {
+    if auth_session.user.is_guest {
+        return Err(ApiError::ForbiddenDetail(
+            "guest accounts cannot revoke other sessions".to_owned(),
+        ));
+    }
     let result = session::Entity::delete_many()
         .filter(session::Column::UserId.eq(auth_session.user.id))
         .filter(session::Column::Id.ne(auth_session.session.id))

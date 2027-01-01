@@ -1,4 +1,4 @@
-use mangez_core::{Permission, Role, next_id};
+use mangez_core::{Permission, PermissionRule, Role, effective_permissions, next_id};
 use mangez_db::membership;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
@@ -20,16 +20,35 @@ pub async fn require_permission(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    let role: Role = membership
-        .role
-        .parse()
-        .map_err(|_| ApiError::Internal(anyhow::anyhow!("invalid role stored in database")))?;
+    let role = membership_role(&membership)?;
+    let rules = membership_rules(&membership)?;
 
-    if !role.has(permission) {
+    if !effective_permissions(role, &rules).contains(&permission) {
         return Err(ApiError::Forbidden);
     }
 
     Ok(membership)
+}
+
+pub fn membership_role(membership: &membership::Model) -> ApiResult<Role> {
+    membership
+        .role
+        .parse()
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("invalid role stored in database")))
+}
+
+pub fn membership_rules(membership: &membership::Model) -> ApiResult<Vec<PermissionRule>> {
+    let Some(value) = &membership.permission_rules else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(value.clone())
+        .map_err(|_| ApiError::Internal(anyhow::anyhow!("invalid permission rules in database")))
+}
+
+pub fn membership_permissions(membership: &membership::Model) -> ApiResult<Vec<Permission>> {
+    let role = membership_role(membership)?;
+    let rules = membership_rules(membership)?;
+    Ok(effective_permissions(role, &rules))
 }
 
 /// Record an audit event. Failures are logged, not surfaced to callers, so an

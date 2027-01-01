@@ -19,6 +19,7 @@
 	type Settings = {
 		allow_registration: boolean;
 		require_email_verification: boolean;
+		guest_access_enabled: boolean;
 		app_url: string;
 		mail: MailSettings;
 	};
@@ -53,6 +54,7 @@
 	let loadError = $state('');
 	let allowRegistration = $state(true);
 	let requireVerification = $state(false);
+	let guestAccessEnabled = $state(false);
 	let appUrl = $state('');
 	let mailEnabled = $state(false);
 	let mailHost = $state('');
@@ -163,6 +165,7 @@
 		settings = next;
 		allowRegistration = next.allow_registration;
 		requireVerification = next.require_email_verification;
+		guestAccessEnabled = Boolean(next.guest_access_enabled);
 		appUrl = next.app_url;
 		mailEnabled = next.mail.enabled;
 		mailHost = next.mail.host;
@@ -186,6 +189,7 @@
 				body: JSON.stringify({
 					allow_registration: allowRegistration,
 					require_email_verification: requireVerification,
+					guest_access_enabled: guestAccessEnabled,
 					app_url: appUrl,
 					mail: {
 						enabled: mailEnabled,
@@ -360,6 +364,10 @@
 					<label class="checkbox-row">
 						<input type="checkbox" bind:checked={requireVerification} />
 						<span>Require email verification before sign-in (requires mail)</span>
+					</label>
+					<label class="checkbox-row">
+						<input type="checkbox" bind:checked={guestAccessEnabled} />
+						<span>Allow guest accounts (read-only access configured per project)</span>
 					</label>
 					<label>
 						Public app URL

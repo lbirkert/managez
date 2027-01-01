@@ -52,8 +52,9 @@ Key responsibilities:
 - Session cookie authentication (`mangez_session`, HttpOnly, SameSite=Lax) and
   Argon2id password verification.
 - TOTP two-factor authentication and WebAuthn passkeys.
-- Project-scoped RBAC with four roles (`owner`, `admin`, `operator`, `viewer`)
-  and granular permissions.
+- Project-scoped RBAC with four roles (`owner`, `admin`, `operator`, `viewer`),
+  per-user allow/deny permission rule overrides, and optional per-project guest
+  access.
 - Per-machine API keys (stored hashed) and machine install/uninstall command
   generation.
 - Agent hub: tracks live agent connections, routes messages, persists

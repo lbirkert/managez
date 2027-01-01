@@ -413,9 +413,18 @@
 </section>
 
 {#if session.me}
-	<div class="account-grid">
+	{#if session.me.user.is_guest}
 		<div class="card">
-			<h3>Profile</h3>
+			<h3>Guest account</h3>
+			<p class="muted small">
+				You are signed in with the shared read-only guest account. Your project access is
+				configured by the project owner.
+			</p>
+		</div>
+	{:else}
+		<div class="account-grid">
+			<div class="card">
+				<h3>Profile</h3>
 			<div class="avatar-settings">
 				<span class="meta-label">Avatar</span>
 				<AvatarControls
@@ -669,6 +678,8 @@
 			{/if}
 		</div>
 	</div>
+
+	{/if}
 
 	<div class="card">
 		<div class="card-head">

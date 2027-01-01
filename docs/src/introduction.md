@@ -26,8 +26,9 @@ resource view.
   lifecycle actions.
 - **Automatic discovery** — invite a host and its agent detects Docker or
   Proxmox VE automatically, then reports its provider details and children.
-- **Multi-user projects** — projects, invitations, roles, granular
-  permissions and audit events.
+- **Multi-user projects** — projects and shared projects with dismiss/restore,
+  invitations, roles, firewall-style per-user permission rules, optional guest
+  access, and audit events.
 - **Strong authentication** — Argon2id passwords, TOTP two-factor
   authentication with downloadable recovery codes, passkeys/WebAuthn and
   revocable sessions.

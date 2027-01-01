@@ -39,7 +39,7 @@ async fn authorize_owner(
 ) -> ApiResult<()> {
     match kind_name(kind)? {
         "user" => {
-            if auth_session.user.id != owner_id {
+            if auth_session.user.id != owner_id || auth_session.user.is_guest {
                 return Err(ApiError::Forbidden);
             }
             Ok(())

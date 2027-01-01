@@ -95,6 +95,7 @@ pub async fn accept_invitation(
         project_id: Set(invitation.project_id),
         user_id: Set(auth_session.user.id),
         role: Set(invitation.role.clone()),
+        permission_rules: Set(None),
         created_at: Set(now),
     }
     .insert(&txn)
@@ -153,6 +154,11 @@ pub async fn register_with_invitation(
     if !is_valid_email(&email) {
         return Err(ApiError::Validation("invalid invitation email".to_owned()));
     }
+    if email == super::auth::GUEST_EMAIL {
+        return Err(ApiError::Validation(
+            "this email address is reserved for guest access".to_owned(),
+        ));
+    }
     let display_name = validate_display_name(&payload.display_name)?;
     let password_hash = hash_password(&payload.password).map_err(auth_error_to_api)?;
 
@@ -192,6 +198,7 @@ pub async fn register_with_invitation(
         password_hash: Set(Some(password_hash)),
         display_name: Set(display_name.clone()),
         is_active: Set(true),
+        is_guest: Set(false),
         email_verified_at: Set(if needs_verification { None } else { Some(now) }),
         totp_secret: Set(None),
         totp_pending_secret: Set(None),
@@ -209,6 +216,7 @@ pub async fn register_with_invitation(
         project_id: Set(project.id),
         user_id: Set(user_id),
         role: Set(role_str.clone()),
+        permission_rules: Set(None),
         created_at: Set(now),
     }
     .insert(&txn)

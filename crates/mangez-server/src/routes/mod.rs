@@ -24,6 +24,7 @@ use crate::state::AppState;
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(health::health))
+        .route("/settings/public", get(config::get_public_settings))
         .route(
             "/config/session",
             get(config::session)
@@ -40,6 +41,7 @@ pub fn build_router(state: AppState) -> Router {
             get(config::get_update).post(config::trigger_update),
         )
         .route("/auth/register", post(auth::register))
+        .route("/auth/guest", post(auth::guest_login))
         .route("/auth/login", post(auth::login))
         .route("/auth/login/2fa", post(auth_security::login_totp))
         .route("/auth/email/verify", post(auth_email::verify_email))
@@ -116,6 +118,18 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/projects/{project_id}/members/{user_id}",
             patch(projects::update_member).delete(projects::remove_member),
+        )
+        .route(
+            "/projects/{project_id}/members/{user_id}/permissions",
+            patch(projects::update_member_permissions),
+        )
+        .route(
+            "/projects/{project_id}/guest",
+            post(projects::enable_guest_access).delete(projects::disable_guest_access),
+        )
+        .route(
+            "/projects/{project_id}/dismiss",
+            post(projects::dismiss_project).delete(projects::undismiss_project),
         )
         .route(
             "/projects/{project_id}/invitations",

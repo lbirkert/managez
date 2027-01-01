@@ -85,6 +85,12 @@ pub async fn session(
     }
 }
 
+pub async fn get_public_settings(
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::settings::PublicSettings>> {
+    Ok(Json(load_settings(&state.db).await?.public()))
+}
+
 pub async fn get_config(
     State(state): State<AppState>,
     _config_auth: ConfigAuth,
@@ -131,6 +137,7 @@ pub async fn update_config(
         json!({
             "allow_registration": settings.allow_registration,
             "require_email_verification": settings.require_email_verification,
+            "guest_access_enabled": settings.guest_access_enabled,
             "mail_enabled": settings.mail.enabled,
         }),
     )

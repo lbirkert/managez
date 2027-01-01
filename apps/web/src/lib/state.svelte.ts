@@ -14,7 +14,117 @@ export type ProjectMembership = {
 	project_slug: string;
 	icon_url?: string;
 	role: string;
+	permissions?: string[];
+	shared?: boolean;
 };
+
+export type ProjectSummary = ProjectMembership & {
+	dismissed?: 'once' | 'always' | null;
+};
+
+export type PermissionRule = {
+	permission: string;
+	effect: 'allow' | 'deny';
+};
+
+export type PermissionOption = {
+	value: string;
+	permission: string;
+	label: string;
+	description: string;
+};
+
+export const PERMISSION_OPTIONS: PermissionOption[] = [
+	{
+		value: 'project_manage',
+		permission: 'project.manage',
+		label: 'Manage project',
+		description: 'Rename, configure and delete the project'
+	},
+	{
+		value: 'members_read',
+		permission: 'members.read',
+		label: 'Read permissions',
+		description: 'View members, invitations and permission rules'
+	},
+	{
+		value: 'members_manage',
+		permission: 'members.manage',
+		label: 'Manage permissions',
+		description: 'Invite, remove and change members and rules'
+	},
+	{
+		value: 'providers_read',
+		permission: 'providers.read',
+		label: 'Read providers',
+		description: 'View provider connections'
+	},
+	{
+		value: 'providers_write',
+		permission: 'providers.write',
+		label: 'Manage providers',
+		description: 'Create, edit and remove provider connections'
+	},
+	{
+		value: 'agents_read',
+		permission: 'agents.read',
+		label: 'Read machines',
+		description: 'View machines and their details'
+	},
+	{
+		value: 'agents_manage',
+		permission: 'agents.manage',
+		label: 'Manage machines',
+		description: 'Install, update, rename and remove machines'
+	},
+	{
+		value: 'resources_read',
+		permission: 'resources.read',
+		label: 'Read workloads',
+		description: 'View containers, VMs and workload details'
+	},
+	{
+		value: 'resources_control',
+		permission: 'resources.control',
+		label: 'Control workloads',
+		description: 'Start, stop and restart workloads'
+	},
+	{
+		value: 'console_access',
+		permission: 'console.access',
+		label: 'Console access',
+		description: 'Open terminal and VNC consoles'
+	},
+	{
+		value: 'audit_read',
+		permission: 'audit.read',
+		label: 'Read audit log',
+		description: 'View project audit events'
+	}
+];
+
+export function permissionRuleValue(permission: string) {
+	return permission.replaceAll('.', '_');
+}
+
+export function permissionLabel(permission: string) {
+	const value = permissionRuleValue(permission);
+	return PERMISSION_OPTIONS.find((item) => item.value === value)?.label ?? permission;
+}
+
+export function hasPermission(
+	project: Pick<ProjectMembership, 'role' | 'permissions'> | null | undefined,
+	permission: string
+) {
+	if (!project) return false;
+	if (project.permissions) return project.permissions.includes(permission);
+	if (project.role === 'owner') return true;
+	if (project.role === 'admin') return !['project.manage'].includes(permission);
+	if (project.role === 'operator') {
+		return !['project.manage', 'members.manage', 'providers.write'].includes(permission);
+	}
+	return ['agents.read', 'resources.read'].includes(permission);
+}
 
 export type User = {
 	id: string;
@@ -23,6 +133,7 @@ export type User = {
 	avatar_url?: string;
 	two_factor_enabled?: boolean;
 	email_verified?: boolean;
+	is_guest?: boolean;
 	created_at: string;
 };
 
@@ -252,14 +363,13 @@ export async function createProject(name: string): Promise<{ project: { id: stri
 	}
 }
 
-export function defaultProjectHref(me: Me | null) {
-	if (!me || me.projects.length === 0) return '/projects/new';
-	return `/projects/${me.projects[0].project_id}/machines`;
+export function defaultProjectHref(_me: Me | null) {
+	return '/projects';
 }
 
 export function projectHref(me: Me | null, projectId: string) {
 	const project = me?.projects.find((item) => item.project_id === projectId);
-	return project ? `/projects/${project.project_id}/machines` : '/projects/new';
+	return project ? `/projects/${project.project_id}/machines` : '/projects';
 }
 
 export function roleLabel(role: string) {

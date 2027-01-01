@@ -8,6 +8,7 @@
 		formatBytes,
 		formatDuration,
 		formatRelative,
+		hasPermission,
 		loadAgents,
 		projectState,
 		providerLabel,
@@ -22,7 +23,7 @@
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
-	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
+	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);

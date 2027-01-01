@@ -14,6 +14,7 @@ mod m20261240_000001_machine_api_keys;
 mod m20261241_000001_server_admin;
 mod m20261242_000001_server_config_mail;
 mod m20261243_000001_agent_updating;
+mod m20261244_000001_permissions_guest_projects;
 
 pub struct Migrator;
 
@@ -35,6 +36,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261241_000001_server_admin::Migration),
             Box::new(m20261242_000001_server_config_mail::Migration),
             Box::new(m20261243_000001_agent_updating::Migration),
+            Box::new(m20261244_000001_permissions_guest_projects::Migration),
         ]
     }
 }

@@ -120,6 +120,44 @@ body.resizing-sidebar {
 
 .sidebar-project {
 	position: relative;
+	display: grid;
+	gap: 2px;
+}
+
+.sidebar-back {
+	min-height: 30px;
+	padding: 0.3rem 0.5rem;
+	color: var(--text-muted);
+	font-size: 0.72rem;
+}
+
+.sidebar-project-link {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	min-height: 34px;
+	padding: 0.35rem 0.5rem;
+	border: 1px solid transparent;
+	border-radius: var(--radius-2);
+	color: var(--text);
+	font-size: 0.82rem;
+	font-weight: 600;
+	text-decoration: none;
+	min-width: 0;
+}
+
+.sidebar-project-link:hover {
+	background: var(--surface-hover);
+	border-color: transparent;
+	color: var(--text);
+}
+
+.sidebar-project-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .sidebar-heading {
@@ -1549,6 +1587,7 @@ body.resizing-sidebar {
 }
 
 .sidebar-collapsed .sidebar-brand h1,
+.sidebar-collapsed .sidebar-project-name,
 .sidebar-collapsed .project-switcher-name,
 .sidebar-collapsed .project-switcher-chevron,
 .sidebar-collapsed .sidebar-heading,
@@ -1558,13 +1597,19 @@ body.resizing-sidebar {
 	display: none;
 }
 
-.sidebar-collapsed .project-switcher {
+.sidebar-collapsed .project-switcher,
+.sidebar-collapsed .sidebar-project-link,
+.sidebar-collapsed .sidebar-back {
 	justify-content: center;
 	width: 34px;
 	height: 34px;
 	min-height: 34px;
 	margin: 0 auto;
 	padding: 0;
+}
+
+.sidebar-collapsed .sidebar-back .sidebar-label {
+	display: none;
 }
 
 .sidebar-collapsed .project-menu {
@@ -2433,6 +2478,157 @@ body.resizing-sidebar {
 	background: var(--text-2);
 	border-color: var(--text-2);
 	color: var(--bg);
+}
+
+/* Projects page ----------------------------------------------------------- */
+
+.project-create-form {
+	display: flex;
+	align-items: flex-end;
+	gap: 0.65rem;
+	flex-wrap: wrap;
+}
+
+.project-create-form label {
+	flex: 1;
+	min-width: 220px;
+	margin: 0;
+}
+
+.project-create-form .error {
+	flex-basis: 100%;
+}
+
+.project-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+	gap: 0.85rem;
+	margin-top: 1rem;
+}
+
+.project-card {
+	display: grid;
+	gap: 0.65rem;
+	padding: 0.9rem;
+}
+
+.project-card-main {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	min-width: 0;
+	color: var(--text);
+	text-decoration: none;
+}
+
+.project-card-main:hover strong {
+	text-decoration: underline;
+}
+
+.project-card-text {
+	display: grid;
+	gap: 0.1rem;
+	flex: 1;
+	min-width: 0;
+}
+
+.project-card-text strong {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.project-card-actions {
+	display: flex;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+	padding-top: 0.55rem;
+	border-top: 1px solid var(--border);
+}
+
+.project-dismissed {
+	margin-top: 1rem;
+}
+
+/* Permissions page -------------------------------------------------------- */
+
+.guest-access-card {
+	display: grid;
+	gap: 0.65rem;
+	margin-bottom: 1rem;
+}
+
+.guest-access-card .card-head {
+	margin-bottom: 0;
+}
+
+.permission-members {
+	display: grid;
+	gap: 0.65rem;
+}
+
+.permission-member {
+	display: grid;
+	gap: 0.55rem;
+	padding: 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-2);
+	background: var(--bg-sub);
+}
+
+.permission-member .list-row {
+	padding: 0;
+	border-bottom: 0;
+}
+
+.permission-member-body {
+	display: grid;
+	gap: 0.45rem;
+	padding-top: 0.55rem;
+	border-top: 1px solid var(--border);
+}
+
+.permission-rules {
+	display: grid;
+	gap: 0.45rem;
+}
+
+.rule-list {
+	display: grid;
+	gap: 0.3rem;
+}
+
+.rule-row,
+.rule-add {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+}
+
+.rule-row select,
+.rule-add select {
+	min-width: 150px;
+	min-height: 30px;
+	padding-top: 0.25rem;
+	padding-bottom: 0.25rem;
+	font-size: 0.76rem;
+}
+
+.rule-label {
+	font-family: var(--font-mono);
+	font-size: 0.75rem;
+	color: var(--text-2);
+}
+
+.rule-effect.allow {
+	border-color: var(--color-online);
+	color: var(--color-online);
+}
+
+.rule-effect.deny {
+	border-color: var(--color-offline);
+	color: var(--color-offline);
 }
 
 @media (max-width: 860px) {

@@ -10,6 +10,7 @@ pub mod avatar;
 pub mod config_otp;
 pub mod membership;
 pub mod project;
+pub mod project_dismissal;
 pub mod project_invitation;
 pub mod provider_connection;
 pub mod server_config;

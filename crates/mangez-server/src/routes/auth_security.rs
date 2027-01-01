@@ -24,7 +24,7 @@ use webauthn_rs::prelude::{
 use crate::auth::AuthSession;
 use crate::authz::audit;
 use crate::error::{ApiError, ApiResult};
-use crate::routes::auth::{UserResponse, with_session_cookie};
+use crate::routes::auth::{UserResponse, reject_guest, with_session_cookie};
 use crate::routes::util::client_meta;
 use crate::session::{build_session_cookie, create_session};
 use crate::state::AppState;
@@ -186,6 +186,7 @@ pub async fn totp_setup(
     State(state): State<AppState>,
     auth_session: AuthSession,
 ) -> ApiResult<Json<Value>> {
+    reject_guest(&auth_session)?;
     if auth_session.user.totp_enabled {
         return Err(ApiError::Conflict(
             "two-factor authentication is already enabled".to_owned(),
@@ -225,6 +226,7 @@ pub async fn totp_enable(
     auth_session: AuthSession,
     Json(payload): Json<TotpEnableRequest>,
 ) -> ApiResult<Json<Value>> {
+    reject_guest(&auth_session)?;
     if auth_session.user.totp_enabled {
         return Err(ApiError::Conflict(
             "two-factor authentication is already enabled".to_owned(),
@@ -290,6 +292,7 @@ pub async fn totp_disable(
     auth_session: AuthSession,
     Json(payload): Json<TotpDisableRequest>,
 ) -> ApiResult<Json<Value>> {
+    reject_guest(&auth_session)?;
     if !auth_session.user.totp_enabled {
         return Err(ApiError::Conflict(
             "two-factor authentication is not enabled".to_owned(),
@@ -479,6 +482,7 @@ pub async fn passkey_register_start(
     State(state): State<AppState>,
     auth_session: AuthSession,
 ) -> ApiResult<Json<Value>> {
+    reject_guest(&auth_session)?;
     let existing = user_passkey::Entity::find()
         .filter(user_passkey::Column::UserId.eq(auth_session.user.id))
         .all(&state.db)
@@ -519,6 +523,7 @@ pub async fn passkey_register_finish(
     auth_session: AuthSession,
     Json(payload): Json<PasskeyRegisterFinishRequest>,
 ) -> ApiResult<Response> {
+    reject_guest(&auth_session)?;
     let challenge = load_challenge(
         &state.db,
         &payload.challenge_token,
@@ -644,6 +649,7 @@ pub async fn delete_passkey(
     auth_session: AuthSession,
     Path(passkey_id): Path<i64>,
 ) -> ApiResult<Response> {
+    reject_guest(&auth_session)?;
     let result = user_passkey::Entity::delete_many()
         .filter(user_passkey::Column::Id.eq(passkey_id))
         .filter(user_passkey::Column::UserId.eq(auth_session.user.id))

@@ -17,6 +17,7 @@
 		formatDateTime,
 		formatDuration,
 		formatRelative,
+		hasPermission,
 		loadAgents,
 		machineHref,
 		projectState,
@@ -113,13 +114,9 @@
 		{ value: 'transient-root', label: 'Transient (root)', hint: 'Test mode as root; enables automatic host setup.' }
 	];
 
-	const canOpenConsole = $derived(
-		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
-	);
-	const canControl = $derived(
-		project ? ['owner', 'admin', 'operator'].includes(project.role) : false
-	);
-	const canManageAgents = $derived(project ? ['owner', 'admin'].includes(project.role) : false);
+	const canOpenConsole = $derived(hasPermission(project, 'console.access'));
+	const canControl = $derived(hasPermission(project, 'resources.control'));
+	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
 
 	let samples = $state<MetricSample[]>([]);
 	let metricsLoading = $state(false);

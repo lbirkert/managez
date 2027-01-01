@@ -7,7 +7,6 @@
 	let email = $state('');
 	let password = $state('');
 	let displayName = $state('');
-	let projectName = $state('');
 	let error = $state('');
 	let busy = $state(false);
 	let verificationSent = $state(false);
@@ -31,8 +30,7 @@
 				body: JSON.stringify({
 					email: email.trim(),
 					password,
-					display_name: displayName.trim(),
-					project_name: projectName.trim()
+					display_name: displayName.trim()
 				})
 			});
 			if (!res.ok) {
@@ -76,7 +74,7 @@
 </script>
 
 <AuthShell>
-	<p class="auth-title">Create an account and project</p>
+	<p class="auth-title">Create an account</p>
 	{#if verificationSent}
 		<p class="muted small">
 			We sent a verification link to <strong>{email}</strong>. Verify your email address before signing in.
@@ -110,16 +108,6 @@
 		<label>
 			Display name
 			<input type="text" required bind:value={displayName} autocomplete="name" />
-		</label>
-		<label>
-			Project name
-			<input
-				type="text"
-				required
-				maxlength="100"
-				bind:value={projectName}
-				autocomplete="organization"
-			/>
 		</label>
 		{#if error}
 			<p class="error">{error}</p>

@@ -55,6 +55,34 @@ impl Permission {
     }
 }
 
+impl FromStr for Permission {
+    type Err = CoreError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        for permission in Permission::ALL {
+            if permission.as_str() == value {
+                return Ok(*permission);
+            }
+        }
+        match value {
+            "project_manage" => Ok(Permission::ProjectManage),
+            "members_read" => Ok(Permission::MembersRead),
+            "members_manage" => Ok(Permission::MembersManage),
+            "providers_read" => Ok(Permission::ProvidersRead),
+            "providers_write" => Ok(Permission::ProvidersWrite),
+            "agents_read" => Ok(Permission::AgentsRead),
+            "agents_manage" => Ok(Permission::AgentsManage),
+            "resources_read" => Ok(Permission::ResourcesRead),
+            "resources_control" => Ok(Permission::ResourcesControl),
+            "console_access" => Ok(Permission::ConsoleAccess),
+            "audit_read" => Ok(Permission::AuditRead),
+            other => Err(CoreError::validation(format!(
+                "unknown permission: {other}"
+            ))),
+        }
+    }
+}
+
 impl fmt::Display for Permission {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -137,6 +165,47 @@ impl Role {
     }
 }
 
+/// A single firewall-style permission override for a project member.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRule {
+    pub permission: Permission,
+    pub effect: RuleEffect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleEffect {
+    Allow,
+    Deny,
+}
+
+/// Compute the permissions a role and ordered override rules grant.
+/// Owner keeps full access so a project can never lock itself out.
+/// Later rules override earlier rules for the same permission.
+pub fn effective_permissions(role: Role, rules: &[PermissionRule]) -> Vec<Permission> {
+    if role == Role::Owner {
+        return Permission::ALL.to_vec();
+    }
+    let mut granted = vec![false; Permission::ALL.len()];
+    let index = |permission: Permission| {
+        Permission::ALL
+            .iter()
+            .position(|candidate| *candidate == permission)
+            .expect("all permissions are listed")
+    };
+    for permission in role.permissions() {
+        granted[index(*permission)] = true;
+    }
+    for rule in rules {
+        granted[index(rule.permission)] = rule.effect == RuleEffect::Allow;
+    }
+    Permission::ALL
+        .iter()
+        .enumerate()
+        .filter_map(|(i, permission)| granted[i].then_some(*permission))
+        .collect()
+}
+
 impl fmt::Display for Role {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -187,6 +256,37 @@ mod tests {
         assert!(!Role::Admin.can_manage_member(Role::Owner));
         assert!(Role::Admin.can_manage_member(Role::Viewer));
         assert!(!Role::Operator.can_assign(Role::Viewer));
+    }
+
+    #[test]
+    fn permission_rules_override_role_defaults() {
+        let rules = vec![
+            PermissionRule {
+                permission: Permission::ResourcesControl,
+                effect: RuleEffect::Allow,
+            },
+            PermissionRule {
+                permission: Permission::MembersRead,
+                effect: RuleEffect::Deny,
+            },
+        ];
+        let permissions = effective_permissions(Role::Viewer, &rules);
+        assert!(permissions.contains(&Permission::ResourcesControl));
+        assert!(!permissions.contains(&Permission::MembersRead));
+        assert_eq!(
+            effective_permissions(Role::Owner, &rules).len(),
+            Permission::ALL.len()
+        );
+    }
+
+    #[test]
+    fn permission_roundtrip() {
+        for permission in Permission::ALL {
+            assert_eq!(
+                permission.as_str().parse::<Permission>().unwrap(),
+                *permission
+            );
+        }
     }
 
     #[test]

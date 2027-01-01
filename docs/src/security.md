@@ -70,7 +70,19 @@ plain; optional credentials). Saved SMTP passwords are never returned by the API
 | Audit read | yes | yes | no | no |
 
 Owners cannot be removed or demoted while they are the last owner; admins
-cannot modify owners. All checks are enforced server-side.
+cannot modify owners. Individual members can additionally have per-user
+allow/deny permission rules attached to their membership; rules override the
+role defaults per permission. All checks are enforced server-side.
+
+## Guest access
+
+Guest access is disabled by default and toggled in `/config`. When enabled, the
+login page offers **Continue as guest**, signing in to a shared read-only guest
+account. Guest access is granted per project on the **Permissions** tab with
+its own permission rules (for example machines read and console access); project
+owners explicitly enable or disable it per project. Guest accounts cannot
+register, create projects, change credentials, manage passkeys/2FA, or upload
+avatars.
 
 ## Invitations
 

@@ -63,7 +63,8 @@ paths:
   /auth/register:
     post:
       tags: [Authentication]
-      summary: Register a user and create their first project
+      summary: Register a user account
+      description: Creates the account. Projects are created separately via `POST /projects`.
       security: []
       requestBody:
         required: true
@@ -71,7 +72,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, password, display_name, project_name]
+              required: [email, password, display_name]
               properties:
                 email:
                   type: string
@@ -82,14 +83,9 @@ paths:
                   maxLength: 256
                 display_name:
                   type: string
-                project_name:
-                  type: string
-                organization_name:
-                  type: string
-                  description: Legacy alias for `project_name`.
       responses:
         '201':
-          description: Account and project created; session cookie is set
+          description: Account created; session cookie is set unless verification is required
           headers:
             Set-Cookie:
               schema:
@@ -98,12 +94,47 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [user, project]
+                required: [user, verification_required]
                 properties:
+                  verification_required:
+                    type: boolean
                   user:
                     $ref: '#/components/schemas/User'
-                  project:
-                    $ref: '#/components/schemas/ProjectSummary'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /auth/guest:
+    post:
+      tags: [Authentication]
+      summary: Sign in with the read-only guest account
+      description: Only available when guest access is enabled in server settings.
+      security: []
+      responses:
+        '200':
+          description: Signed in as guest; session cookie is set
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /settings/public:
+    get:
+      tags: [Authentication]
+      summary: Read public server settings
+      security: []
+      responses:
+        '200':
+          description: Public settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerSettings'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -1020,6 +1051,146 @@ paths:
           description: Member removed
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/members/{user_id}/permissions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/UserId'
+    patch:
+      tags: [Members]
+      summary: Set per-user permission rule overrides
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              properties:
+                rules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/PermissionRule'
+      responses:
+        '200':
+          description: Member permission rules updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [member]
+                properties:
+                  member:
+                    type: object
+                    required: [user_id, permission_rules, permissions]
+                    properties:
+                      user_id:
+                        $ref: '#/components/schemas/SnowflakeId'
+                      permission_rules:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/PermissionRule'
+                      permissions:
+                        type: array
+                        items:
+                          type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/guest:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Members]
+      summary: Enable guest access for this project and set its permission rules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              properties:
+                rules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/PermissionRule'
+      responses:
+        '200':
+          description: Guest access enabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, member]
+                properties:
+                  enabled:
+                    type: boolean
+                  member:
+                    $ref: '#/components/schemas/Member'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [Members]
+      summary: Disable guest access for this project
+      responses:
+        '200':
+          description: Guest access disabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled]
+                properties:
+                  enabled:
+                    type: boolean
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /projects/{project_id}/dismiss:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      tags: [Projects]
+      summary: Dismiss a shared project from the projects page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode]
+              properties:
+                mode:
+                  type: string
+                  enum: [once, always]
+      responses:
+        '200':
+          description: Project dismissed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dismissed]
+                properties:
+                  dismissed:
+                    type: string
+                    enum: [once, always]
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Projects]
+      summary: Restore a dismissed shared project
+      responses:
+        '200':
+          description: Project restored
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
         '404':
           $ref: '#/components/responses/NotFound'
   /projects/{project_id}/invitations:
@@ -2332,7 +2503,7 @@ components:
       enum: [owner, admin, operator, viewer]
     User:
       type: object
-      required: [id, email, display_name, avatar_url, two_factor_enabled, email_verified, created_at]
+      required: [id, email, display_name, avatar_url, two_factor_enabled, email_verified, is_guest, created_at]
       properties:
         id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -2347,15 +2518,40 @@ components:
           type: boolean
         email_verified:
           type: boolean
+        is_guest:
+          type: boolean
         created_at:
           type: string
           format: date-time
+    PermissionRule:
+      type: object
+      required: [permission, effect]
+      properties:
+        permission:
+          type: string
+          enum:
+            - project_manage
+            - members_read
+            - members_manage
+            - providers_read
+            - providers_write
+            - agents_read
+            - agents_manage
+            - resources_read
+            - resources_control
+            - console_access
+            - audit_read
+        effect:
+          type: string
+          enum: [allow, deny]
     ServerSettings:
       type: object
       properties:
         allow_registration:
           type: boolean
         require_email_verification:
+          type: boolean
+        guest_access_enabled:
           type: boolean
         app_url:
           type: string
@@ -2386,6 +2582,8 @@ components:
         allow_registration:
           type: boolean
         require_email_verification:
+          type: boolean
+        guest_access_enabled:
           type: boolean
         app_url:
           type: string
@@ -2429,7 +2627,7 @@ components:
           type: string
     ProjectSummary:
       type: object
-      required: [id, name, slug, icon_url, role]
+      required: [id, name, slug, icon_url]
       properties:
         id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -2441,9 +2639,19 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        permissions:
+          type: array
+          items:
+            type: string
+        shared:
+          type: boolean
+        dismissed:
+          type: string
+          nullable: true
+          enum: [once, always, null]
     ProjectMembership:
       type: object
-      required: [project_id, project_name, project_slug, icon_url, role]
+      required: [project_id, project_name, project_slug, icon_url, role, permissions, shared]
       properties:
         project_id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -2455,9 +2663,15 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        permissions:
+          type: array
+          items:
+            type: string
+        shared:
+          type: boolean
     Member:
       type: object
-      required: [user_id, email, display_name, avatar_url, role, created_at]
+      required: [user_id, email, display_name, avatar_url, role, is_guest, permission_rules, permissions, created_at]
       properties:
         user_id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -2469,6 +2683,16 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        is_guest:
+          type: boolean
+        permission_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionRule'
+        permissions:
+          type: array
+          items:
+            type: string
         created_at:
           type: string
           format: date-time

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AuthShell from '#lib/AuthShell.svelte';
@@ -18,6 +19,8 @@
 	let resendMessage = $state('');
 	let resendError = $state('');
 	let resendBusy = $state(false);
+	let guestEnabled = $state(false);
+	let guestBusy = $state(false);
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
@@ -27,6 +30,36 @@
 		redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup'
 	);
 	const canUsePasskey = passkeysAvailable();
+
+	onMount(async () => {
+		try {
+			const res = await api('/api/settings/public');
+			if (res.ok) {
+				const payload = (await res.json()) as { guest_access_enabled?: boolean };
+				guestEnabled = Boolean(payload.guest_access_enabled);
+			}
+		} catch {
+			guestEnabled = false;
+		}
+	});
+
+	async function continueAsGuest() {
+		if (guestBusy) return;
+		guestBusy = true;
+		error = '';
+		try {
+			const res = await api('/api/auth/guest', { method: 'POST' });
+			if (!res.ok) {
+				error = await responseError(res, 'Guest access is unavailable');
+				return;
+			}
+			await finishLogin();
+		} catch {
+			error = 'API unreachable';
+		} finally {
+			guestBusy = false;
+		}
+	}
 
 	async function finishLogin() {
 		await loadMe(true);
@@ -288,5 +321,11 @@
 			</button>
 			<a class="link" href={signupHref}>Need an account? Register</a>
 		</form>
+		{#if guestEnabled}
+			<div class="auth-divider"><span>or</span></div>
+			<button class="secondary" type="button" onclick={continueAsGuest} disabled={guestBusy || busy}>
+				{guestBusy ? 'Entering…' : 'Continue as guest'}
+			</button>
+		{/if}
 	{/if}
 </AuthShell>

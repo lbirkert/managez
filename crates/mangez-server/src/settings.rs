@@ -41,6 +41,7 @@ impl Default for MailSettings {
 pub struct ServerSettings {
     pub allow_registration: bool,
     pub require_email_verification: bool,
+    pub guest_access_enabled: bool,
     pub app_url: String,
     pub mail: MailSettings,
 }
@@ -50,6 +51,7 @@ impl Default for ServerSettings {
         Self {
             allow_registration: true,
             require_email_verification: false,
+            guest_access_enabled: false,
             app_url: String::new(),
             mail: MailSettings::default(),
         }
@@ -61,6 +63,7 @@ impl Default for ServerSettings {
 pub struct PublicSettings {
     pub allow_registration: bool,
     pub require_email_verification: bool,
+    pub guest_access_enabled: bool,
     pub app_url: String,
     pub mail: PublicMailSettings,
 }
@@ -81,6 +84,8 @@ pub struct PublicMailSettings {
 pub struct SettingsUpdate {
     pub allow_registration: bool,
     pub require_email_verification: bool,
+    #[serde(default)]
+    pub guest_access_enabled: bool,
     #[serde(default)]
     pub app_url: String,
     pub mail: MailSettingsUpdate,
@@ -114,6 +119,7 @@ impl ServerSettings {
         PublicSettings {
             allow_registration: self.allow_registration,
             require_email_verification: self.require_email_verification,
+            guest_access_enabled: self.guest_access_enabled,
             app_url: self.app_url.clone(),
             mail: PublicMailSettings {
                 enabled: self.mail.enabled,
@@ -160,6 +166,7 @@ impl ServerSettings {
         };
         self.allow_registration = update.allow_registration;
         self.require_email_verification = update.require_email_verification;
+        self.guest_access_enabled = update.guest_access_enabled;
         self.app_url = update.app_url.trim().trim_end_matches('/').to_owned();
         self.mail = MailSettings {
             enabled: update.mail.enabled,
