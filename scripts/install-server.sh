@@ -6,6 +6,8 @@
 # service, and provisions a local PostgreSQL database when no DATABASE_URL is
 # supplied. The server runs migrations automatically on startup.
 set -eu
+# Keep running if the invoking SSH session disappears mid-install.
+trap '' HUP
 
 RELEASE_BASE_URL="${MANGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/mangez/releases/download}"
 ASSET_NAME="mangez-server-linux-x86_64.tar.gz"
@@ -175,6 +177,38 @@ BIND_ADDR="${BIND_ADDR:-0.0.0.0:8080}"
 
 if [ "$NO_SERVICE" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
 	die "must run as root to install a systemd service (or pass --no-service with a writable --prefix/--config-dir)"
+fi
+
+# Run the actual installation in a transient systemd unit so a dropped SSH
+# connection cannot cancel it halfway through. The caller waits for the unit
+# (when still connected) and gets its log; set MANGEZ_INSTALL_FOREGROUND=1 to
+# skip detaching for debugging.
+if [ "${MANGEZ_INSTALL_DETACHED:-0}" != "1" ] && [ "${MANGEZ_INSTALL_FOREGROUND:-0}" != "1" ] && [ "$NO_SERVICE" -eq 0 ] && [ -f "$0" ] && [ -r "$0" ] && command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+	SELF_COPY="$(mktemp "${TMPDIR:-/tmp}/mangez-install-server.XXXXXX")"
+	cp "$0" "$SELF_COPY"
+	chmod 0700 "$SELF_COPY"
+	INSTALL_UNIT="mangez-install-$(date +%s)-$$"
+	INSTALL_LOG="/var/log/mangez-install.log"
+	if ! : > "$INSTALL_LOG" 2>/dev/null; then
+		INSTALL_LOG="$(dirname "$SELF_COPY")/mangez-install.$$.log"
+		: > "$INSTALL_LOG"
+	fi
+	log "Starting detached installation in systemd unit $INSTALL_UNIT"
+	log "Installation log: $INSTALL_LOG"
+	set +e
+	systemd-run --quiet --collect --wait --unit="$INSTALL_UNIT" \
+		--description="mangez server installation" \
+		--property="StandardOutput=append:$INSTALL_LOG" \
+		--property="StandardError=append:$INSTALL_LOG" \
+		--setenv="MANGEZ_INSTALL_DETACHED=1" \
+		/bin/sh "$SELF_COPY" "$@"
+	status=$?
+	set -e
+	rm -f "$SELF_COPY"
+	if [ -f "$INSTALL_LOG" ]; then
+		cat "$INSTALL_LOG"
+	fi
+	exit "$status"
 fi
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mangez-server-install.XXXXXX")"
@@ -479,7 +513,7 @@ else
 	echo "curl or wget is required" >&2
 	exit 1
 fi
-sh "\$SCRIPT" --update --version "\$TAG" --prefix "\$PREFIX" --config-dir "\$CONFIG_DIR"
+MANGEZ_INSTALL_DETACHED=1 sh "\$SCRIPT" --update --version "\$TAG" --prefix "\$PREFIX" --config-dir "\$CONFIG_DIR"
 EOF
 chmod 0755 "$UPDATE_HELPER"
 mkdir -p /etc/sudoers.d

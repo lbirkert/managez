@@ -77,7 +77,7 @@ Release assets include:
 ### Linux
 
 ```bash
-curl -fsSL https://github.com/lbirkert/mangez/releases/latest/download/install-server.sh | sudo sh
+curl -fsSL https://github.com/lbirkert/mangez/releases/latest/download/install-server.sh -o /tmp/mangez-install-server.sh && sudo sh /tmp/mangez-install-server.sh
 ```
 
 The Linux installer downloads the server archive, installs to
@@ -86,6 +86,12 @@ and creates the `mangez` database, then installs and starts a hardened systemd
 service. Use `--update` to update an existing installation while preserving
 its configuration. Other flags include `--public-url`, `--database-url`,
 `--bind-addr`, `--prefix`, `--config-dir`, `--no-postgres` and `--no-service`.
+
+The installer runs itself inside a transient `systemd-run` unit so a dropped SSH
+connection cannot cancel an install or update. When the connection stays up it
+waits for the unit and prints its output; the log is also written to
+`/var/log/mangez-install.log`. Set `MANGEZ_INSTALL_FOREGROUND=1` to skip
+detaching for debugging.
 
 For systemd installations the installer also sets up `/usr/local/lib/mangez-update`
 and a narrow sudoers rule. To unlock the server configuration page at `/config`,

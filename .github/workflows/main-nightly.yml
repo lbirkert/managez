@@ -120,7 +120,7 @@ jobs:
 
             Linux x86_64:
             ```sh
-            curl -fsSL https://github.com/lbirkert/mangez/releases/download/main-nightly/install-server.sh | sudo sh
+            curl -fsSL https://github.com/lbirkert/mangez/releases/download/main-nightly/install-server.sh -o /tmp/mangez-install-server.sh && sudo sh /tmp/mangez-install-server.sh
             ```
 
             Windows x86_64 (run PowerShell as Administrator):
