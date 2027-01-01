@@ -5,7 +5,6 @@
 	import { Check, Copy, Pencil, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
-	import VSCodeWorkbench from '#lib/VSCodeWorkbench.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -141,6 +140,15 @@
 	const canViewLogs = $derived(hasPermission(project, 'resources.logs.read'));
 	const canReadFiles = $derived(hasPermission(project, 'files.read'));
 	const canWriteFiles = $derived(hasPermission(project, 'files.write'));
+	const filesEmbedSrc = $derived(
+		`/embed/files?${new URLSearchParams({
+			projectId,
+			agentId: agent?.id ?? '',
+			resourceId: resource?.resource_id ?? '',
+			canWrite: canWriteFiles ? '1' : '0',
+			label: machineName
+		}).toString()}`
+	);
 	const filesAvailable = $derived(
 		canReadFiles &&
 			(!resource ||
@@ -1455,12 +1463,11 @@
 							resourceId={resource?.resource_id ?? ''}
 						/>
 					{:else}
-						<VSCodeWorkbench
-							{projectId}
-							agentId={agent.id}
-							resourceId={resource?.resource_id ?? ''}
-							canWrite={canWriteFiles}
-						/>
+						<iframe
+							class="files-embed-frame"
+							src={filesEmbedSrc}
+							title={`${machineName} files`}
+						></iframe>
 					{/if}
 				</div>
 			{/if}

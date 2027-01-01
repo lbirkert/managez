@@ -1976,8 +1976,8 @@ paths:
       tags: [Files]
       summary: List files in a directory
       description: |
-        Lists a directory on the host, or inside a Docker container when
-        `resource_id` is provided. Requires `files.read`.
+        Lists a directory on the host, or inside a Docker or Proxmox LXC
+        container when `resource_id` is provided. Requires `files.read`.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/AgentId'
@@ -1992,7 +1992,7 @@ paths:
           required: false
           schema:
             type: string
-          description: Docker container ID to browse instead of the host filesystem.
+          description: Docker or Proxmox LXC container ID to browse instead of the host filesystem.
       responses:
         '200':
           description: Directory entries

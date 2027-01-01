@@ -1421,6 +1421,14 @@ body.resizing-sidebar {
 	background: #000000;
 }
 
+.files-embed-frame {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #1e1e1e;
+}
+
 .terminal-embed {
 	position: absolute;
 	inset: 0;

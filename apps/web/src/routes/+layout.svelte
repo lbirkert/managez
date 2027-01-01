@@ -25,7 +25,8 @@
 			path.startsWith('/reset-password/') ||
 			path.startsWith('/verify-email/')
 	);
-	const bareRoute = $derived(publicRoute || path === '/');
+	const embedRoute = $derived(path.startsWith('/embed/'));
+	const bareRoute = $derived(publicRoute || embedRoute || path === '/');
 	const routeProjectId = $derived.by(() => {
 		const match = path.match(/^\/projects\/([^/]+)/);
 		const id = match ? decodeURIComponent(match[1]) : '';
@@ -66,7 +67,7 @@
 	$effect(() => {
 		if (session.loading) return;
 		if (!session.me) {
-			if (!publicRoute && path !== '/') {
+			if (!publicRoute && !embedRoute && path !== '/') {
 				void goto('/login', { replaceState: true });
 			}
 			return;

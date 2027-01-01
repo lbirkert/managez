@@ -2939,9 +2939,10 @@ async fn check_file_resource(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
-    if resource.kind != "container" {
+    if resource.kind != "container" && resource.kind != "lxc" {
         return Err(ApiError::Conflict(
-            "files are only available for Docker containers and the host".to_owned(),
+            "files are only available for Docker containers, Proxmox LXC containers, and the host"
+                .to_owned(),
         ));
     }
     Ok(())

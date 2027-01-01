@@ -50,16 +50,20 @@ Nerd Font glyphs render. Other UI headings and labels use non-Nerd fonts.
 
 ## Files
 
-The same panel has a **Files** button next to VNC and Console. It opens an
-in-app VS Code-style workbench (Monaco editor, dark theme) rooted at `/` for
-the host or, on a running Docker container page, for that container's
-filesystem. It reads/writes text files as base64-encoded payloads through the
-agent RPC channel.
+The same panel has a **Files** button next to VNC and Console. It opens a real
+VS Code workbench running entirely in the browser, built on
+[`monaco-vscode-api`](https://github.com/CodinGame/monaco-vscode-api). The
+workbench is isolated in its own embedded page and uses a custom `managez://`
+filesystem provider rooted at `/` for the host or, on a running Docker or
+Proxmox LXC container page, for that container's filesystem. All editing runs
+in the browser; the server and agent only relay file operations as
+base64-encoded payloads through the agent RPC channel, so no code-server or
+other server-side editor runtime is needed.
 
-Operations include a lazy directory tree, tabs with Monaco editing and
-Ctrl/Cmd+S saving, creating new files or folders, renaming, deleting entries,
-and clipboard copy/cut/paste to copy or move entries. Copying a path into
-itself and deleting the filesystem root are rejected.
+Actions include creating files and folders, editing with syntax highlighting
+and Ctrl/Cmd+S saving, renaming, deleting entries, and clipboard-based
+copy/move through the workbench. Copying a path into itself and deleting the
+filesystem root are rejected.
 
 Access is split between `files.read` (browse and view) and `files.write`
 (create, edit, copy, move, delete):
@@ -74,7 +78,8 @@ POST /api/projects/{project_id}/agents/{agent_id}/files/transfer
 ```
 
 Pass `resource_id=<container-id>` (query or JSON body depending on the
-endpoint) to target a Docker container instead of the host.
+endpoint) to target a Docker container or Proxmox LXC container instead of the
+host.
 
 ## VNC
 
