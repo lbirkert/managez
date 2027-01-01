@@ -273,7 +273,8 @@ build_from_server_source() {
 		return 1
 	fi
 	CARGO_TARGET_DIR="$WORK_DIR/cargo-target"
-	export CARGO_TARGET_DIR
+	MANGEZ_BUILD_VERSION="$VERSION"
+	export CARGO_TARGET_DIR MANGEZ_BUILD_VERSION
 	if ! cargo build --quiet --release --manifest-path "$SRC_DIR/Cargo.toml" -p mangez-agent; then
 		return 1
 	fi
@@ -432,7 +433,7 @@ build_source() {
 	else
 		return 1
 	fi
-	if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent; then
+	if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" MANGEZ_BUILD_VERSION="\$VERSION" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent; then
 		if [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
 			cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
 			return 0

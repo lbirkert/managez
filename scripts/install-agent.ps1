@@ -142,6 +142,7 @@ function Build-FromServerSource([string]$Destination, [string]$WorkRoot, [string
     }
     $buildTarget = Join-Path $WorkRoot 'cargo-target'
     $env:CARGO_TARGET_DIR = $buildTarget
+    $env:MANGEZ_BUILD_VERSION = $Version
     try {
         & cargo build --quiet --release --manifest-path (Join-Path $srcDir 'Cargo.toml') -p mangez-agent
         $built = Join-Path $buildTarget 'release\mangez-agent.exe'
@@ -311,6 +312,7 @@ while ($true) {
                         Expand-Archive -Path $archive -DestinationPath $src -Force
                         $buildTarget = Join-Path $WorkDir 'cargo-target'
                         $env:CARGO_TARGET_DIR = $buildTarget
+                        $env:MANGEZ_BUILD_VERSION = $version
                         & cargo build --quiet --release --manifest-path (Join-Path $src 'Cargo.toml') -p mangez-agent 2>$null
                         $built = Join-Path $buildTarget 'release\mangez-agent.exe'
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {

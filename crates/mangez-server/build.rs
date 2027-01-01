@@ -194,6 +194,9 @@ fn main() {
         }
     }
     collect_files(&root, &root.join("crates"), &mut files);
+    for file in &files {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
 
     let build_version = compute_build_version(&root);
     let extra = [(".mangez-build-version", build_version.as_bytes())];

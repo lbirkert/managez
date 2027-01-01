@@ -62,8 +62,21 @@ fn emit_build_version_rerun(root: &std::path::Path) {
         "cargo:rerun-if-changed={}",
         root.join(".mangez-build-version").display()
     );
+    let git_dir = root.join(".git");
     println!(
         "cargo:rerun-if-changed={}",
-        root.join(".git/HEAD").display()
+        git_dir.join("HEAD").display()
     );
+    if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD"))
+        && let Some(reference) = head.trim().strip_prefix("ref: ")
+    {
+        println!(
+            "cargo:rerun-if-changed={}",
+            git_dir.join(reference).display()
+        );
+        println!(
+            "cargo:rerun-if-changed={}",
+            git_dir.join("packed-refs").display()
+        );
+    }
 }
