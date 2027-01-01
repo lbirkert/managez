@@ -29,6 +29,7 @@ pub struct Model {
     pub provider_version: Option<String>,
     pub host_info: Json,
     pub provider_info: Json,
+    pub providers: Option<Json>,
     pub metadata: Json,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

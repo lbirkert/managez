@@ -222,6 +222,12 @@ export type VirtualizationInfoField = {
 	value: string;
 };
 
+export type VirtualizationProvider = {
+	provider: string;
+	provider_version?: string | null;
+	info?: VirtualizationInfoField[];
+};
+
 export type StorageDevice = {
 	name: string;
 	model?: string | null;
@@ -262,6 +268,7 @@ export type Agent = {
 	provider_kind?: string | null;
 	provider_version?: string | null;
 	provider_info?: VirtualizationInfoField[];
+	providers?: VirtualizationProvider[] | null;
 	host_info?: HostInfo | null;
 	resources?: VirtualResource[];
 	last_seen_at: string | null;
@@ -439,6 +446,42 @@ export function providerLabel(kind: string | null | undefined) {
 	if (kind === 'proxmox' || kind === 'pve') return 'Proxmox VE';
 	if (kind === 'docker') return 'Docker';
 	return kind.charAt(0).toUpperCase() + kind.slice(1);
+}
+
+export function agentProviders(
+	agent: Pick<
+		Agent,
+		'provider_kind' | 'provider_version' | 'provider_info' | 'providers'
+	> | null | undefined
+): VirtualizationProvider[] {
+	if (!agent) return [];
+	if (Array.isArray(agent.providers) && agent.providers.length > 0) {
+		return agent.providers;
+	}
+	if (!agent.provider_kind) return [];
+	return [
+		{
+			provider: agent.provider_kind,
+			provider_version: agent.provider_version,
+			info: Array.isArray(agent.provider_info) ? agent.provider_info : []
+		}
+	];
+}
+
+export function agentHasProvider(
+	agent: Pick<
+		Agent,
+		'provider_kind' | 'provider_version' | 'provider_info' | 'providers'
+	> | null | undefined,
+	kind: string
+) {
+	return agentProviders(agent).some((provider) => provider.provider === kind);
+}
+
+export function resourceProviderKind(kind: string | null | undefined) {
+	if (kind === 'container') return 'docker';
+	if (kind === 'lxc' || kind === 'vm') return 'proxmox';
+	return null;
 }
 
 export function roleAtLeast(role: string | null | undefined, allowed: string[]) {

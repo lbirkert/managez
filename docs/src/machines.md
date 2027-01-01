@@ -33,7 +33,7 @@ for self-update reconnects).
 
 ## Virtualization discovery
 
-Once connected, the agent automatically detects virtualization:
+Once connected, the agent automatically detects all virtualization providers available on the host in parallel — Docker, Proxmox VE, or both together. Each resource is associated with its own provider (`container` → Docker, `lxc`/`vm` → Proxmox VE), and the UI shows every detected provider badge and provider section rather than restricting a host to one provider:
 
 ### Docker
 
@@ -61,8 +61,9 @@ their machine page.
 When `/etc/pve` and `pvesh` are present, the agent reports the provider as
 `proxmox`. It queries cluster resources and node status and reports QEMU VMs
 and LXC containers as virtual resources. Actions call the corresponding
-Proxmox status API. LXC containers get a terminal console and QEMU VMs get
-VNC through a temporary Proxmox `vncproxy` inside their machine page.
+Proxmox status API. LXC containers get a terminal console, and both QEMU VMs
+and LXC containers get VNC through a temporary Proxmox `vncproxy` inside
+their machine page.
 
 The legacy `providers` API endpoints remain for direct provider connections,
 but the primary Docker/Proxmox experience is agent-driven.
@@ -134,5 +135,5 @@ Each resource has its own snowflake machine ID and URL:
 The page resolves the ID as either a host agent or a resource. Resource pages
 support rename, avatar upload/regeneration, start/stop/restart, metrics history
 an embedded console where supported (Docker containers via `docker exec`,
-Proxmox LXC via `pct enter`), and a **Files** browser for hosts and running
-Docker containers.
+Proxmox LXC via `pct enter`), and a **Files** browser for hosts, running
+Docker containers, and running Proxmox LXC containers.

@@ -3430,14 +3430,36 @@ components:
         provider_kind:
           type: string
           nullable: true
+          deprecated: true
+          description: Legacy primary provider for compatibility; use `providers` for all concurrently detected providers.
           enum: [docker, proxmox]
         provider_version:
           type: string
           nullable: true
+          deprecated: true
         provider_info:
           type: array
+          deprecated: true
           items:
             $ref: '#/components/schemas/VirtualizationInfoField'
+        providers:
+          type: array
+          nullable: true
+          description: All virtualization providers detected concurrently on this host (for example Docker and Proxmox VE together).
+          items:
+            type: object
+            required: [provider, info]
+            properties:
+              provider:
+                type: string
+                enum: [docker, proxmox]
+              provider_version:
+                type: string
+                nullable: true
+              info:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VirtualizationInfoField'
         host_info:
           type: object
           nullable: true

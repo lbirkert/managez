@@ -4,6 +4,7 @@
 	import { Plus } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import {
+		agentProviders,
 		api,
 		formatBytes,
 		formatDuration,
@@ -12,6 +13,7 @@
 		loadAgents,
 		projectState,
 		providerLabel,
+		resourceProviderKind,
 		responseError,
 		session,
 		type Agent,
@@ -259,14 +261,16 @@
 								{:else if row.isAgent && row.agent.update_available}
 									<span class="badge badge-update">update available</span>
 								{/if}
-								{#if row.isAgent && row.agent.provider_kind}
-									<span class="badge badge-provider">{providerLabel(row.agent.provider_kind)}</span>
+								{#if row.isAgent}
+									{#each agentProviders(row.agent) as provider (provider.provider)}
+										<span class="badge badge-provider">{providerLabel(provider.provider)}</span>
+									{/each}
 								{/if}
 								{#if !row.isAgent && row.resource}
 									<span class="badge">{row.resource.kind}</span>
-									{#if row.agent.provider_kind}
+									{#if resourceProviderKind(row.resource.kind)}
 										<span class="badge badge-provider">
-											{providerLabel(row.agent.provider_kind)}
+											{providerLabel(resourceProviderKind(row.resource.kind))}
 										</span>
 									{/if}
 								{/if}

@@ -12,6 +12,8 @@
 	import Terminal from '#lib/Terminal.svelte';
 	import Vnc from '#lib/Vnc.svelte';
 	import {
+		agentHasProvider,
+		agentProviders,
 		api,
 		apiBase,
 		formatBytes,
@@ -23,6 +25,7 @@
 		machineHref,
 		projectState,
 		providerLabel,
+		resourceProviderKind,
 		responseError,
 		session,
 		setAgentAvatar,
@@ -79,16 +82,32 @@
 		if (cpuCores && cpuCores > 0) return `${currentCpu.toFixed(1)}% / ${cpuCores} Cores`;
 		return `${currentCpu.toFixed(1)}%`;
 	});
+	const providers = $derived(agentProviders(agent));
+	const hasDockerProvider = $derived(agentHasProvider(agent, 'docker'));
+	const hasProxmoxProvider = $derived(agentHasProvider(agent, 'proxmox'));
+	const providerSummary = $derived(
+		providers.length > 0
+			? providers
+					.map(
+						(provider) =>
+							`${providerLabel(provider.provider)}${provider.provider_version ? ` ${provider.provider_version}` : ''}`
+					)
+					.join(', ')
+			: 'None detected'
+	);
 	const resourceSupportsTerminal = $derived(
 		Boolean(
 			resource &&
-				agent &&
-				((agent.provider_kind === 'docker' && resource.kind === 'container') ||
-					(agent.provider_kind === 'proxmox' && resource.kind === 'lxc'))
+				((resourceProviderKind(resource.kind) === 'docker' && hasDockerProvider && resource.kind === 'container') ||
+					(resourceProviderKind(resource.kind) === 'proxmox' && hasProxmoxProvider && resource.kind === 'lxc'))
 		)
 	);
 	const resourceSupportsVnc = $derived(
-		Boolean(resource && agent && agent.provider_kind === 'proxmox' && resource.kind === 'vm')
+		Boolean(
+			resource &&
+				hasProxmoxProvider &&
+				(resource.kind === 'vm' || resource.kind === 'lxc')
+		)
 	);
 	const vncAvailable = $derived(!resource || resourceSupportsVnc);
 	const terminalAvailable = $derived(!resource || resourceSupportsTerminal);
@@ -122,6 +141,12 @@
 	const canViewLogs = $derived(hasPermission(project, 'resources.logs.read'));
 	const canReadFiles = $derived(hasPermission(project, 'files.read'));
 	const canWriteFiles = $derived(hasPermission(project, 'files.write'));
+	const filesAvailable = $derived(
+		canReadFiles &&
+			(!resource ||
+				(resource.kind === 'container' && hasDockerProvider) ||
+				(resource.kind === 'lxc' && hasProxmoxProvider))
+	);
 	const canOpenConsole = $derived(hasPermission(project, 'console.access'));
 	const canControl = $derived(hasPermission(project, 'resources.control'));
 	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
@@ -332,12 +357,16 @@
 	const storageDevices = $derived(
 		Array.isArray(hostInfo?.storage_devices) ? hostInfo.storage_devices : []
 	);
-	const providerInfoFields = $derived(
-		Array.isArray(agent?.provider_info) ? agent.provider_info : []
-	);
 	const resourceHeading = $derived(
-		agent?.provider_kind === 'docker' ? 'Containers' : 'Virtual machines & containers'
+		hasDockerProvider && !hasProxmoxProvider ? 'Containers' : 'Virtual machines & containers'
 	);
+	const resourceProviderLabel = $derived.by(() => {
+		if (!resource) return '';
+		const kind = resourceProviderKind(resource.kind);
+		if (!kind) return 'Unknown';
+		const provider = providers.find((item) => item.provider === kind);
+		return `${providerLabel(kind)}${provider?.provider_version ? ` ${provider.provider_version}` : ''}`;
+	});
 	const detailLines = $derived.by(() => {
 		if (!agent) return [];
 		if (resource) {
@@ -351,9 +380,7 @@
 				...(resource.status ? [{ label: 'Status', value: resource.status }] : []),
 				{
 					label: 'Virtualization',
-					value: agent.provider_kind
-						? `${providerLabel(agent.provider_kind)}${agent.provider_version ? ` ${agent.provider_version}` : ''}`
-						: 'None detected'
+					value: resourceProviderLabel
 				},
 				{ label: 'Host', value: agent.name },
 				{ label: 'Host ID', value: agent.id },
@@ -390,10 +417,7 @@
 				: []),
 			{ label: 'Hostname', value: agent.hostname },
 			{ label: 'Platform', value: `${agent.os}/${agent.arch}` },
-			{
-				label: 'Virtualization',
-				value: agent.provider_kind ? providerLabel(agent.provider_kind) : 'None detected'
-			},
+			{ label: 'Virtualization', value: providerSummary },
 			{ label: 'Agent version', value: agent.agent_version ?? 'unknown' },
 			{ label: 'Machine ID', value: agent.id },
 			{ label: 'Last seen', value: formatDateTime(agent.last_seen_at) },
@@ -570,7 +594,7 @@
 	}
 
 	function openRunContainer() {
-		if (!agent || agent.provider_kind !== 'docker') return;
+		if (!agent || !hasDockerProvider) return;
 		runContainerOpen = true;
 		imageQuery = '';
 		selectedAppId = '';
@@ -584,7 +608,7 @@
 	}
 
 	async function openEditContainer() {
-		if (!agent || !resource || agent.provider_kind !== 'docker' || resource.kind !== 'container') return;
+		if (!agent || !resource || !hasDockerProvider || resource.kind !== 'container') return;
 		editContainerOpen = true;
 		editContainerLoading = true;
 		editContainerError = '';
@@ -668,7 +692,7 @@
 
 	async function loadContainerLogs() {
 		if (!canViewLogs) return;
-		if (!agent || !resource || agent.provider_kind !== 'docker' || resource.kind !== 'container') return;
+		if (!agent || !resource || !hasDockerProvider || resource.kind !== 'container') return;
 		const requestedKey = `${projectId}/${agent.id}/${resource.resource_id}`;
 		logsLoading = true;
 		logsError = '';
@@ -696,7 +720,7 @@
 			canViewLogs &&
 			agent &&
 			resource &&
-			agent.provider_kind === 'docker' &&
+			hasDockerProvider &&
 			resource.kind === 'container'
 				? `${projectId}/${agent.id}/${resource.resource_id}`
 				: '';
@@ -1040,9 +1064,9 @@
 			{:else if agent.update_available && !isResource}
 				<span class="badge badge-update">update available</span>
 			{/if}
-			{#if agent.provider_kind}
-				<span class="badge badge-provider">{providerLabel(agent.provider_kind)}</span>
-			{/if}
+			{#each providers as provider (provider.provider)}
+				<span class="badge badge-provider">{providerLabel(provider.provider)}</span>
+			{/each}
 		</div>
 		<div class="machine-header-actions">
 			{#if !isResource && canManageAgents}
@@ -1090,7 +1114,7 @@
 				>
 					{activeResourceAction === 'restart' ? 'Requesting…' : 'Restart'}
 				</button>
-				{#if agent.provider_kind === 'docker' && resource.kind === 'container'}
+				{#if hasDockerProvider && resource.kind === 'container'}
 					<button
 						class="secondary"
 						disabled={!agent.online}
@@ -1285,7 +1309,7 @@
 		</div>
 	{/if}
 
-	{#if canViewLogs && isResource && resource && agent.provider_kind === 'docker' && resource.kind === 'container'}
+	{#if canViewLogs && isResource && resource && hasDockerProvider && resource.kind === 'container'}
 		<div class="card container-logs-card">
 			<div class="card-head">
 				<h3>Container logs</h3>
@@ -1310,20 +1334,17 @@
 		</div>
 	{/if}
 
-	{#if !isResource && agent.provider_kind && (canViewDetails || (agent.provider_kind === 'docker' && canControl))}
+	{#if !isResource && providers.length > 0 && (canViewDetails || (hasDockerProvider && canControl))}
 		<div class="card virtualization-card">
 			<div class="card-head">
 				<div>
-					<h3>{providerLabel(agent.provider_kind)}</h3>
-					<p class="muted small">Virtualization host detected by the agent</p>
+					<h3>Virtualization</h3>
+					<p class="muted small">
+						{providers.map((provider) => providerLabel(provider.provider)).join(' · ')} detected by the agent
+					</p>
 				</div>
 				<div class="inline-actions">
-					{#if canViewDetails}
-						<span class="muted small">
-							{#if agent.provider_version}v{agent.provider_version}{/if}
-						</span>
-					{/if}
-					{#if agent.provider_kind === 'docker' && canControl}
+					{#if hasDockerProvider && canControl}
 						<button
 							type="button"
 							class="secondary small-btn"
@@ -1337,25 +1358,35 @@
 					{/if}
 				</div>
 			</div>
-			{#if canViewDetails && providerInfoFields.length > 0}
-				<div class="meta-grid provider-info-grid">
-					{#each providerInfoFields as field (field.label)}
-						<div>
-							<span class="meta-label">{field.label}</span>
-							<code>{field.value}</code>
+			{#each providers as provider (provider.provider)}
+				<div class="provider-section">
+					<div class="provider-section-head">
+						<strong>{providerLabel(provider.provider)}</strong>
+						{#if canViewDetails && provider.provider_version}
+							<span class="muted small">v{provider.provider_version}</span>
+						{/if}
+					</div>
+					{#if canViewDetails && provider.info && provider.info.length > 0}
+						<div class="meta-grid provider-info-grid">
+							{#each provider.info as field (field.label)}
+								<div>
+									<span class="meta-label">{field.label}</span>
+									<code>{field.value}</code>
+								</div>
+							{/each}
 						</div>
-					{/each}
+					{/if}
 				</div>
-			{/if}
+			{/each}
 			{#if canReadResources && (!agent.resources || agent.resources.length === 0)}
 				<p class="muted small">
-					No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
+					No {resourceHeading.toLowerCase()} reported by the detected hosts yet.
 				</p>
 			{/if}
 		</div>
 	{/if}
 
-	{#if (canOpenConsole && (!resource || resourceConsoleSupported)) || canReadFiles}
+	{#if (canOpenConsole && (!resource || resourceConsoleSupported)) || filesAvailable}
 		<section class="console-panel" aria-label="Machine console">
 			{#if consoleMode === null}
 				<div class="console-idle">
@@ -1387,7 +1418,7 @@
 							Console
 						</button>
 					{/if}
-					{#if canReadFiles}
+					{#if filesAvailable}
 						<button
 							type="button"
 							class="console-launch"
@@ -1436,7 +1467,7 @@
 		</section>
 	{/if}
 
-	{#if !isResource && agent.provider_kind === 'docker' && canControl}
+	{#if !isResource && hasDockerProvider && canControl}
 		<Popup
 			open={runContainerOpen}
 			title="Create container"
@@ -1549,7 +1580,7 @@
 		</Popup>
 	{/if}
 
-	{#if isResource && agent.provider_kind === 'docker' && resource && resource.kind === 'container' && canControl}
+	{#if isResource && hasDockerProvider && resource && resource.kind === 'container' && canControl}
 		<Popup
 			open={editContainerOpen}
 			title="Edit Container"

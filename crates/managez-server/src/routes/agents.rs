@@ -10,8 +10,8 @@ use managez_auth::{generate_opaque_token, hash_opaque_token};
 use managez_core::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, EnrollmentRequest, EnrollmentResponse, HostInfo, Permission,
-    ResourceAction, ServerToAgent, VirtualizationInfoField, VirtualizationSnapshot, next_id,
-    short_suffix,
+    ResourceAction, ServerToAgent, VirtualizationInfoField, VirtualizationProvider,
+    VirtualizationSnapshot, next_id, short_suffix,
 };
 use managez_db::{agent, agent_metric, agent_resource, agent_resource_metric};
 use sea_orm::{
@@ -254,6 +254,7 @@ pub async fn list_agents(
     let server_version = managez_core::BUILD_VERSION;
     let mut items = Vec::with_capacity(agents.len());
     for a in agents {
+        let providers = stored_providers(&a);
         let online = online_by_agent.get(&a.id).copied().unwrap_or(false);
         let avatar_url = versioned_avatar_url(&state.db, "agent", a.id).await?;
         let resources = resources_by_agent.remove(&a.id).unwrap_or_default();
@@ -277,6 +278,7 @@ pub async fn list_agents(
             "provider_kind": a.provider_kind,
             "provider_version": if can_view_details { json!(a.provider_version) } else { Value::Null },
             "provider_info": if can_view_details { json!(a.provider_info) } else { Value::Null },
+            "providers": if can_view_details { json!(providers) } else { Value::Null },
             "host_info": if can_view_details { json!(a.host_info) } else { Value::Null },
             "resources": resources,
             "status": if online { "online" } else { "offline" },
@@ -377,6 +379,7 @@ pub async fn create_machine(
         provider_version: Set(None),
         host_info: Set(json!({})),
         provider_info: Set(json!([])),
+        providers: Set(Some(json!([]))),
         metadata: Set(json!({
             "protocol_version": AGENT_PROTOCOL_VERSION,
             "transient": false,
@@ -826,6 +829,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 uptime_seconds,
                                 metrics,
                                 virtualization,
+                                virtualizations,
                                 host_info,
                             }) => {
                                 if protocol_version != AGENT_PROTOCOL_VERSION {
@@ -834,7 +838,13 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 if let Err(err) = record_heartbeat(&state.db, agent_id, &agent_version, uptime_seconds, metrics, host_info.as_ref()).await {
                                     tracing::warn!(%agent_id, error = %err, "failed to persist agent heartbeat");
                                 }
-                                if let Err(err) = sync_virtualization(&state.db, agent_id, virtualization.as_ref()).await {
+                                let mut snapshots = if virtualizations.is_empty() {
+                                    virtualization.into_iter().collect::<Vec<_>>()
+                                } else {
+                                    virtualizations
+                                };
+                                snapshots.retain(|snapshot| !snapshot.provider.trim().is_empty());
+                                if let Err(err) = sync_virtualization(&state.db, agent_id, &snapshots, true).await {
                                     tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources");
                                 }
                                 if let Ok(ack) = serde_json::to_string(&ServerToAgent::HeartbeatAck) {
@@ -881,14 +891,21 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 success,
                                 message,
                                 snapshot,
+                                snapshots,
                             }) => {
                                 if success {
                                     tracing::info!(%agent_id, %action_id, %resource_id, action = action.as_str(), "virtualization action accepted");
                                 } else {
                                     tracing::warn!(%agent_id, %action_id, %resource_id, action = action.as_str(), %message, "virtualization action failed");
                                 }
-                                if let Some(snapshot) = snapshot.as_ref() {
-                                    if let Err(err) = sync_virtualization(&state.db, agent_id, Some(snapshot)).await {
+                                let mut refreshed = if snapshots.is_empty() {
+                                    snapshot.into_iter().collect::<Vec<_>>()
+                                } else {
+                                    snapshots
+                                };
+                                refreshed.retain(|snapshot| !snapshot.provider.trim().is_empty());
+                                if !refreshed.is_empty() {
+                                    if let Err(err) = sync_virtualization(&state.db, agent_id, &refreshed, false).await {
                                         tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources after action");
                                     }
                                 }
@@ -984,9 +1001,16 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 message,
                                 resource_id,
                                 snapshot,
+                                snapshots,
                             }) => {
-                                if let Some(snapshot) = snapshot.as_ref() {
-                                    if let Err(err) = sync_virtualization(&state.db, agent_id, Some(snapshot)).await {
+                                let mut refreshed = if snapshots.is_empty() {
+                                    snapshot.into_iter().collect::<Vec<_>>()
+                                } else {
+                                    snapshots
+                                };
+                                refreshed.retain(|snapshot| !snapshot.provider.trim().is_empty());
+                                if !refreshed.is_empty() {
+                                    if let Err(err) = sync_virtualization(&state.db, agent_id, &refreshed, false).await {
                                         tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources after Docker operation");
                                     }
                                 }
@@ -2003,28 +2027,125 @@ fn virtualization_info_json(info: &[VirtualizationInfoField]) -> Value {
     )
 }
 
+fn resource_provider_kind(kind: &str) -> &'static str {
+    match kind {
+        "container" => "docker",
+        "lxc" | "vm" => "proxmox",
+        _ => "",
+    }
+}
+
+fn normalized_provider(snapshot: &VirtualizationSnapshot) -> Option<VirtualizationProvider> {
+    let provider = truncate_field(&snapshot.provider, 32);
+    if provider.is_empty() {
+        return None;
+    }
+    let info = snapshot
+        .info
+        .iter()
+        .filter_map(|field| {
+            let label = truncate_field(&field.label, 80);
+            let value = truncate_field(&field.value, 300);
+            if label.trim().is_empty() || value.trim().is_empty() {
+                None
+            } else {
+                Some(VirtualizationInfoField { label, value })
+            }
+        })
+        .take(24)
+        .collect();
+    Some(VirtualizationProvider {
+        provider,
+        provider_version: snapshot
+            .provider_version
+            .as_deref()
+            .map(|version| truncate_field(version, 64)),
+        info,
+    })
+}
+
+fn stored_providers(agent: &agent::Model) -> Vec<VirtualizationProvider> {
+    if let Some(Value::Array(items)) = agent.providers.as_ref() {
+        let parsed: Vec<VirtualizationProvider> = items
+            .iter()
+            .filter_map(|item| serde_json::from_value(item.clone()).ok())
+            .collect();
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+    let Some(kind) = agent.provider_kind.as_deref() else {
+        return Vec::new();
+    };
+    if kind.trim().is_empty() {
+        return Vec::new();
+    }
+    let info = agent
+        .provider_info
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let label = item.get("label")?.as_str()?.to_owned();
+                    let value = item.get("value")?.as_str()?.to_owned();
+                    Some(VirtualizationInfoField { label, value })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    vec![VirtualizationProvider {
+        provider: kind.to_owned(),
+        provider_version: agent.provider_version.clone(),
+        info,
+    }]
+}
+
 async fn sync_virtualization(
     db: &DatabaseConnection,
     agent_id: i64,
-    snapshot: Option<&VirtualizationSnapshot>,
+    snapshots: &[VirtualizationSnapshot],
+    replace_all: bool,
 ) -> Result<(), sea_orm::DbErr> {
-    let Some(snapshot) = snapshot else {
+    if snapshots.is_empty() && !replace_all {
         return Ok(());
-    };
+    }
     let now = Utc::now().fixed_offset();
-    let provider = truncate_field(&snapshot.provider, 32);
+    let existing_agent = agent::Entity::find_by_id(agent_id).one(db).await?;
+    let mut providers = existing_agent
+        .as_ref()
+        .map(stored_providers)
+        .unwrap_or_default();
+    let mut synced_provider_names = std::collections::HashSet::new();
+    if replace_all {
+        providers.clear();
+    }
+    for snapshot in snapshots {
+        let Some(provider) = normalized_provider(snapshot) else {
+            continue;
+        };
+        synced_provider_names.insert(provider.provider.clone());
+        if let Some(existing) = providers
+            .iter_mut()
+            .find(|existing| existing.provider == provider.provider)
+        {
+            *existing = provider;
+        } else {
+            providers.push(provider);
+        }
+    }
+    let primary = providers.first().cloned();
     agent::ActiveModel {
         id: Set(agent_id),
-        provider_kind: Set(if provider.is_empty() {
-            None
-        } else {
-            Some(provider)
-        }),
-        provider_version: Set(snapshot
-            .provider_version
-            .as_deref()
-            .map(|version| truncate_field(version, 64))),
-        provider_info: Set(virtualization_info_json(&snapshot.info)),
+        provider_kind: Set(primary.as_ref().map(|provider| provider.provider.clone())),
+        provider_version: Set(primary
+            .as_ref()
+            .and_then(|provider| provider.provider_version.clone())),
+        provider_info: Set(primary
+            .as_ref()
+            .map(|provider| virtualization_info_json(&provider.info))
+            .unwrap_or_else(|| json!([]))),
+        providers: Set(Some(json!(providers))),
         updated_at: Set(now),
         ..Default::default()
     }
@@ -2043,100 +2164,105 @@ async fn sync_virtualization(
             .collect();
     let mut seen_ids = std::collections::HashSet::new();
 
-    for resource in &snapshot.resources {
-        let resource_id = truncate_field(&resource.id, 200);
-        if resource_id.is_empty() || !seen_ids.insert(resource_id.clone()) {
-            continue;
-        }
-        let reported_name = truncate_field(&resource.name, 200);
-        let kind = truncate_field(&resource.kind, 32);
-        let state = resource.state.as_str().to_owned();
-        let status = resource
-            .status
-            .as_deref()
-            .map(|status| truncate_field(status, 200));
-        let cpu_percent = resource.cpu_percent.map(|value| value as f64);
-        let memory_used_bytes = resource.memory_used_bytes.map(clamp_i64);
-        let memory_total_bytes = resource.memory_total_bytes.map(clamp_i64);
-        let disk_used_bytes = resource.disk_used_bytes.map(clamp_i64);
-        let disk_total_bytes = resource.disk_total_bytes.map(clamp_i64);
-        let uptime_seconds = resource.uptime_seconds.map(clamp_i64);
-        let node = resource
-            .node
-            .as_deref()
-            .map(|node| truncate_field(node, 100));
-        let image = resource
-            .image
-            .as_deref()
-            .map(|image| truncate_field(image, 200));
-        let vmid = resource.vmid.map(|vmid| vmid as i64);
-
-        let stored = if let Some(existing) = existing_by_provider_id.remove(&resource_id) {
-            let mut active: agent_resource::ActiveModel = existing.into();
-            active.agent_id = Set(agent_id);
-            active.resource_id = Set(resource_id.clone());
-            active.name = Set(reported_name);
-            active.kind = Set(kind);
-            active.state = Set(state);
-            active.status = Set(status);
-            active.cpu_percent = Set(cpu_percent);
-            active.memory_used_bytes = Set(memory_used_bytes);
-            active.memory_total_bytes = Set(memory_total_bytes);
-            active.disk_used_bytes = Set(disk_used_bytes);
-            active.disk_total_bytes = Set(disk_total_bytes);
-            active.uptime_seconds = Set(uptime_seconds);
-            active.node = Set(node);
-            active.image = Set(image);
-            active.vmid = Set(vmid);
-            active.updated_at = Set(now);
-            active.update(db).await?
-        } else {
-            agent_resource::ActiveModel {
-                id: Set(next_id()),
-                agent_id: Set(agent_id),
-                resource_id: Set(resource_id.clone()),
-                name: Set(reported_name),
-                display_name: Set(None),
-                kind: Set(kind),
-                state: Set(state),
-                status: Set(status),
-                cpu_percent: Set(cpu_percent),
-                memory_used_bytes: Set(memory_used_bytes),
-                memory_total_bytes: Set(memory_total_bytes),
-                disk_used_bytes: Set(disk_used_bytes),
-                disk_total_bytes: Set(disk_total_bytes),
-                uptime_seconds: Set(uptime_seconds),
-                node: Set(node),
-                image: Set(image),
-                vmid: Set(vmid),
-                updated_at: Set(now),
+    for snapshot in snapshots {
+        for resource in &snapshot.resources {
+            let resource_id = truncate_field(&resource.id, 200);
+            if resource_id.is_empty() || !seen_ids.insert(resource_id.clone()) {
+                continue;
             }
-            .insert(db)
-            .await?
-        };
+            let reported_name = truncate_field(&resource.name, 200);
+            let kind = truncate_field(&resource.kind, 32);
+            let state = resource.state.as_str().to_owned();
+            let status = resource
+                .status
+                .as_deref()
+                .map(|status| truncate_field(status, 200));
+            let cpu_percent = resource.cpu_percent.map(|value| value as f64);
+            let memory_used_bytes = resource.memory_used_bytes.map(clamp_i64);
+            let memory_total_bytes = resource.memory_total_bytes.map(clamp_i64);
+            let disk_used_bytes = resource.disk_used_bytes.map(clamp_i64);
+            let disk_total_bytes = resource.disk_total_bytes.map(clamp_i64);
+            let uptime_seconds = resource.uptime_seconds.map(clamp_i64);
+            let node = resource
+                .node
+                .as_deref()
+                .map(|node| truncate_field(node, 100));
+            let image = resource
+                .image
+                .as_deref()
+                .map(|image| truncate_field(image, 200));
+            let vmid = resource.vmid.map(|vmid| vmid as i64);
 
-        if cpu_percent.is_some()
-            || memory_used_bytes.is_some()
-            || memory_total_bytes.is_some()
-            || disk_used_bytes.is_some()
-            || disk_total_bytes.is_some()
-        {
-            agent_resource_metric::ActiveModel {
-                id: Set(next_id()),
-                resource_id: Set(stored.id),
-                recorded_at: Set(now),
-                cpu_percent: Set(cpu_percent),
-                memory_used_bytes: Set(memory_used_bytes),
-                memory_total_bytes: Set(memory_total_bytes),
-                disk_used_bytes: Set(disk_used_bytes),
-                disk_total_bytes: Set(disk_total_bytes),
+            let stored = if let Some(existing) = existing_by_provider_id.remove(&resource_id) {
+                let mut active: agent_resource::ActiveModel = existing.into();
+                active.agent_id = Set(agent_id);
+                active.resource_id = Set(resource_id.clone());
+                active.name = Set(reported_name);
+                active.kind = Set(kind);
+                active.state = Set(state);
+                active.status = Set(status);
+                active.cpu_percent = Set(cpu_percent);
+                active.memory_used_bytes = Set(memory_used_bytes);
+                active.memory_total_bytes = Set(memory_total_bytes);
+                active.disk_used_bytes = Set(disk_used_bytes);
+                active.disk_total_bytes = Set(disk_total_bytes);
+                active.uptime_seconds = Set(uptime_seconds);
+                active.node = Set(node);
+                active.image = Set(image);
+                active.vmid = Set(vmid);
+                active.updated_at = Set(now);
+                active.update(db).await?
+            } else {
+                agent_resource::ActiveModel {
+                    id: Set(next_id()),
+                    agent_id: Set(agent_id),
+                    resource_id: Set(resource_id.clone()),
+                    name: Set(reported_name),
+                    display_name: Set(None),
+                    kind: Set(kind),
+                    state: Set(state),
+                    status: Set(status),
+                    cpu_percent: Set(cpu_percent),
+                    memory_used_bytes: Set(memory_used_bytes),
+                    memory_total_bytes: Set(memory_total_bytes),
+                    disk_used_bytes: Set(disk_used_bytes),
+                    disk_total_bytes: Set(disk_total_bytes),
+                    uptime_seconds: Set(uptime_seconds),
+                    node: Set(node),
+                    image: Set(image),
+                    vmid: Set(vmid),
+                    updated_at: Set(now),
+                }
+                .insert(db)
+                .await?
+            };
+
+            if cpu_percent.is_some()
+                || memory_used_bytes.is_some()
+                || memory_total_bytes.is_some()
+                || disk_used_bytes.is_some()
+                || disk_total_bytes.is_some()
+            {
+                agent_resource_metric::ActiveModel {
+                    id: Set(next_id()),
+                    resource_id: Set(stored.id),
+                    recorded_at: Set(now),
+                    cpu_percent: Set(cpu_percent),
+                    memory_used_bytes: Set(memory_used_bytes),
+                    memory_total_bytes: Set(memory_total_bytes),
+                    disk_used_bytes: Set(disk_used_bytes),
+                    disk_total_bytes: Set(disk_total_bytes),
+                }
+                .insert(db)
+                .await?;
             }
-            .insert(db)
-            .await?;
         }
     }
 
     for stale in existing_by_provider_id.into_values() {
+        if !replace_all && !synced_provider_names.contains(resource_provider_kind(&stale.kind)) {
+            continue;
+        }
         agent_resource::Entity::delete_by_id(stale.id)
             .exec(db)
             .await?;

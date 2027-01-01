@@ -96,6 +96,7 @@ For Proxmox QEMU VMs the agent creates a temporary Proxmox VNC proxy with
 to that proxy with its one-time VNC password over a DES challenge, performs a
 plain no-auth RFB handshake with the browser, and then relays the framebuffer
 stream. Proxmox LXC containers and Docker containers use the terminal console
+(and Proxmox LXC containers can also use VNC)
 instead.
 
 ### macOS notes

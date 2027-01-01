@@ -427,13 +427,14 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
         loop {
             ticker.tick().await;
             let metrics = collector.collect().await;
-            let virtualization_snapshot = heartbeat_virtualization.collect().await;
+            let virtualization_snapshots = heartbeat_virtualization.collect_all().await;
             let message = AgentToServer::Heartbeat {
                 protocol_version: AGENT_PROTOCOL_VERSION,
                 agent_version: managez_core::BUILD_VERSION.to_owned(),
                 uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
                 metrics,
-                virtualization: virtualization_snapshot,
+                virtualization: virtualization_snapshots.first().cloned(),
+                virtualizations: virtualization_snapshots,
                 host_info: Some(host_info.clone()),
             };
             if heartbeat_tx.send(message).is_err() {
@@ -587,6 +588,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                         action,
                                         success,
                                         message,
+                                        snapshots: snapshot.clone().into_iter().collect(),
                                         snapshot,
                                     });
                                 });
@@ -638,6 +640,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: true,
                                                 message: "container created".to_owned(),
                                                 resource_id: Some(resource_id),
+                                                snapshots: snapshot.clone().into_iter().collect(),
                                                 snapshot,
                                             });
                                         }
@@ -647,6 +650,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: false,
                                                 message: err,
                                                 resource_id: None,
+                                                snapshots: Vec::new(),
                                                 snapshot: None,
                                             });
                                         }
@@ -701,6 +705,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: true,
                                                 message: "container updated".to_owned(),
                                                 resource_id: Some(new_id),
+                                                snapshots: snapshot.clone().into_iter().collect(),
                                                 snapshot,
                                             });
                                         }
@@ -710,6 +715,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: false,
                                                 message: err,
                                                 resource_id: None,
+                                                snapshots: Vec::new(),
                                                 snapshot: None,
                                             });
                                         }
@@ -897,6 +903,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: true,
                                                 message: "container removed".to_owned(),
                                                 resource_id: Some(resource_id),
+                                                snapshots: snapshot.clone().into_iter().collect(),
                                                 snapshot,
                                             });
                                         }
@@ -906,6 +913,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                                 success: false,
                                                 message: err,
                                                 resource_id: None,
+                                                snapshots: Vec::new(),
                                                 snapshot: None,
                                             });
                                         }

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::terminal::TerminalCommand;
@@ -24,8 +25,9 @@ use tokio::sync::{Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct VirtualizationManager {
-    provider: Arc<Mutex<Option<DetectedProvider>>>,
+    providers: Arc<Mutex<Option<Vec<DetectedProvider>>>>,
     resources: Arc<RwLock<HashMap<String, VirtualResource>>>,
+    resource_providers: Arc<RwLock<HashMap<String, String>>>,
     detect_lock: Arc<Mutex<()>>,
 }
 
@@ -42,6 +44,62 @@ enum DetectedProvider {
 }
 
 #[derive(Clone)]
+enum FileTarget {
+    Docker { client: DockerClient, id: String },
+    Lxc { vmid: u32 },
+}
+
+impl FileTarget {
+    async fn list(&self, path: &str) -> Result<Vec<FileEntry>, String> {
+        match self {
+            Self::Docker { client, id } => client.file_list(id, path).await,
+            Self::Lxc { vmid } => lxc_file_list(*vmid, path).await,
+        }
+    }
+
+    async fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Docker { client, id } => client.file_read(id, path).await,
+            Self::Lxc { vmid } => lxc_file_read(*vmid, path).await,
+        }
+    }
+
+    async fn write(&self, path: &str, data: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Docker { client, id } => client.file_write(id, path, data).await,
+            Self::Lxc { vmid } => lxc_file_write(*vmid, path, data).await,
+        }
+    }
+
+    async fn create(&self, path: &str, directory: bool) -> Result<(), String> {
+        match self {
+            Self::Docker { client, id } => {
+                if directory {
+                    client.file_mkdir(id, path).await
+                } else {
+                    client.file_create_file(id, path).await
+                }
+            }
+            Self::Lxc { vmid } => lxc_file_create(*vmid, path, directory).await,
+        }
+    }
+
+    async fn delete(&self, path: &str) -> Result<(), String> {
+        match self {
+            Self::Docker { client, id } => client.file_delete(id, path).await,
+            Self::Lxc { vmid } => lxc_file_delete(*vmid, path).await,
+        }
+    }
+
+    async fn transfer(&self, from: &str, to: &str, copy: bool) -> Result<(), String> {
+        match self {
+            Self::Docker { client, id } => client.file_transfer(id, from, to, copy).await,
+            Self::Lxc { vmid } => lxc_file_transfer(*vmid, from, to, copy).await,
+        }
+    }
+}
+
+#[derive(Clone)]
 struct DockerClient {
     http: reqwest::Client,
     base: String,
@@ -51,86 +109,136 @@ struct DockerClient {
 impl VirtualizationManager {
     pub fn new() -> Self {
         Self {
-            provider: Arc::new(Mutex::new(None)),
+            providers: Arc::new(Mutex::new(None)),
             resources: Arc::new(RwLock::new(HashMap::new())),
+            resource_providers: Arc::new(RwLock::new(HashMap::new())),
             detect_lock: Arc::new(Mutex::new(())),
         }
     }
 
-    async fn ensure_provider(&self) -> Option<DetectedProvider> {
-        if let Some(provider) = self.provider.lock().await.clone() {
-            return Some(provider);
+    async fn ensure_providers(&self) -> Vec<DetectedProvider> {
+        if let Some(providers) = self.providers.lock().await.clone() {
+            return providers;
         }
         let _detect_guard = self.detect_lock.lock().await;
-        if let Some(provider) = self.provider.lock().await.clone() {
-            return Some(provider);
+        if let Some(providers) = self.providers.lock().await.clone() {
+            return providers;
         }
-        let detected = detect_provider().await;
-        if let Some(provider) = &detected {
+        let detected = detect_providers().await;
+        for provider in &detected {
             tracing::info!(provider = %provider_name(provider), "detected virtualization host");
         }
-        *self.provider.lock().await = detected.clone();
+        *self.providers.lock().await = Some(detected.clone());
         detected
     }
 
-    async fn store_snapshot(&self, snapshot: &VirtualizationSnapshot) {
-        let resources = snapshot
-            .resources
-            .iter()
-            .cloned()
-            .map(|resource| (resource.id.clone(), resource))
-            .collect();
-        *self.resources.write().await = resources;
+    async fn docker_client(&self) -> Result<DockerClient, String> {
+        self.ensure_providers()
+            .await
+            .into_iter()
+            .find_map(|provider| match provider {
+                DetectedProvider::Docker(client) => Some(client),
+                DetectedProvider::Proxmox => None,
+            })
+            .ok_or_else(|| "no Docker host detected on this machine".to_owned())
     }
 
-    async fn cached_resource(
+    async fn store_snapshot(&self, snapshot: &VirtualizationSnapshot) {
+        let provider = snapshot.provider.clone();
+        let mut providers_map = self.resource_providers.write().await;
+        let stale_ids: Vec<String> = providers_map
+            .iter()
+            .filter(|(_, kind)| kind.as_str() == provider)
+            .map(|(id, _)| id.clone())
+            .collect();
+        providers_map.retain(|_, kind| kind.as_str() != provider);
+        for resource in &snapshot.resources {
+            providers_map.insert(resource.id.clone(), provider.clone());
+        }
+        drop(providers_map);
+        let mut resources = self.resources.write().await;
+        for id in stale_ids {
+            resources.remove(&id);
+        }
+        for resource in &snapshot.resources {
+            resources.insert(resource.id.clone(), resource.clone());
+        }
+    }
+
+    async fn cached_resource_with_provider(
         &self,
         resource_id: &str,
-        provider: &DetectedProvider,
-    ) -> Result<VirtualResource, String> {
+    ) -> Result<(DetectedProvider, VirtualResource), String> {
         if let Some(resource) = self.resources.read().await.get(resource_id).cloned() {
-            return Ok(resource);
+            let provider_kind = self
+                .resource_providers
+                .read()
+                .await
+                .get(resource_id)
+                .cloned()
+                .unwrap_or_else(|| provider_for_resource_kind(&resource.kind).to_owned());
+            if let Some(provider) = self
+                .ensure_providers()
+                .await
+                .into_iter()
+                .find(|provider| provider_name(provider) == provider_kind)
+            {
+                return Ok((provider, resource));
+            }
         }
-        let snapshot = collect_snapshot(provider).await?;
-        self.store_snapshot(&snapshot).await;
-        self.resources
-            .read()
-            .await
-            .get(resource_id)
-            .cloned()
-            .ok_or_else(|| format!("resource not found: {resource_id}"))
+        let snapshots = collect_all_snapshots(&self.ensure_providers().await).await;
+        for snapshot in &snapshots {
+            self.store_snapshot(snapshot).await;
+        }
+        if let Some(resource) = self.resources.read().await.get(resource_id).cloned() {
+            let provider_kind = self
+                .resource_providers
+                .read()
+                .await
+                .get(resource_id)
+                .cloned()
+                .unwrap_or_else(|| provider_for_resource_kind(&resource.kind).to_owned());
+            if let Some(provider) = self
+                .ensure_providers()
+                .await
+                .into_iter()
+                .find(|provider| provider_name(provider) == provider_kind)
+            {
+                return Ok((provider, resource));
+            }
+        }
+        Err(format!("resource not found: {resource_id}"))
     }
 
-    pub async fn collect(&self) -> Option<VirtualizationSnapshot> {
-        let provider = self.ensure_provider().await?;
-        match collect_snapshot(&provider).await {
-            Ok(snapshot) => {
-                self.store_snapshot(&snapshot).await;
-                tracing::debug!(
-                    provider = %snapshot.provider,
-                    resources = snapshot.resources.len(),
-                    "collected virtualization resources"
-                );
-                Some(snapshot)
-            }
-            Err(err) => {
-                tracing::warn!(error = %err, "failed to collect virtualization resources");
-                Some(VirtualizationSnapshot {
-                    provider: provider_name(&provider).to_owned(),
-                    provider_version: None,
-                    info: Vec::new(),
-                    resources: Vec::new(),
-                })
-            }
+    pub async fn collect_all(&self) -> Vec<VirtualizationSnapshot> {
+        let providers = self.ensure_providers().await;
+        let mut snapshots = Vec::new();
+        for provider in &providers {
+            let snapshot = match collect_snapshot(provider).await {
+                Ok(snapshot) => snapshot,
+                Err(err) => {
+                    tracing::warn!(error = %err, provider = %provider_name(provider), "failed to collect virtualization resources");
+                    VirtualizationSnapshot {
+                        provider: provider_name(provider).to_owned(),
+                        provider_version: None,
+                        info: Vec::new(),
+                        resources: Vec::new(),
+                    }
+                }
+            };
+            self.store_snapshot(&snapshot).await;
+            tracing::debug!(
+                provider = %snapshot.provider,
+                resources = snapshot.resources.len(),
+                "collected virtualization resources"
+            );
+            snapshots.push(snapshot);
         }
+        snapshots
     }
 
     pub async fn shell_command(&self, resource_id: &str) -> Result<TerminalCommand, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let (provider, resource) = self.cached_resource_with_provider(resource_id).await?;
         match provider {
             DetectedProvider::Docker(client) => {
                 if resource.kind != "container" {
@@ -171,28 +279,26 @@ impl VirtualizationManager {
         }
     }
 
-    /// Opens a Proxmox VNC proxy for a QEMU VM and returns its local address
-    /// (with the password the proxy expects).
+    /// Opens a Proxmox VNC proxy for a VM or LXC container and returns its
+    /// local address (with the password the proxy expects).
     pub async fn vnc_endpoint(&self, resource_id: &str) -> Result<VncProxyEndpoint, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let (provider, resource) = self.cached_resource_with_provider(resource_id).await?;
         match provider {
             DetectedProvider::Proxmox => {
-                if resource.kind != "vm" {
-                    return Err("VNC is only available for Proxmox VMs".to_owned());
+                if resource.kind != "vm" && resource.kind != "lxc" {
+                    return Err("VNC is only available for Proxmox VMs and containers".to_owned());
                 }
                 let (resource_type, vmid) = parse_proxmox_resource(&resource)?;
-                if resource_type != "qemu" {
-                    return Err("VNC is only available for Proxmox QEMU VMs".to_owned());
+                if resource_type != "qemu" && resource_type != "lxc" {
+                    return Err(
+                        "VNC is only available for Proxmox QEMU VMs and LXC containers".to_owned(),
+                    );
                 }
                 let node = resource
                     .node
                     .as_deref()
                     .ok_or_else(|| "Proxmox resource is missing its node".to_owned())?;
-                let path = format!("/nodes/{node}/qemu/{vmid}/vncproxy");
+                let path = format!("/nodes/{node}/{resource_type}/{vmid}/vncproxy");
                 let value = run_proxmox_command(&[
                     "create",
                     &path,
@@ -220,37 +326,23 @@ impl VirtualizationManager {
                     password,
                 })
             }
-            DetectedProvider::Docker(_) => Err("VNC is only available for Proxmox VMs".to_owned()),
+            DetectedProvider::Docker(_) => {
+                Err("VNC is only available for Proxmox VMs and containers".to_owned())
+            }
         }
     }
 
     pub async fn list_docker_images(&self) -> Result<Vec<DockerImage>, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        match provider {
-            DetectedProvider::Docker(client) => client.list_images().await,
-            DetectedProvider::Proxmox => {
-                Err("image listing is only available on Docker hosts".to_owned())
-            }
-        }
+        self.docker_client().await?.list_images().await
     }
 
     pub async fn create_docker_container(
         &self,
         config: &DockerContainerConfig,
     ) -> Result<(String, Option<VirtualizationSnapshot>), String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let container_id = match &provider {
-            DetectedProvider::Docker(client) => client.create_container(config, None).await?,
-            DetectedProvider::Proxmox => {
-                return Err("containers can only be created on Docker hosts".to_owned());
-            }
-        };
+        let client = self.docker_client().await?;
+        let provider = DetectedProvider::Docker(client.clone());
+        let container_id = client.create_container(config, None).await?;
         tokio::time::sleep(Duration::from_millis(350)).await;
         match collect_snapshot(&provider).await {
             Ok(snapshot) => {
@@ -268,17 +360,11 @@ impl VirtualizationManager {
         &self,
         resource_id: &str,
     ) -> Result<DockerContainerConfig, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let client = self.docker_client().await?;
+        let (_, resource) = self.cached_resource_with_provider(resource_id).await?;
         if resource.kind != "container" {
             return Err("only Docker containers can be configured".to_owned());
         }
-        let DetectedProvider::Docker(client) = &provider else {
-            return Err("only Docker hosts support containers".to_owned());
-        };
         client.inspect_container_config(resource_id).await
     }
 
@@ -287,17 +373,12 @@ impl VirtualizationManager {
         resource_id: &str,
         config: &DockerContainerConfig,
     ) -> Result<(String, Option<VirtualizationSnapshot>), String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let client = self.docker_client().await?;
+        let provider = DetectedProvider::Docker(client.clone());
+        let (_, resource) = self.cached_resource_with_provider(resource_id).await?;
         if resource.kind != "container" {
             return Err("only Docker containers can be configured".to_owned());
         }
-        let DetectedProvider::Docker(client) = &provider else {
-            return Err("only Docker hosts support containers".to_owned());
-        };
         let container_id = client.create_container(config, Some(resource_id)).await?;
         tokio::time::sleep(Duration::from_millis(350)).await;
         match collect_snapshot(&provider).await {
@@ -318,15 +399,15 @@ impl VirtualizationManager {
         path: &str,
     ) -> Result<Vec<FileEntry>, String> {
         match self.file_target(resource_id).await? {
-            Some((client, id)) => client.file_list(&id, path).await,
+            Some(target) => target.list(path).await,
             None => host_file_list(path),
         }
     }
 
     pub async fn file_read(&self, resource_id: Option<&str>, path: &str) -> Result<String, String> {
         match self.file_target(resource_id).await? {
-            Some((client, id)) => {
-                let bytes = client.file_read(&id, path).await?;
+            Some(target) => {
+                let bytes = target.read(path).await?;
                 Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
             }
             None => {
@@ -359,7 +440,7 @@ impl VirtualizationManager {
             .decode(content)
             .map_err(|err| format!("invalid file content encoding: {err}"))?;
         match self.file_target(resource_id).await? {
-            Some((client, id)) => client.file_write(&id, path, &bytes).await,
+            Some(target) => target.write(path, &bytes).await,
             None => {
                 let path = path.to_owned();
                 tokio::task::spawn_blocking(move || {
@@ -378,13 +459,7 @@ impl VirtualizationManager {
         directory: bool,
     ) -> Result<(), String> {
         match self.file_target(resource_id).await? {
-            Some((client, id)) => {
-                if directory {
-                    client.file_mkdir(&id, path).await
-                } else {
-                    client.file_create_file(&id, path).await
-                }
-            }
+            Some(target) => target.create(path, directory).await,
             None => {
                 let path = path.to_owned();
                 tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -413,7 +488,7 @@ impl VirtualizationManager {
             return Err("refusing to delete the root directory".to_owned());
         }
         match self.file_target(resource_id).await? {
-            Some((client, id)) => client.file_delete(&id, path).await,
+            Some(target) => target.delete(path).await,
             None => {
                 let path = path.to_owned();
                 tokio::task::spawn_blocking(move || -> Result<(), String> {
@@ -442,7 +517,7 @@ impl VirtualizationManager {
             return Err("invalid path".to_owned());
         }
         match self.file_target(resource_id).await? {
-            Some((client, id)) => client.file_transfer(&id, from_path, to_path, copy).await,
+            Some(target) => target.transfer(from_path, to_path, copy).await,
             None => {
                 if copy && Path::new(to_path).starts_with(Path::new(from_path)) {
                     return Err("cannot copy a path into itself".to_owned());
@@ -471,25 +546,22 @@ impl VirtualizationManager {
         }
     }
 
-    async fn file_target(
-        &self,
-        resource_id: Option<&str>,
-    ) -> Result<Option<(DockerClient, String)>, String> {
+    async fn file_target(&self, resource_id: Option<&str>) -> Result<Option<FileTarget>, String> {
         let Some(resource_id) = resource_id.map(str::trim).filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
-        if resource.kind != "container" {
-            return Err("files are only available for Docker containers and the host".to_owned());
+        let (provider, resource) = self.cached_resource_with_provider(resource_id).await?;
+        match (provider, resource.kind.as_str()) {
+            (DetectedProvider::Docker(client), "container") => Ok(Some(FileTarget::Docker {
+                client,
+                id: resource_id.to_owned(),
+            })),
+            (DetectedProvider::Proxmox, "lxc") => {
+                let (_, vmid) = parse_proxmox_resource(&resource)?;
+                Ok(Some(FileTarget::Lxc { vmid }))
+            }
+            _ => Err("files are only available for Docker containers, Proxmox LXC containers, and the host".to_owned()),
         }
-        let DetectedProvider::Docker(client) = &provider else {
-            return Err("container files are only available on Docker hosts".to_owned());
-        };
-        Ok(Some((client.clone(), resource_id.to_owned())))
     }
 
     pub async fn remove_docker_container(
@@ -497,20 +569,12 @@ impl VirtualizationManager {
         resource_id: &str,
         force: bool,
     ) -> Result<Option<VirtualizationSnapshot>, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        if !matches!(&provider, DetectedProvider::Docker(_)) {
-            return Err("containers can only be removed on Docker hosts".to_owned());
-        }
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let client = self.docker_client().await?;
+        let provider = DetectedProvider::Docker(client.clone());
+        let (_, resource) = self.cached_resource_with_provider(resource_id).await?;
         if resource.kind != "container" {
             return Err("only Docker containers can be removed".to_owned());
         }
-        let DetectedProvider::Docker(client) = &provider else {
-            unreachable!();
-        };
         client.remove_container(resource_id, force).await?;
         tokio::time::sleep(Duration::from_millis(600)).await;
         match collect_snapshot(&provider).await {
@@ -526,17 +590,11 @@ impl VirtualizationManager {
     }
 
     pub async fn docker_logs(&self, resource_id: &str, tail: u32) -> Result<String, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let client = self.docker_client().await?;
+        let (_, resource) = self.cached_resource_with_provider(resource_id).await?;
         if resource.kind != "container" {
             return Err("logs are only available for Docker containers".to_owned());
         }
-        let DetectedProvider::Docker(client) = &provider else {
-            return Err("logs are only available on Docker hosts".to_owned());
-        };
         client.logs(resource_id, tail).await
     }
 
@@ -545,11 +603,7 @@ impl VirtualizationManager {
         resource_id: &str,
         action: ResourceAction,
     ) -> Result<Option<VirtualizationSnapshot>, String> {
-        let provider = self
-            .ensure_provider()
-            .await
-            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
-        let resource = self.cached_resource(resource_id, &provider).await?;
+        let (provider, resource) = self.cached_resource_with_provider(resource_id).await?;
         perform_provider_action(&provider, &resource, action).await?;
 
         // Give the provider a brief moment to settle, then report fresh state.
@@ -580,14 +634,33 @@ fn provider_name(provider: &DetectedProvider) -> &'static str {
     }
 }
 
-async fn detect_provider() -> Option<DetectedProvider> {
-    if proxmox_available().await {
-        return Some(DetectedProvider::Proxmox);
-    }
+async fn detect_providers() -> Vec<DetectedProvider> {
+    let mut providers = Vec::new();
     if let Some(client) = DockerClient::connect().await {
-        return Some(DetectedProvider::Docker(client));
+        providers.push(DetectedProvider::Docker(client));
     }
-    None
+    if proxmox_available().await {
+        providers.push(DetectedProvider::Proxmox);
+    }
+    providers
+}
+
+fn provider_for_resource_kind(kind: &str) -> &'static str {
+    match kind {
+        "container" => "docker",
+        "lxc" | "vm" => "proxmox",
+        _ => "",
+    }
+}
+
+async fn collect_all_snapshots(providers: &[DetectedProvider]) -> Vec<VirtualizationSnapshot> {
+    let mut snapshots = Vec::new();
+    for provider in providers {
+        if let Ok(snapshot) = collect_snapshot(provider).await {
+            snapshots.push(snapshot);
+        }
+    }
+    snapshots
 }
 
 async fn proxmox_available() -> bool {
@@ -1926,6 +1999,232 @@ async fn collect_proxmox_info(version_value: Option<&Value>) -> Vec<Virtualizati
         }
     }
     fields
+}
+
+static LXC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn lxc_temp_path(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let counter = LXC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "managez-lxc-{label}-{}-{nanos}-{counter}",
+        std::process::id()
+    ))
+}
+
+async fn run_lxc_script(
+    vmid: u32,
+    script: &str,
+    args: &[&str],
+) -> Result<(bool, Vec<u8>, String), String> {
+    let mut command = Command::new("pct");
+    command
+        .arg("exec")
+        .arg(vmid.to_string())
+        .arg("--")
+        .arg("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("sh")
+        .args(args)
+        .stdin(std::process::Stdio::null());
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+        .await
+        .map_err(|_| "Proxmox LXC command timed out".to_owned())?
+        .map_err(|err| err.to_string())?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Ok((output.status.success(), output.stdout, stderr))
+}
+
+async fn run_pct(args: &[String]) -> Result<(bool, String), String> {
+    let mut command = Command::new("pct");
+    command.args(args).stdin(std::process::Stdio::null());
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+        .await
+        .map_err(|_| "Proxmox LXC command timed out".to_owned())?
+        .map_err(|err| err.to_string())?;
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    Ok((output.status.success(), stderr))
+}
+
+fn lxc_error(stderr: String, fallback: &str) -> String {
+    if stderr.is_empty() {
+        fallback.to_owned()
+    } else {
+        stderr
+    }
+}
+
+async fn lxc_file_list(vmid: u32, path: &str) -> Result<Vec<FileEntry>, String> {
+    let script = r#"cd -- "$1" 2>/dev/null || { echo 'path not found' >&2; exit 1; }
+for f in * .[!.]* ..?*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  if [ -d "$f" ] && [ ! -L "$f" ]; then t=d; else t=f; fi
+  s=0
+  if [ -f "$f" ]; then s=$(wc -c < "$f" 2>/dev/null || echo 0); fi
+  m=$(date -r "$f" +%s 2>/dev/null || echo 0)
+  printf '%s\t%s\t%s\t%s\n' "$t" "$s" "$m" "$f"
+done"#;
+    let (ok, stdout, stderr) = run_lxc_script(vmid, script, &[path]).await?;
+    if !ok {
+        return Err(lxc_error(
+            stderr,
+            &format!("could not list LXC path: {path}"),
+        ));
+    }
+    let output = String::from_utf8_lossy(&stdout);
+    let mut entries = Vec::new();
+    for line in output.lines() {
+        let mut parts = line.splitn(4, '\t');
+        let kind = parts.next().unwrap_or("f");
+        let size = parts
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let modified = parts
+            .next()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| *value > 0);
+        let Some(name) = parts.next() else { continue };
+        if name.is_empty() {
+            continue;
+        }
+        entries.push(FileEntry {
+            name: name.to_owned(),
+            path: join_container_path(path, name),
+            is_dir: kind == "d",
+            size,
+            modified,
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+async fn lxc_file_read(vmid: u32, path: &str) -> Result<Vec<u8>, String> {
+    let script = r#"if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 'file not found' >&2; exit 1; fi
+if [ -d "$1" ]; then echo 'path is a directory' >&2; exit 1; fi
+s=$(wc -c < "$1" 2>/dev/null || echo 0)
+if [ "$s" -gt 4194304 ]; then echo 'file is too large to open in the editor (max 4 MB)' >&2; exit 1; fi"#;
+    let (ok, _, stderr) = run_lxc_script(vmid, script, &[path]).await?;
+    if !ok {
+        return Err(lxc_error(stderr, "could not read LXC file"));
+    }
+    let temp = lxc_temp_path("read");
+    let temp_string = temp.to_string_lossy().into_owned();
+    let result = run_pct(&[
+        "pull".to_owned(),
+        vmid.to_string(),
+        path.to_owned(),
+        temp_string,
+    ])
+    .await;
+    let (ok, stderr) = match result {
+        Ok(value) => value,
+        Err(err) => {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err);
+        }
+    };
+    if !ok {
+        let _ = std::fs::remove_file(&temp);
+        return Err(lxc_error(stderr, "could not read LXC file"));
+    }
+    let data = std::fs::read(&temp).map_err(|err| err.to_string());
+    let _ = std::fs::remove_file(&temp);
+    let data = data?;
+    if data.len() > 4 * 1024 * 1024 {
+        return Err("file is too large to open in the editor (max 4 MB)".to_owned());
+    }
+    Ok(data)
+}
+
+async fn lxc_file_write(vmid: u32, path: &str, data: &[u8]) -> Result<(), String> {
+    if path.trim().is_empty() || path.trim() == "/" {
+        return Err("invalid path".to_owned());
+    }
+    let temp = lxc_temp_path("write");
+    std::fs::write(&temp, data).map_err(|err| err.to_string())?;
+    let temp_string = temp.to_string_lossy().into_owned();
+    let result = run_pct(&[
+        "push".to_owned(),
+        vmid.to_string(),
+        temp_string,
+        path.to_owned(),
+    ])
+    .await;
+    let _ = std::fs::remove_file(&temp);
+    let (ok, stderr) = result?;
+    if !ok {
+        return Err(lxc_error(stderr, "could not write LXC file"));
+    }
+    Ok(())
+}
+
+async fn lxc_file_create(vmid: u32, path: &str, directory: bool) -> Result<(), String> {
+    if directory {
+        let script = r#"if [ -e "$1" ] || [ -L "$1" ]; then echo 'path already exists' >&2; exit 1; fi
+mkdir -p -- "$1""#;
+        let (ok, _, stderr) = run_lxc_script(vmid, script, &[path]).await?;
+        if !ok {
+            return Err(lxc_error(stderr, "could not create directory"));
+        }
+        return Ok(());
+    }
+    let script =
+        r#"if [ -e "$1" ] || [ -L "$1" ]; then echo 'path already exists' >&2; exit 1; fi"#;
+    let (ok, _, stderr) = run_lxc_script(vmid, script, &[path]).await?;
+    if !ok {
+        return Err(lxc_error(stderr, "path already exists"));
+    }
+    lxc_file_write(vmid, path, b"").await
+}
+
+async fn lxc_file_delete(vmid: u32, path: &str) -> Result<(), String> {
+    if path.trim().is_empty() || path.trim() == "/" {
+        return Err("refusing to delete the root directory".to_owned());
+    }
+    let script = r#"if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 'path does not exist' >&2; exit 1; fi
+rm -rf -- "$1""#;
+    let (ok, _, stderr) = run_lxc_script(vmid, script, &[path]).await?;
+    if !ok {
+        return Err(lxc_error(stderr, "could not delete path"));
+    }
+    Ok(())
+}
+
+async fn lxc_file_transfer(
+    vmid: u32,
+    from_path: &str,
+    to_path: &str,
+    copy: bool,
+) -> Result<(), String> {
+    if copy {
+        let from = join_container_path("/", from_path.trim_start_matches('/'));
+        let to = join_container_path("/", to_path.trim_start_matches('/'));
+        if to.starts_with(&format!("{from}/")) {
+            return Err("cannot copy a path into itself".to_owned());
+        }
+    }
+    let script = if copy {
+        r#"if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 'source does not exist' >&2; exit 1; fi
+cp -a -- "$1" "$2""#
+    } else {
+        r#"if [ ! -e "$1" ] && [ ! -L "$1" ]; then echo 'source does not exist' >&2; exit 1; fi
+mv -- "$1" "$2""#
+    };
+    let (ok, _, stderr) = run_lxc_script(vmid, script, &[from_path, to_path]).await?;
+    if !ok {
+        return Err(lxc_error(stderr, "could not transfer path"));
+    }
+    Ok(())
 }
 
 async fn run_proxmox_command(args: &[&str]) -> Result<Value, String> {

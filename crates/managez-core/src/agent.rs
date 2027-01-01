@@ -152,6 +152,26 @@ pub struct VirtualizationSnapshot {
     pub resources: Vec<VirtualResource>,
 }
 
+/// Metadata for a virtualization provider detected on a machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VirtualizationProvider {
+    pub provider: String,
+    #[serde(default)]
+    pub provider_version: Option<String>,
+    #[serde(default)]
+    pub info: Vec<VirtualizationInfoField>,
+}
+
+impl From<&VirtualizationSnapshot> for VirtualizationProvider {
+    fn from(snapshot: &VirtualizationSnapshot) -> Self {
+        Self {
+            provider: snapshot.provider.clone(),
+            provider_version: snapshot.provider_version.clone(),
+            info: snapshot.info.clone(),
+        }
+    }
+}
+
 /// A physical storage device or mounted volume reported by the agent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StorageDevice {
@@ -215,9 +235,12 @@ pub enum AgentToServer {
         agent_version: String,
         uptime_seconds: u64,
         metrics: AgentMetrics,
-        /// Snapshot of the local virtualization provider (Docker/Proxmox VE), if any.
+        /// Legacy single snapshot of the local virtualization provider, if any.
         #[serde(default)]
         virtualization: Option<VirtualizationSnapshot>,
+        /// Snapshots of all detected virtualization providers (Docker/Proxmox VE).
+        #[serde(default)]
+        virtualizations: Vec<VirtualizationSnapshot>,
         /// Static machine/OS/hardware information, if known.
         #[serde(default)]
         host_info: Option<HostInfo>,
@@ -249,6 +272,9 @@ pub enum AgentToServer {
         message: String,
         #[serde(default)]
         snapshot: Option<VirtualizationSnapshot>,
+        /// All refreshed provider snapshots when available.
+        #[serde(default)]
+        snapshots: Vec<VirtualizationSnapshot>,
     },
     /// Images available on a Docker host.
     DockerImages {
@@ -267,6 +293,9 @@ pub enum AgentToServer {
         resource_id: Option<String>,
         #[serde(default)]
         snapshot: Option<VirtualizationSnapshot>,
+        /// All refreshed provider snapshots when available.
+        #[serde(default)]
+        snapshots: Vec<VirtualizationSnapshot>,
     },
     /// Log output read from a Docker container.
     DockerLogs {
@@ -500,6 +529,15 @@ mod tests {
                     vmid: None,
                 }],
             }),
+            virtualizations: vec![VirtualizationSnapshot {
+                provider: "docker".to_owned(),
+                provider_version: Some("27.0.0".to_owned()),
+                info: vec![VirtualizationInfoField {
+                    label: "Endpoint".to_owned(),
+                    value: "unix:///var/run/docker.sock".to_owned(),
+                }],
+                resources: vec![],
+            }],
             host_info: Some(HostInfo {
                 os_name: Some("Linux".to_owned()),
                 os_version: Some("24.04".to_owned()),
