@@ -39,7 +39,7 @@
 		) {
 			return routeProjectId;
 		}
-		if (path === '/settings' || path === '/projects/new') {
+		if (path === '/projects/new') {
 			return session.me.projects[0]?.project_id || '';
 		}
 		return '';
@@ -52,8 +52,7 @@
 		void loadMe();
 		const interval = setInterval(() => {
 			if (!session.me || document.hidden) return;
-			const target =
-				routeProjectId || (path === '/settings' ? activeProjectId : '');
+			const target = routeProjectId;
 			if (
 				target &&
 				session.me.projects.some((project) => project.project_id === target)
@@ -86,8 +85,7 @@
 
 	$effect(() => {
 		if (!session.me) return;
-		const target =
-			routeProjectId || (path === '/settings' ? activeProjectId : '');
+		const target = routeProjectId;
 		if (!target) return;
 		if (!session.me.projects.some((project) => project.project_id === target)) return;
 		void loadAgents(target);

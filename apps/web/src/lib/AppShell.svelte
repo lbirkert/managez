@@ -3,6 +3,8 @@
 	import { ArrowLeft, Server, ShieldCheck } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
+	import Popup from '#lib/Popup.svelte';
+	import UserSettings from '#lib/UserSettings.svelte';
 	import { hasPermission, type Agent, type Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
@@ -25,6 +27,7 @@
 
 	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	let resizingSidebar = $state(false);
+	let settingsOpen = $state(false);
 	let resizeStartX = 0;
 	let resizeStartWidth = SIDEBAR_DEFAULT_WIDTH;
 
@@ -207,10 +210,12 @@
 		{/if}
 
 		<div class="sidebar-footer">
-			<a
-				class={`sidebar-account${path === '/settings' ? ' active' : ''}`}
-				href="/settings"
+			<button
+				type="button"
+				class={`sidebar-account${settingsOpen ? ' active' : ''}`}
+				aria-haspopup="dialog"
 				title="Open user settings"
+				onclick={() => (settingsOpen = true)}
 			>
 				<Avatar
 					name={me.user.display_name || me.user.email}
@@ -220,7 +225,7 @@
 				<span class="sidebar-account-text">
 					<span class="sidebar-user">{me.user.display_name}</span>
 				</span>
-			</a>
+			</button>
 		</div>
 	</aside>
 
@@ -238,3 +243,15 @@
 		{@render children()}
 	</main>
 </div>
+
+{#if settingsOpen}
+	<Popup
+		open={settingsOpen}
+		title="User settings"
+		size="lg"
+		class="settings-popup"
+		onclose={() => (settingsOpen = false)}
+	>
+		<UserSettings />
+	</Popup>
+{/if}

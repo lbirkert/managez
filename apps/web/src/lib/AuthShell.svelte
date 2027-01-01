@@ -11,7 +11,6 @@
 			<Logo size={38} />
 			<div>
 				<h1>managez</h1>
-				<p class="auth-brand-sub">Host management</p>
 			</div>
 		</div>
 		{@render children()}

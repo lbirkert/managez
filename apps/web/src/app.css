@@ -40,15 +40,6 @@
 	font-size: 1.22rem;
 }
 
-.auth-brand-sub {
-	margin-top: 0.22rem;
-	color: var(--text-muted);
-	font-family: var(--font-mono);
-	font-size: 0.64rem;
-	letter-spacing: 0.1em;
-	text-transform: uppercase;
-}
-
 .app-body {
 	display: grid;
 	grid-template-columns: var(--sidebar-width, 248px) 6px minmax(0, 1fr);
@@ -1467,6 +1458,17 @@ body.resizing-sidebar {
 
 .modal.popup.popup-lg {
 	width: min(760px, 94vw);
+}
+
+.modal.popup.settings-popup {
+	width: min(900px, 95vw);
+	max-height: min(88vh, 820px);
+}
+
+.settings-actions {
+	display: flex;
+	justify-content: flex-end;
+	margin-bottom: 0.75rem;
 }
 
 .popup-close {

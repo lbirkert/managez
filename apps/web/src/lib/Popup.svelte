@@ -7,11 +7,13 @@
 		title: string;
 		onclose: () => void;
 		size?: 'sm' | 'md' | 'lg';
+		class?: string;
 		children: Snippet;
 		footer?: Snippet;
 	};
 
-	let { open, title, onclose, size = 'md', children, footer }: Props = $props();
+	let { open, title, onclose, size = 'md', class: className = '', children, footer }: Props =
+		$props();
 
 	function handleKeydown(event: KeyboardEvent) {
 		if (open && event.key === 'Escape') {
@@ -32,7 +34,7 @@
 		}}
 	>
 		<div
-			class={`modal popup popup-${size}`}
+			class={`modal popup popup-${size} ${className}`}
 			role="dialog"
 			aria-modal="true"
 			aria-label={title}

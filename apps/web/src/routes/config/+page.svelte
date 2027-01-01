@@ -309,7 +309,6 @@
 				<Logo size={38} />
 				<div>
 					<h1>managez</h1>
-					<p class="auth-brand-sub">Server configuration</p>
 				</div>
 			</div>
 			<form onsubmit={submitOtp}>
@@ -338,7 +337,6 @@
 				<Logo size={30} />
 				<div>
 					<h1>Server configuration</h1>
-					<p class="muted small">Access expires 5 minutes after your last request.</p>
 				</div>
 			</div>
 			<button class="secondary" type="button" onclick={endSession}>End access</button>
