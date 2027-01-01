@@ -10,6 +10,8 @@ mod vnc;
 mod vnc_provision;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -239,6 +241,49 @@ async fn run_transient(
     run_agent_config(&config, update::RunOrigin::Transient).await
 }
 
+/// Downloads/builds the requested agent in the background while the current
+/// process keeps its WebSocket and heartbeats alive. On success `reexec`
+/// replaces this process; on failure the existing agent simply keeps running.
+fn start_agent_update(
+    config: &AgentConfig,
+    origin: &update::RunOrigin,
+    event_tx: &tokio::sync::mpsc::UnboundedSender<AgentToServer>,
+    update_in_progress: &Arc<AtomicBool>,
+    version: String,
+) {
+    if version.is_empty() || version == mangez_core::BUILD_VERSION {
+        return;
+    }
+    if update_in_progress.swap(true, Ordering::SeqCst) {
+        tracing::info!(target_version = %version, "agent update is already in progress");
+        return;
+    }
+    let _ = event_tx.send(AgentToServer::UpdateStatus {
+        target_version: version.clone(),
+        state: "updating".to_owned(),
+        message: Some("Downloading and preparing the new agent build".to_owned()),
+    });
+    let config = config.clone();
+    let origin = origin.clone();
+    let event_tx = event_tx.clone();
+    let update_in_progress = update_in_progress.clone();
+    tokio::spawn(async move {
+        tracing::info!(target_version = %version, "starting background agent update");
+        if let Err(err) = update::update_and_reexec(&config, &origin, &version).await {
+            tracing::warn!(
+                error = %err,
+                "automatic agent update failed; continuing with current version"
+            );
+            let _ = event_tx.send(AgentToServer::UpdateStatus {
+                target_version: version,
+                state: "failed".to_owned(),
+                message: Some(err.to_string()),
+            });
+        }
+        update_in_progress.store(false, Ordering::SeqCst);
+    });
+}
+
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -355,6 +400,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
 
     let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<AgentToServer>();
     let virtualization = VirtualizationManager::new();
+    let update_in_progress = Arc::new(AtomicBool::new(false));
     let heartbeat_tx = event_tx.clone();
     let heartbeat_virtualization = virtualization.clone();
     let heartbeat_task = tokio::spawn(async move {
@@ -366,6 +412,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
             let virtualization_snapshot = heartbeat_virtualization.collect().await;
             let message = AgentToServer::Heartbeat {
                 protocol_version: AGENT_PROTOCOL_VERSION,
+                agent_version: mangez_core::BUILD_VERSION.to_owned(),
                 uptime_seconds: sysinfo::System::uptime().unwrap_or(0),
                 metrics,
                 virtualization: virtualization_snapshot,
@@ -411,23 +458,13 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                         own_version,
                                         "server version differs; updating agent automatically"
                                     );
-                                    if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
-                                        return Err(anyhow::Error::new(RestartForUpdate(format!(
-                                            "agent version {own_version} does not match server version {server_version}; restarting via launcher"
-                                        ))));
-                                    }
-                                    if let Err(err) = update::update_and_reexec(
+                                    start_agent_update(
                                         config,
                                         origin,
-                                        &server_version,
-                                    )
-                                    .await
-                                    {
-                                        tracing::warn!(
-                                            error = %err,
-                                            "automatic agent update failed; continuing with current version"
-                                        );
-                                    }
+                                        &event_tx,
+                                        &update_in_progress,
+                                        server_version,
+                                    );
                                 }
                                 tracing::debug!(
                                     protocol_version,
@@ -586,6 +623,34 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                     }
                                 });
                             }
+                            Ok(ServerToAgent::DockerGetLogs {
+                                request_id,
+                                resource_id,
+                                tail,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization.docker_logs(&resource_id, tail.max(1)).await {
+                                        Ok(logs) => {
+                                            let _ = event_tx.send(AgentToServer::DockerLogs {
+                                                request_id,
+                                                success: true,
+                                                message: String::new(),
+                                                logs,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::DockerLogs {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                logs: String::new(),
+                                            });
+                                        }
+                                    }
+                                });
+                            }
                             Ok(ServerToAgent::DockerRemoveContainer {
                                 request_id,
                                 resource_id,
@@ -627,20 +692,13 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                 );
                                 if version == mangez_core::BUILD_VERSION {
                                     tracing::info!("agent is already on the requested version; ignoring update");
-                                } else if std::env::var(update::ENV_LAUNCHER).as_deref() == Ok("1") {
-                                    return Err(anyhow::Error::new(RestartForUpdate(format!(
-                                        "server requested agent update to {version}"
-                                    ))));
-                                } else if let Err(err) = update::update_and_reexec(
-                                    config,
-                                    origin,
-                                    &version,
-                                )
-                                .await
-                                {
-                                    tracing::warn!(
-                                        error = %err,
-                                        "automatic agent update failed; continuing with current version"
+                                } else {
+                                    start_agent_update(
+                                        config,
+                                        origin,
+                                        &event_tx,
+                                        &update_in_progress,
+                                        version,
                                     );
                                 }
                             }

@@ -12,6 +12,7 @@ pub struct Model {
     pub os: String,
     pub arch: String,
     pub agent_version: Option<String>,
+    pub updating_version: Option<String>,
     #[serde(skip_serializing)]
     pub token_hash: String,
     #[serde(skip_serializing)]

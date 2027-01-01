@@ -82,19 +82,19 @@
 	);
 	const machineStats = $derived.by(() => {
 		let online = 0;
-		let cpuCount = 0;
 		let cpuSum = 0;
+		let cpuCores = 0;
 		let memoryUsed = 0;
 		let memoryTotal = 0;
 		let diskUsed = 0;
 		let diskTotal = 0;
 		for (const row of machineRows) {
-			if (!row.online) continue;
-			online += 1;
-			if (row.cpu != null) {
-				cpuSum += row.cpu;
-				cpuCount += 1;
-			}
+			if (row.online) online += 1;
+			// Child resources live inside their host machine, so summing their
+			// usage together with the host would double-count memory and disk.
+			if (!row.online || !row.isAgent) continue;
+			cpuSum += row.cpu ?? 0;
+			cpuCores += row.agent.host_info?.cpu_logical_cores ?? 0;
 			memoryUsed += row.memoryUsed ?? 0;
 			memoryTotal += row.memoryTotal ?? 0;
 			diskUsed += row.diskUsed ?? 0;
@@ -103,7 +103,8 @@
 		return {
 			online,
 			total: machineRows.length,
-			avgCpu: cpuCount > 0 ? cpuSum / cpuCount : null,
+			cpuSum,
+			cpuCores,
 			memoryUsed,
 			memoryTotal,
 			diskUsed,
@@ -182,8 +183,12 @@
 			<strong>{machineStats.online} / {machineStats.total}</strong>
 		</div>
 		<div class="stat-card">
-			<span class="stat-label">Average CPU</span>
-			<strong>{machineStats.avgCpu != null ? `${machineStats.avgCpu.toFixed(1)}%` : '—'}</strong>
+			<span class="stat-label">CPU (cores online)</span>
+			<strong>
+				{machineStats.cpuCores > 0
+					? `${machineStats.cpuSum.toFixed(1)}% / ${machineStats.cpuCores} Cores`
+					: '—'}
+			</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Memory (online)</span>
@@ -232,7 +237,9 @@
 								{#if row.isAgent && row.agent.transient}
 									<span class="badge">transient</span>
 								{/if}
-								{#if row.isAgent && row.agent.update_available}
+								{#if row.isAgent && row.agent.updating_version}
+									<span class="badge badge-update">updating…</span>
+								{:else if row.isAgent && row.agent.update_available}
 									<span class="badge badge-update">update available</span>
 								{/if}
 								{#if row.isAgent && row.agent.provider_kind}
@@ -282,7 +289,9 @@
 								<span>{row.cpu != null ? `${row.cpu.toFixed(1)}%` : '—'}</span>
 							</div>
 							<div class="bar">
-								<span style={`width: ${usagePercent(row.cpu, 100)}%`}></span>
+								<span
+									style={`width: ${usagePercent(row.cpu, Math.max(100, (row.agent.host_info?.cpu_logical_cores ?? 1) * 100))}%`}
+								></span>
 							</div>
 						</div>
 						<div class="metric">

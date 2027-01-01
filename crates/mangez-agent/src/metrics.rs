@@ -103,8 +103,17 @@ impl MetricsCollector {
             disk_available_bytes = disk_available_bytes.saturating_add(disk.available_space());
         }
 
+        // Report aggregate utilization across all logical cores: a fully busy
+        // 4-core machine reports 400%, so the dashboard can display
+        // `250% / 4 Cores`. Resource-level CPU values use the same convention.
+        let cpu_percent = self
+            .system
+            .cpus()
+            .iter()
+            .map(|cpu| cpu.usage() as f64)
+            .sum::<f64>() as f32;
         AgentMetrics {
-            cpu_percent: self.system.global_cpu_usage(),
+            cpu_percent,
             memory_used_bytes,
             memory_total_bytes,
             disk_used_bytes: disk_total_bytes.saturating_sub(disk_available_bytes),

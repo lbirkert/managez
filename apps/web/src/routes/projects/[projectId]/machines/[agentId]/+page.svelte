@@ -71,6 +71,13 @@
 	const currentUptime = $derived(
 		resource ? (resource.uptime_seconds ?? null) : (agent?.uptime_seconds ?? null)
 	);
+	const cpuCores = $derived(agent?.host_info?.cpu_logical_cores ?? null);
+	const cpuSummary = $derived.by(() => {
+		if (currentCpu == null) return '—';
+		if (cpuCores && cpuCores > 0) return `${currentCpu.toFixed(1)}% / ${cpuCores} Cores`;
+		return `${currentCpu.toFixed(1)}%`;
+	});
+	const cpuChartMax = $derived(cpuCores && cpuCores > 0 ? cpuCores * 100 : 100);
 	const resourceSupportsTerminal = $derived(
 		Boolean(
 			resource &&
@@ -147,30 +154,69 @@
 	let keyBusy = $state(false);
 	let keyError = $state('');
 
-	type DockerImage = { id: string; tags: string[]; size_bytes: number };
+	type DockerApp = {
+		name: string;
+		image: string;
+		category: string;
+		description: string;
+	};
+	const dockerAppCatalog: DockerApp[] = [
+		{ name: 'Nginx', image: 'nginx:latest', category: 'Web', description: 'Web server and reverse proxy' },
+		{ name: 'Caddy', image: 'caddy:latest', category: 'Web', description: 'Web server with automatic HTTPS' },
+		{ name: 'WordPress', image: 'wordpress:latest', category: 'Web', description: 'Blog and content management' },
+		{ name: 'Nextcloud', image: 'nextcloud:latest', category: 'Web', description: 'Self-hosted files and collaboration' },
+		{ name: 'Gitea', image: 'gitea/gitea:latest', category: 'Web', description: 'Lightweight Git hosting' },
+		{ name: 'PostgreSQL', image: 'postgres:16', category: 'Databases', description: 'Relational database' },
+		{ name: 'MySQL', image: 'mysql:8', category: 'Databases', description: 'Relational database' },
+		{ name: 'MariaDB', image: 'mariadb:11', category: 'Databases', description: 'MySQL-compatible database' },
+		{ name: 'MongoDB', image: 'mongo:7', category: 'Databases', description: 'Document database' },
+		{ name: 'Redis', image: 'redis:7', category: 'Databases', description: 'In-memory key-value store' },
+		{ name: 'Adminer', image: 'adminer:latest', category: 'Databases', description: 'Database management UI' },
+		{ name: 'Grafana', image: 'grafana/grafana:latest', category: 'Monitoring', description: 'Dashboards and observability' },
+		{ name: 'Prometheus', image: 'prom/prometheus:latest', category: 'Monitoring', description: 'Metrics collection and alerting' },
+		{ name: 'Uptime Kuma', image: 'louislam/uptime-kuma:1', category: 'Monitoring', description: 'Uptime and status monitoring' },
+		{ name: 'Jellyfin', image: 'jellyfin/jellyfin:latest', category: 'Media', description: 'Open-source media server' },
+		{ name: 'Minecraft Server', image: 'itzg/minecraft-server:latest', category: 'Game servers', description: 'Java Edition game server' },
+		{ name: 'Node-RED', image: 'nodered/node-red:latest', category: 'Automation', description: 'Flow-based automation' },
+		{ name: 'Home Assistant', image: 'ghcr.io/home-assistant/home-assistant:stable', category: 'Automation', description: 'Smart home automation' },
+		{ name: 'code-server', image: 'codercom/code-server:latest', category: 'Development', description: 'VS Code in the browser' },
+		{ name: 'Portainer', image: 'portainer/portainer-ce:latest', category: 'Infrastructure', description: 'Docker management UI' },
+		{ name: 'Traefik', image: 'traefik:v3', category: 'Infrastructure', description: 'Application proxy and load balancer' }
+	];
 	let runContainerOpen = $state(false);
-	let dockerImages = $state<DockerImage[]>([]);
-	let dockerImagesLoading = $state(false);
-	let dockerImagesError = $state('');
 	let imageQuery = $state('');
-	let selectedImageId = $state('');
+	let selectedAppId = $state('');
 	let imageRef = $state('');
 	let containerName = $state('');
 	let createContainerBusy = $state(false);
 	let createContainerError = $state('');
 	let removeContainerBusy = $state(false);
+	let containerLogs = $state('');
+	let logsLoading = $state(false);
+	let logsError = $state('');
+	let logsKey = '';
 
-	const filteredDockerImages = $derived.by(() => {
+	const filteredDockerApps = $derived.by(() => {
 		const query = imageQuery.trim().toLowerCase();
-		if (!query) return dockerImages;
-		return dockerImages.filter((image) =>
-			[image.id, ...image.tags].some((value) => value.toLowerCase().includes(query))
+		if (!query) return dockerAppCatalog;
+		return dockerAppCatalog.filter((app) =>
+			[app.name, app.image, app.category, app.description].some((value) =>
+				value.toLowerCase().includes(query)
+			)
 		);
 	});
-
-	function imagePrimaryName(image: DockerImage) {
-		return image.tags[0] ?? image.id.slice(0, 19);
-	}
+	const dockerAppGroups = $derived.by(() => {
+		const groups: { category: string; apps: DockerApp[] }[] = [];
+		for (const app of filteredDockerApps) {
+			let group = groups.find((entry) => entry.category === app.category);
+			if (!group) {
+				group = { category: app.category, apps: [] };
+				groups.push(group);
+			}
+			group.apps.push(app);
+		}
+		return groups;
+	});
 
 	const installTargets = $derived(installData?.install_commands ?? []);
 	const activeInstallTarget = $derived(
@@ -294,7 +340,7 @@
 				...(resource.image ? [{ label: 'Image', value: resource.image }] : []),
 				...(resource.node ? [{ label: 'Node', value: resource.node }] : []),
 				...(resource.vmid != null ? [{ label: 'VMID', value: String(resource.vmid) }] : []),
-				{ label: 'CPU', value: currentCpu != null ? `${currentCpu.toFixed(1)}%` : '—' },
+				{ label: 'CPU', value: cpuSummary },
 				{
 					label: 'Memory',
 					value:
@@ -489,38 +535,63 @@
 		}
 	}
 
-	async function openRunContainer() {
+	function openRunContainer() {
 		if (!agent || agent.provider_kind !== 'docker') return;
 		runContainerOpen = true;
-		dockerImagesLoading = true;
-		dockerImagesError = '';
-		dockerImages = [];
 		imageQuery = '';
-		selectedImageId = '';
+		selectedAppId = '';
 		imageRef = '';
 		containerName = '';
 		createContainerError = '';
+	}
+
+	function selectDockerApp(app: DockerApp) {
+		selectedAppId = app.image;
+		imageRef = app.image;
+	}
+
+	async function loadContainerLogs() {
+		if (!agent || !resource || agent.provider_kind !== 'docker' || resource.kind !== 'container') return;
+		const requestedKey = `${projectId}/${agent.id}/${resource.resource_id}`;
+		logsLoading = true;
+		logsError = '';
 		try {
 			const res = await api(
-				`/api/projects/${projectId}/agents/${agent.id}/docker/images`
+				`/api/projects/${projectId}/agents/${agent.id}/resources/${encodeURIComponent(resource.resource_id)}/logs?tail=200`
 			);
+			if (requestedKey !== logsKey) return;
 			if (!res.ok) {
-				dockerImagesError = await responseError(res, 'Could not list Docker images');
+				logsError = await responseError(res, 'Could not load container logs');
 				return;
 			}
-			const payload = (await res.json()) as { images: DockerImage[] };
-			dockerImages = payload.images;
+			const payload = (await res.json()) as { logs?: string };
+			if (requestedKey !== logsKey) return;
+			containerLogs = payload.logs ?? '';
 		} catch {
-			dockerImagesError = 'API unreachable';
+			if (requestedKey === logsKey) logsError = 'API unreachable';
 		} finally {
-			dockerImagesLoading = false;
+			if (requestedKey === logsKey) logsLoading = false;
 		}
 	}
 
-	function selectDockerImage(image: DockerImage) {
-		selectedImageId = image.id;
-		imageRef = imagePrimaryName(image);
-	}
+	$effect(() => {
+		const key =
+			agent && resource && agent.provider_kind === 'docker' && resource.kind === 'container'
+				? `${projectId}/${agent.id}/${resource.resource_id}`
+				: '';
+		if (!key) {
+			logsKey = '';
+			containerLogs = '';
+			logsError = '';
+			return;
+		}
+		if (logsKey !== key) {
+			logsKey = key;
+			containerLogs = '';
+			logsError = '';
+			void loadContainerLogs();
+		}
+	});
 
 	async function createContainer(event: SubmitEvent) {
 		event.preventDefault();
@@ -648,7 +719,7 @@
 	}
 
 	async function updateAgent() {
-		if (!agent || !agent.online || agent.transient) return;
+		if (!agent || !agent.online || agent.transient || agent.updating_version) return;
 		const confirmed = await confirmAction({
 			title: 'Update agent',
 			message: `Update agent on "${agent.name}"? The agent will restart and fetch the version matching the server.`,
@@ -666,7 +737,9 @@
 				actionError = await responseError(res, 'Could not update agent');
 				return;
 			}
-			actionMessage = 'Update requested. The agent is restarting.';
+			actionMessage =
+				'Update started. The machine stays online while the new agent version is prepared.';
+			await loadAgents(projectId, true);
 		} catch {
 			actionError = 'API unreachable';
 		} finally {
@@ -831,7 +904,9 @@
 			{#if resource}
 				<span class="badge">{resource.kind}</span>
 			{/if}
-			{#if agent.update_available && !isResource}
+			{#if agent.updating_version && !isResource}
+				<span class="badge badge-update">updating…</span>
+			{:else if agent.update_available && !isResource}
 				<span class="badge badge-update">update available</span>
 			{/if}
 			{#if agent.provider_kind}
@@ -917,15 +992,24 @@
 			{#if canManageAgents && !agent.transient}
 				<button
 					class="secondary"
-					disabled={!agent.online || activeAction != null || updateBusy}
-					title={agent.online
-						? agent.update_available
-							? 'Fetch the server-matching agent version'
-							: 'Re-fetch and restart agent'
-						: 'Agent is offline'}
+					disabled={!agent.online ||
+						activeAction != null ||
+						updateBusy ||
+						Boolean(agent.updating_version)}
+					title={!agent.online
+						? 'Agent is offline'
+						: agent.updating_version
+							? 'Agent update is already in progress'
+							: agent.update_available
+								? 'Fetch the server-matching agent version'
+								: 'Re-fetch and restart agent'}
 					onclick={updateAgent}
 				>
-					{updateBusy ? 'Requesting…' : 'Update agent'}
+					{agent.updating_version
+						? 'Updating…'
+						: updateBusy
+							? 'Requesting…'
+							: 'Update agent'}
 				</button>
 			{/if}
 			{#if canManageAgents}
@@ -939,7 +1023,7 @@
 	<div class="overview-grid" aria-label="Current machine metrics">
 		<div class="stat-card">
 			<span class="stat-label">CPU</span>
-			<strong>{currentCpu != null ? `${currentCpu.toFixed(1)}%` : '—'}</strong>
+			<strong>{cpuSummary}</strong>
 		</div>
 		<div class="stat-card">
 			<span class="stat-label">Memory</span>
@@ -983,8 +1067,9 @@
 			subtitle="Last 60 minutes"
 			samples={cpuSeries}
 			unit="%"
-			max={100}
+			max={cpuChartMax}
 			tone="cpu"
+			detail={cpuCores && cpuCores > 0 ? `${cpuCores} Cores` : ''}
 		/>
 		<MetricChart
 			title="Memory usage"
@@ -1055,6 +1140,31 @@
 			{/each}
 		</dl>
 	</div>
+
+	{#if isResource && resource && agent.provider_kind === 'docker' && resource.kind === 'container'}
+		<div class="card container-logs-card">
+			<div class="card-head">
+				<h3>Container logs</h3>
+				<button
+					type="button"
+					class="secondary small-btn"
+					disabled={logsLoading}
+					onclick={() => loadContainerLogs()}
+				>
+					{logsLoading ? 'Refreshing…' : 'Refresh'}
+				</button>
+			</div>
+			{#if logsError}
+				<p class="error small">{logsError}</p>
+			{:else if logsLoading && !containerLogs}
+				<p class="muted small">Loading container logs…</p>
+			{:else if !containerLogs}
+				<p class="muted small">No log output.</p>
+			{:else}
+				<pre class="container-logs">{containerLogs}</pre>
+			{/if}
+		</div>
+	{/if}
 
 	{#if !isResource && agent.provider_kind}
 		<div class="card virtualization-card">
@@ -1178,11 +1288,42 @@
 						type="text"
 						required
 						maxlength="300"
-						placeholder="e.g. nginx:latest"
+						placeholder="Choose an application below or enter a custom image"
 						bind:value={imageRef}
-						oninput={() => (selectedImageId = '')}
+						oninput={() => (selectedAppId = '')}
 					/>
 				</label>
+				<div class="docker-image-picker">
+					<div class="install-head">
+						<span class="target-picker-label">Application catalog</span>
+						<input
+							class="docker-image-search"
+							type="search"
+							placeholder="Search applications"
+							bind:value={imageQuery}
+						/>
+					</div>
+					{#if dockerAppGroups.length === 0}
+						<p class="muted small">No applications match this search.</p>
+					{:else}
+						<div class="docker-image-list">
+							{#each dockerAppGroups as group (group.category)}
+								<div class="docker-app-category">{group.category}</div>
+								{#each group.apps as app (app.image)}
+									<button
+										type="button"
+										aria-pressed={selectedAppId === app.image}
+										class={`docker-image-option ${selectedAppId === app.image ? 'active' : ''}`}
+										onclick={() => selectDockerApp(app)}
+									>
+										<span class="docker-image-name">{app.name} · {app.image}</span>
+										<span class="muted small">{app.description}</span>
+									</button>
+								{/each}
+							{/each}
+						</div>
+					{/if}
+				</div>
 				<label>
 					Container name (optional)
 					<input
@@ -1192,47 +1333,6 @@
 						bind:value={containerName}
 					/>
 				</label>
-				<div class="docker-image-picker">
-					<div class="install-head">
-						<span class="target-picker-label">Local images</span>
-						<input
-							class="docker-image-search"
-							type="search"
-							placeholder="Filter images"
-							bind:value={imageQuery}
-						/>
-					</div>
-					{#if dockerImagesLoading}
-						<p class="muted small">Loading Docker images…</p>
-					{:else if dockerImagesError}
-						<p class="error small">{dockerImagesError}</p>
-					{:else if filteredDockerImages.length === 0}
-						<p class="muted small">
-							{dockerImages.length === 0
-								? 'No local images. Enter an image reference above and it will be pulled automatically.'
-								: 'No images match this filter.'}
-						</p>
-					{:else}
-						<div class="docker-image-list" role="listbox" aria-label="Docker images">
-							{#each filteredDockerImages as image (image.id)}
-								<button
-									type="button"
-									role="option"
-									aria-selected={selectedImageId === image.id}
-									class={`docker-image-option ${selectedImageId === image.id ? 'active' : ''}`}
-									onclick={() => selectDockerImage(image)}
-								>
-									<span class="docker-image-name">
-										{image.tags.length > 0 ? image.tags.join(', ') : image.id.slice(0, 19)}
-									</span>
-									<span class="muted small">
-										{formatBytes(image.size_bytes)} · {image.id.slice(0, 19)}
-									</span>
-								</button>
-							{/each}
-						</div>
-					{/if}
-				</div>
 				{#if createContainerError}
 					<p class="error small">{createContainerError}</p>
 				{/if}

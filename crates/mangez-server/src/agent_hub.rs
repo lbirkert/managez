@@ -106,6 +106,11 @@ pub enum DockerResponse {
         message: String,
         resource_id: Option<String>,
     },
+    Logs {
+        success: bool,
+        message: String,
+        logs: String,
+    },
     Failed(String),
 }
 

@@ -258,6 +258,7 @@ pub async fn list_agents(
             "os": a.os,
             "arch": a.arch,
             "agent_version": a.agent_version,
+            "updating_version": a.updating_version,
             "transient": transient,
             "update_available": update_available,
             "provider_kind": a.provider_kind,
@@ -348,6 +349,7 @@ pub async fn create_machine(
         os: Set(String::new()),
         arch: Set(String::new()),
         agent_version: Set(None),
+        updating_version: Set(None),
         token_hash: Set(hash_opaque_token(&api_key)),
         api_key: Set(Some(api_key)),
         status: Set("offline".to_owned()),
@@ -807,6 +809,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                         match serde_json::from_str::<AgentToServer>(&text) {
                             Ok(AgentToServer::Heartbeat {
                                 protocol_version,
+                                agent_version,
                                 uptime_seconds,
                                 metrics,
                                 virtualization,
@@ -815,7 +818,7 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                 if protocol_version != AGENT_PROTOCOL_VERSION {
                                     tracing::warn!(%agent_id, protocol_version, "agent protocol version mismatch");
                                 }
-                                if let Err(err) = record_heartbeat(&state.db, agent_id, uptime_seconds, metrics, host_info.as_ref()).await {
+                                if let Err(err) = record_heartbeat(&state.db, agent_id, &agent_version, uptime_seconds, metrics, host_info.as_ref()).await {
                                     tracing::warn!(%agent_id, error = %err, "failed to persist agent heartbeat");
                                 }
                                 if let Err(err) = sync_virtualization(&state.db, agent_id, virtualization.as_ref()).await {
@@ -875,6 +878,34 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     if let Err(err) = sync_virtualization(&state.db, agent_id, Some(snapshot)).await {
                                         tracing::warn!(%agent_id, error = %err, "failed to sync virtualization resources after action");
                                     }
+                                }
+                            }
+                            Ok(AgentToServer::DockerLogs {
+                                request_id,
+                                success,
+                                message,
+                                logs,
+                            }) => {
+                                state
+                                    .docker_hub
+                                    .resolve(
+                                        request_id,
+                                        DockerResponse::Logs {
+                                            success,
+                                            message,
+                                            logs,
+                                        },
+                                    )
+                                    .await;
+                            }
+                            Ok(AgentToServer::UpdateStatus {
+                                target_version,
+                                state: update_state,
+                                message,
+                            }) => {
+                                tracing::info!(%agent_id, %target_version, %update_state, "agent reported update status");
+                                if let Err(err) = record_update_status(&state.db, agent_id, &target_version, &update_state, message.as_deref()).await {
+                                    tracing::warn!(%agent_id, error = %err, "failed to persist agent update status");
                                 }
                             }
                             Ok(AgentToServer::DockerImages {
@@ -977,6 +1008,22 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                     tracing::info!(%agent_id, agent_name = %record_name, "transient agent disconnected and removed");
                 });
                 tracing::info!(%agent_id, "transient agent disconnected; cleanup scheduled");
+            }
+            Ok(Some(record)) if record.updating_version.is_some() => {
+                // During a self-update the old process exits and the new build
+                // reconnects immediately. Keep the machine online for a short
+                // grace window instead of flapping offline on every update.
+                let offline_state = state.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    if offline_state.agent_hub.is_online(&agent_id).await {
+                        return;
+                    }
+                    if let Err(err) = record_status(&offline_state.db, agent_id, "offline").await {
+                        tracing::warn!(%agent_id, error = %err, "failed to mark updated agent offline");
+                    }
+                });
+                tracing::info!(%agent_id, "agent disconnected while updating; keeping it online during reconnect");
             }
             Ok(_) => {
                 if let Err(err) = record_status(&state.db, agent_id, "offline").await {
@@ -1403,14 +1450,16 @@ async fn record_status(
     status: &str,
 ) -> Result<(), sea_orm::DbErr> {
     let now = Utc::now().fixed_offset();
-    agent::ActiveModel {
+    let mut active = agent::ActiveModel {
         id: Set(agent_id),
         status: Set(status.to_owned()),
         updated_at: Set(now),
         ..Default::default()
+    };
+    if status == "offline" {
+        active.updating_version = Set(None);
     }
-    .update(db)
-    .await?;
+    active.update(db).await?;
     if status == "offline" {
         let resources = agent_resource::Entity::find()
             .filter(agent_resource::Column::AgentId.eq(agent_id))
@@ -1429,9 +1478,32 @@ async fn record_status(
     Ok(())
 }
 
+async fn record_update_status(
+    db: &DatabaseConnection,
+    agent_id: i64,
+    target_version: &str,
+    update_state: &str,
+    _message: Option<&str>,
+) -> Result<(), sea_orm::DbErr> {
+    let now = Utc::now().fixed_offset();
+    let mut active = agent::ActiveModel {
+        id: Set(agent_id),
+        updated_at: Set(now),
+        ..Default::default()
+    };
+    match update_state {
+        "updating" => active.updating_version = Set(Some(target_version.to_owned())),
+        "failed" => active.updating_version = Set(None),
+        _ => {}
+    }
+    active.update(db).await?;
+    Ok(())
+}
+
 async fn record_heartbeat(
     db: &DatabaseConnection,
     agent_id: i64,
+    agent_version: &str,
     uptime_seconds: u64,
     metrics: AgentMetrics,
     host_info: Option<&HostInfo>,
@@ -1459,6 +1531,12 @@ async fn record_heartbeat(
         updated_at: Set(now),
         ..Default::default()
     };
+    if !agent_version.is_empty() {
+        active.agent_version = Set(Some(agent_version.to_owned()));
+        if agent_version == mangez_core::BUILD_VERSION {
+            active.updating_version = Set(None);
+        }
+    }
     if let Some(info) = host_info {
         active.host_info = Set(host_info_json(info));
     }
@@ -1721,6 +1799,16 @@ pub async fn update_agent(
             })),
         ));
     }
+    if agent.updating_version.as_deref() == Some(version.as_str()) {
+        return Ok((
+            axum::http::StatusCode::ACCEPTED,
+            Json(json!({
+                "ok": true,
+                "version": version,
+                "message": "Agent is already updating to the server version.",
+            })),
+        ));
+    }
     if !state
         .agent_hub
         .send(
@@ -1733,6 +1821,14 @@ pub async fn update_agent(
     {
         return Err(ApiError::Conflict("agent is not connected".to_owned()));
     }
+
+    let update_record: agent::ActiveModel = agent.clone().into();
+    let update_record = agent::ActiveModel {
+        updating_version: Set(Some(version.clone())),
+        updated_at: Set(Utc::now().fixed_offset()),
+        ..update_record
+    };
+    let _ = update_record.update(&state.db).await;
 
     audit(
         &state.db,
@@ -2265,6 +2361,72 @@ pub async fn create_docker_container(
                     "container_id": resource_id,
                 })),
             ))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DockerLogsQuery {
+    #[serde(default)]
+    pub tail: Option<u32>,
+}
+
+pub async fn docker_container_logs(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+    Query(query): Query<DockerLogsQuery>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesRead,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.clone()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if resource.kind != "container" {
+        return Err(ApiError::Conflict(
+            "logs are only available for Docker containers".to_owned(),
+        ));
+    }
+    let tail = query.tail.unwrap_or(200).clamp(1, 2000);
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::DockerGetLogs {
+                request_id,
+                resource_id: resource_id.clone(),
+                tail,
+            },
+        )
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(30)).await? {
+        DockerResponse::Logs {
+            success,
+            message,
+            logs,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "logs": logs })))
         }
         _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
     }

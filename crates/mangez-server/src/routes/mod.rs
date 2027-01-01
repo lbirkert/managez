@@ -205,6 +205,10 @@ pub fn build_router(state: AppState) -> Router {
             delete(agents::remove_docker_container),
         )
         .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/logs",
+            get(agents::docker_container_logs),
+        )
+        .route(
             "/projects/{project_id}/agents/{agent_id}/docker/images",
             get(agents::list_docker_images),
         )

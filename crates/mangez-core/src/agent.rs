@@ -179,6 +179,9 @@ pub struct AgentMetrics {
 pub enum AgentToServer {
     Heartbeat {
         protocol_version: u32,
+        /// Version string of the running agent binary.
+        #[serde(default)]
+        agent_version: String,
         uptime_seconds: u64,
         metrics: AgentMetrics,
         /// Snapshot of the local virtualization provider (Docker/Proxmox VE), if any.
@@ -233,6 +236,21 @@ pub enum AgentToServer {
         resource_id: Option<String>,
         #[serde(default)]
         snapshot: Option<VirtualizationSnapshot>,
+    },
+    /// Log output read from a Docker container.
+    DockerLogs {
+        request_id: Snowflake,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        logs: String,
+    },
+    /// Progress report while the agent downloads/builds an update.
+    UpdateStatus {
+        target_version: String,
+        state: String,
+        #[serde(default)]
+        message: Option<String>,
     },
 }
 
@@ -308,7 +326,14 @@ pub enum ServerToAgent {
         #[serde(default)]
         force: bool,
     },
-    /// Ask the agent to exit so its launcher/service can fetch a fresh build.
+    /// Ask a Docker host to return recent log lines for a container.
+    DockerGetLogs {
+        request_id: Snowflake,
+        resource_id: String,
+        #[serde(default)]
+        tail: u32,
+    },
+    /// Ask the agent to download/build and switch to a fresh build.
     UpdateAgent {
         version: String,
     },
@@ -325,6 +350,7 @@ mod tests {
     fn messages_roundtrip_as_tagged_json() {
         let heartbeat = AgentToServer::Heartbeat {
             protocol_version: AGENT_PROTOCOL_VERSION,
+            agent_version: "0.1.0+test".to_owned(),
             uptime_seconds: 123,
             metrics: AgentMetrics {
                 cpu_percent: 12.5,

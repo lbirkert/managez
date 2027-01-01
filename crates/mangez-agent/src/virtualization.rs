@@ -296,6 +296,21 @@ impl VirtualizationManager {
         }
     }
 
+    pub async fn docker_logs(&self, resource_id: &str, tail: u32) -> Result<String, String> {
+        let provider = self
+            .ensure_provider()
+            .await
+            .ok_or_else(|| "no supported virtualization provider detected".to_owned())?;
+        let resource = self.cached_resource(resource_id, &provider).await?;
+        if resource.kind != "container" {
+            return Err("logs are only available for Docker containers".to_owned());
+        }
+        let DetectedProvider::Docker(client) = &provider else {
+            return Err("logs are only available on Docker hosts".to_owned());
+        };
+        client.logs(resource_id, tail).await
+    }
+
     pub async fn perform_action(
         &self,
         resource_id: &str,
@@ -695,6 +710,34 @@ impl DockerClient {
         }
     }
 
+    async fn logs(&self, resource_id: &str, tail: u32) -> Result<String, String> {
+        let response = self
+            .http
+            .get(self.url(&format!("/containers/{resource_id}/logs")))
+            .query(&[
+                ("stdout", "1"),
+                ("stderr", "1"),
+                ("tail", &tail.to_string()),
+                ("timestamps", "0"),
+            ])
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|err| format!("failed to read Docker logs: {err}"))?;
+        let status = response.status();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|err| format!("failed to read Docker logs: {err}"))?;
+        if !status.is_success() {
+            return Err(format!(
+                "Docker logs returned {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            ));
+        }
+        Ok(parse_docker_logs(&bytes))
+    }
+
     async fn perform_action(
         &self,
         resource_id: &str,
@@ -754,6 +797,58 @@ fn parse_docker_images(value: &Value) -> Vec<DockerImage> {
         a_name.to_lowercase().cmp(&b_name.to_lowercase())
     });
     images
+}
+
+/// Decode Docker's log stream. Containers with a TTY return raw bytes; regular
+/// containers use 8-byte multiplex frames (stream type, zero padding, BE len).
+fn parse_docker_logs(bytes: &[u8]) -> String {
+    const MAX_LOG_BYTES: usize = 256 * 1024;
+
+    let mut output = Vec::new();
+    let mut offset = 0usize;
+    let looks_multiplexed =
+        bytes.len() >= 8 && bytes[0] <= 2 && bytes[1] == 0 && bytes[2] == 0 && bytes[3] == 0;
+    if looks_multiplexed {
+        let mut parsed_any = false;
+        while offset + 8 <= bytes.len() {
+            let stream = bytes[offset];
+            if stream > 2
+                || bytes[offset + 1] != 0
+                || bytes[offset + 2] != 0
+                || bytes[offset + 3] != 0
+            {
+                output.clear();
+                break;
+            }
+            let len = u32::from_be_bytes([
+                bytes[offset + 4],
+                bytes[offset + 5],
+                bytes[offset + 6],
+                bytes[offset + 7],
+            ]) as usize;
+            let start = offset + 8;
+            let Some(end) = start.checked_add(len).filter(|end| *end <= bytes.len()) else {
+                output.clear();
+                break;
+            };
+            output.extend_from_slice(&bytes[start..end]);
+            offset = end;
+            parsed_any = true;
+        }
+        if !parsed_any {
+            output.clear();
+        }
+    }
+    if output.is_empty() && !(looks_multiplexed && offset == bytes.len() && offset > 0) {
+        output.extend_from_slice(bytes);
+    } else if offset < bytes.len() {
+        // Preserve any trailing partial frame/raw bytes rather than dropping output.
+        output.extend_from_slice(&bytes[offset..]);
+    }
+    if output.len() > MAX_LOG_BYTES {
+        output = output.split_off(output.len() - MAX_LOG_BYTES);
+    }
+    String::from_utf8_lossy(&output).into_owned()
 }
 
 fn apply_docker_stats(resource: &mut VirtualResource, stats: &Value) {
@@ -1161,6 +1256,17 @@ mod tests {
         assert!((resource.cpu_percent.unwrap() - 20.0).abs() < 0.01);
         assert_eq!(resource.memory_used_bytes, Some(128 * 1024 * 1024));
         assert_eq!(resource.memory_total_bytes, Some(1024 * 1024 * 1024));
+    }
+
+    #[test]
+    fn parses_docker_multiplexed_and_raw_logs() {
+        let mut framed = Vec::new();
+        framed.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 5]);
+        framed.extend_from_slice(b"hello");
+        framed.extend_from_slice(&[2, 0, 0, 0, 0, 0, 0, 6]);
+        framed.extend_from_slice(b" world");
+        assert_eq!(parse_docker_logs(&framed), "hello world");
+        assert_eq!(parse_docker_logs(b"raw tty output\n"), "raw tty output\n");
     }
 
     #[test]

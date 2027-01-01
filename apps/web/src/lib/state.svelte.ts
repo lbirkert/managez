@@ -92,6 +92,7 @@ export type Agent = {
 	os: string;
 	arch: string;
 	agent_version: string | null;
+	updating_version?: string | null;
 	status: string;
 	online: boolean;
 	transient: boolean;
