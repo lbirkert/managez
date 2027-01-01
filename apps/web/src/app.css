@@ -387,6 +387,20 @@ body.resizing-sidebar {
 	font-size: 0.62rem;
 }
 
+.sidebar-machine.unavailable .sidebar-machine-name {
+	color: var(--text-muted);
+}
+
+.sidebar-machine.active.unavailable .sidebar-machine-name {
+	color: var(--bg);
+}
+
+.sidebar-machine-unavailable {
+	font-size: 0.56rem;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+}
+
 .sidebar-empty {
 	margin: 0;
 	padding: 0.2rem 0.5rem;

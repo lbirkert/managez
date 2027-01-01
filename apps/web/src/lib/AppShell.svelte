@@ -49,6 +49,10 @@
 		agents.reduce((sum, agent) => sum + 1 + (agent.resources?.length ?? 0), 0)
 	);
 
+	function resourceUnavailable(agent: Agent, resource: NonNullable<Agent['resources']>[number]) {
+		return !agent.online || resource.state === 'offline';
+	}
+
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
 
@@ -281,18 +285,24 @@
 							</a>
 							{#each agent.resources ?? [] as resource (resource.id)}
 								<a
-									class={`sidebar-item sidebar-machine${machineId === resource.id ? ' active' : ''}`}
+									class={`sidebar-item sidebar-machine${machineId === resource.id ? ' active' : ''}${resourceUnavailable(agent, resource) ? ' unavailable' : ''}`}
 									href={`${projectBase}/machines/${resource.id}`}
-									title={`${resource.name} · ${resource.state}`}
+									title={`${resource.name} · ${resourceUnavailable(agent, resource) ? 'unavailable' : resource.state}`}
 								>
 									<span class="sidebar-machine-avatar">
 										<Avatar name={resource.name} url={resource.avatar_url} size={20} />
 										<span
-											class={resource.state === 'running' ? 'status-dot active' : 'status-dot'}
+											class={agent.online && resource.state === 'running'
+												? 'status-dot active'
+												: 'status-dot'}
 										></span>
 									</span>
 									<span class="sidebar-machine-name">{resource.name}</span>
-									{#if agent.online && resource.cpu_percent != null}
+									{#if resourceUnavailable(agent, resource)}
+										<span class="sidebar-machine-meta sidebar-machine-unavailable">
+											unavailable
+										</span>
+									{:else if resource.cpu_percent != null}
 										<span class="sidebar-machine-meta">
 											{Math.round(resource.cpu_percent)}%
 										</span>

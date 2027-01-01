@@ -498,42 +498,15 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                 vnc.close(&session_id);
                             }
                             Ok(ServerToAgent::Action { action }) => {
-                                let virtualization = virtualization.clone();
-                                let event_tx = event_tx.clone();
-                                tokio::spawn(async move {
-                                    let (stopped, failed, snapshot) =
-                                        virtualization.stop_children_for_host_power().await;
-                                    if let Some(snapshot) = snapshot {
-                                        let _ = event_tx.send(
-                                            AgentToServer::VirtualizationUpdate { snapshot },
-                                        );
-                                    }
-                                    let result = power::request(action);
-                                    let (success, message) = match result {
-                                        Ok(()) => {
-                                            let mut parts = Vec::new();
-                                            if stopped > 0 {
-                                                parts.push(format!(
-                                                    "stopped {stopped} child machine{}",
-                                                    if stopped == 1 { "" } else { "s" }
-                                                ));
-                                            }
-                                            if failed > 0 {
-                                                parts.push(format!(
-                                                    "{failed} child machine{} could not be stopped",
-                                                    if failed == 1 { "" } else { "s" }
-                                                ));
-                                            }
-                                            parts.push(format!("{} requested", action.as_str()));
-                                            (true, parts.join("; "))
-                                        }
-                                        Err(err) => (false, err),
-                                    };
-                                    let _ = event_tx.send(AgentToServer::ActionResult {
-                                        action,
-                                        success,
-                                        message,
-                                    });
+                                let result = power::request(action);
+                                let message = match result {
+                                    Ok(()) => format!("{} requested", action.as_str()),
+                                    Err(err) => err,
+                                };
+                                let _ = event_tx.send(AgentToServer::ActionResult {
+                                    action,
+                                    success: message.ends_with("requested"),
+                                    message,
                                 });
                             }
                             Ok(ServerToAgent::VirtualizationAction {

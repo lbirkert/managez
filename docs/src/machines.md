@@ -77,6 +77,9 @@ Disk metrics ignore pseudo/virtual filesystems (overlayfs, tmpfs, cgroups,
 fuse.lxcfs and similar) and deduplicate bind mounts by device, so container
 hosts report real storage capacity rather than inflated mount totals.
 
+When a host agent goes offline, its container/VM children are marked offline in
+the API and shown as unavailable in the sidebar until the host reconnects.
+
 Clicking a row opens the machine page. The sidebar always shows the project's
 machines, with the same active/selection styling as other sidebar entries.
 Hosts show their status dot; in the collapsed icon rail, machine avatars remain
@@ -88,7 +91,7 @@ Host and resource pages share the same layout and behaviour:
 
 - Inline auto-saving display-name field (display name only for resources).
 - State badges, provider badge and update-available badge.
-- **Start / Stop / Restart** for resources; **Reboot / Shutdown** for hosts. Before a Docker or Proxmox host is shut down or rebooted, the agent stops its running child containers/VMs first and reports their stopped state to the server.
+- **Start / Stop / Restart** for resources; **Reboot / Shutdown** for hosts.
 - **Update agent** when the server build differs from the host agent build.
 - Resource history charts for CPU, memory and disk (60 minutes by default,
   colored line charts with average/peak and absolute + percentage values).

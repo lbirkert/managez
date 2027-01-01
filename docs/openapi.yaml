@@ -2679,7 +2679,7 @@ components:
           description: Resource kind such as docker_container, qemu_vm or lxc_container.
         state:
           type: string
-          description: running, stopped, paused or unknown.
+          description: running, stopped, paused, offline (parent host offline) or unknown.
         status:
           type: string
           nullable: true

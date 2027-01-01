@@ -213,6 +213,11 @@ pub async fn list_agents(
         .await?;
 
     let agent_ids: Vec<i64> = agents.iter().map(|a| a.id).collect();
+    let mut online_by_agent: std::collections::HashMap<i64, bool> =
+        std::collections::HashMap::new();
+    for a in &agents {
+        online_by_agent.insert(a.id, state.agent_hub.is_online(&a.id).await);
+    }
     let mut resources_by_agent: std::collections::HashMap<i64, Vec<Value>> =
         std::collections::HashMap::new();
     if !agent_ids.is_empty() {
@@ -222,17 +227,21 @@ pub async fn list_agents(
             .all(&state.db)
             .await?;
         for resource in resources {
+            let parent_online = online_by_agent
+                .get(&resource.agent_id)
+                .copied()
+                .unwrap_or(false);
             resources_by_agent
                 .entry(resource.agent_id)
                 .or_default()
-                .push(resource_json(&state.db, &resource).await?);
+                .push(resource_json(&state.db, &resource, parent_online).await?);
         }
     }
 
     let server_version = mangez_core::BUILD_VERSION;
     let mut items = Vec::with_capacity(agents.len());
     for a in agents {
-        let online = state.agent_hub.is_online(&a.id).await;
+        let online = online_by_agent.get(&a.id).copied().unwrap_or(false);
         let avatar_url = versioned_avatar_url(&state.db, "agent", a.id).await?;
         let resources = resources_by_agent.remove(&a.id).unwrap_or_default();
         let transient = is_transient_agent(&a);
@@ -868,11 +877,6 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     }
                                 }
                             }
-                            Ok(AgentToServer::VirtualizationUpdate { snapshot }) => {
-                                if let Err(err) = sync_virtualization(&state.db, agent_id, Some(&snapshot)).await {
-                                    tracing::warn!(%agent_id, error = %err, "failed to sync virtualization update");
-                                }
-                            }
                             Ok(AgentToServer::DockerImages {
                                 request_id,
                                 success,
@@ -1398,15 +1402,31 @@ async fn record_status(
     agent_id: i64,
     status: &str,
 ) -> Result<(), sea_orm::DbErr> {
+    let now = Utc::now().fixed_offset();
     agent::ActiveModel {
         id: Set(agent_id),
         status: Set(status.to_owned()),
-        updated_at: Set(Utc::now().fixed_offset()),
+        updated_at: Set(now),
         ..Default::default()
     }
     .update(db)
-    .await
-    .map(|_| ())
+    .await?;
+    if status == "offline" {
+        let resources = agent_resource::Entity::find()
+            .filter(agent_resource::Column::AgentId.eq(agent_id))
+            .all(db)
+            .await?;
+        for resource in resources {
+            if resource.state != "offline" || resource.status.is_some() {
+                let mut active: agent_resource::ActiveModel = resource.into();
+                active.state = Set("offline".to_owned());
+                active.status = Set(None);
+                active.updated_at = Set(now);
+                active.update(db).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn record_heartbeat(
@@ -1737,6 +1757,7 @@ pub async fn update_agent(
 async fn resource_json(
     db: &DatabaseConnection,
     resource: &agent_resource::Model,
+    parent_online: bool,
 ) -> Result<Value, sea_orm::DbErr> {
     let avatar_url = versioned_avatar_url(db, "resource", resource.id).await?;
     let display_name = resource
@@ -1745,6 +1766,11 @@ async fn resource_json(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(&resource.name);
+    let (state, status) = if parent_online {
+        (resource.state.clone(), resource.status.clone())
+    } else {
+        ("offline".to_owned(), None)
+    };
     Ok(json!({
         "id": resource.id.to_string(),
         "agent_id": resource.agent_id.to_string(),
@@ -1753,8 +1779,8 @@ async fn resource_json(
         "reported_name": resource.name,
         "avatar_url": avatar_url,
         "kind": resource.kind,
-        "state": resource.state,
-        "status": resource.status,
+        "state": state,
+        "status": status,
         "cpu_percent": resource.cpu_percent,
         "memory_used_bytes": resource.memory_used_bytes,
         "memory_total_bytes": resource.memory_total_bytes,

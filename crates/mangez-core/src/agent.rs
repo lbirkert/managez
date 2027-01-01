@@ -216,9 +216,6 @@ pub enum AgentToServer {
         #[serde(default)]
         snapshot: Option<VirtualizationSnapshot>,
     },
-    /// Refreshed virtualization snapshot sent outside the heartbeat loop (for
-    /// example after child workloads were stopped before a host power action).
-    VirtualizationUpdate { snapshot: VirtualizationSnapshot },
     /// Images available on a Docker host.
     DockerImages {
         request_id: Snowflake,
@@ -403,18 +400,5 @@ mod tests {
         assert!(json.contains("\"type\":\"update_agent\""));
         let parsed: ServerToAgent = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, update);
-
-        let snapshot_update = AgentToServer::VirtualizationUpdate {
-            snapshot: VirtualizationSnapshot {
-                provider: "docker".to_owned(),
-                provider_version: None,
-                info: Vec::new(),
-                resources: Vec::new(),
-            },
-        };
-        let json = serde_json::to_string(&snapshot_update).unwrap();
-        assert!(json.contains("\"type\":\"virtualization_update\""));
-        let parsed: AgentToServer = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed, snapshot_update);
     }
 }
