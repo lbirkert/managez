@@ -70,6 +70,8 @@ plain; optional credentials). Saved SMTP passwords are never returned by the API
 | Resources control | yes | yes | yes | no |
 | Container logs read | yes | yes | yes | yes |
 | Console / VNC access | yes | yes | yes | no |
+| Files read | yes | yes | yes | yes |
+| Files write | yes | yes | yes | no |
 | Audit read | yes | yes | no | no |
 
 Owners cannot be removed or demoted while they are the last owner; admins

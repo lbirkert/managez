@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use managez_core::{DockerImage, ServerToAgent, next_id};
+use managez_core::{DockerContainerConfig, DockerImage, FileEntry, ServerToAgent, next_id};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 /// Tracks currently connected agents so API routes can report live status and
@@ -111,6 +111,11 @@ pub enum DockerResponse {
         message: String,
         logs: String,
     },
+    Inspect {
+        success: bool,
+        message: String,
+        config: Option<DockerContainerConfig>,
+    },
     Failed(String),
 }
 
@@ -169,6 +174,81 @@ impl DockerHub {
         };
         for pending in pending {
             let _ = pending.tx.send(DockerResponse::Failed(message.to_owned()));
+        }
+    }
+}
+
+/// Response delivered by an agent to a pending file manager request.
+#[derive(Debug, Clone)]
+pub enum FileResponse {
+    Entries {
+        success: bool,
+        message: String,
+        entries: Vec<FileEntry>,
+    },
+    Content {
+        success: bool,
+        message: String,
+        content: String,
+    },
+    Failed(String),
+}
+
+struct PendingFile {
+    agent_id: i64,
+    connection_id: i64,
+    tx: oneshot::Sender<FileResponse>,
+}
+
+/// Correlates request/response file manager calls sent over agent connections.
+#[derive(Clone, Default)]
+pub struct FileHub {
+    pending: Arc<Mutex<HashMap<i64, PendingFile>>>,
+}
+
+impl FileHub {
+    pub async fn register(
+        &self,
+        request_id: i64,
+        agent_id: i64,
+        connection_id: i64,
+    ) -> oneshot::Receiver<FileResponse> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(
+            request_id,
+            PendingFile {
+                agent_id,
+                connection_id,
+                tx,
+            },
+        );
+        rx
+    }
+
+    pub async fn resolve(&self, request_id: i64, response: FileResponse) {
+        if let Some(pending) = self.pending.lock().await.remove(&request_id) {
+            let _ = pending.tx.send(response);
+        }
+    }
+
+    pub async fn cancel(&self, request_id: i64) {
+        self.pending.lock().await.remove(&request_id);
+    }
+
+    pub async fn fail_connection(&self, agent_id: i64, connection_id: i64, message: &str) {
+        let pending: Vec<PendingFile> = {
+            let mut inner = self.pending.lock().await;
+            let ids: Vec<i64> = inner
+                .iter()
+                .filter(|(_, pending)| {
+                    pending.agent_id == agent_id && pending.connection_id == connection_id
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            ids.into_iter().filter_map(|id| inner.remove(&id)).collect()
+        };
+        for pending in pending {
+            let _ = pending.tx.send(FileResponse::Failed(message.to_owned()));
         }
     }
 }

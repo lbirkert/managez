@@ -48,7 +48,13 @@ The agent checks `DOCKER_HOST` and common local sockets:
 It queries the Docker Engine API for `/version`, `/info`, `/containers/json`,
 stats and image details, then reports the provider as `docker` with containers
 as virtual resources. Start/stop/restart are sent back to the agent, which
-calls the Docker Engine API.
+calls the Docker Engine API. On Docker hosts the machine page can create a
+container from a remote application catalog or custom image with bind mounts,
+ports, environment variables and command arguments. Creation leaves the
+container stopped so it can be started with the machine's **Start** button; the
+**Edit** action updates the configuration by recreating the container while
+preserving its machine ID and display name. Containers can be removed from
+their machine page.
 
 ### Proxmox VE
 
@@ -98,9 +104,12 @@ Host and resource pages share the same layout and behaviour:
 - A compact `Property: Value` Machine details card with a **Copy** button.
   It includes exact OS, kernel, machine model, CPU model/cores, memory type
   and speed, storage devices, provider info, machine ID and timestamps.
-- An embedded console panel at the bottom with **VNC** and **Console** buttons.
-  The console scales with the viewport while preserving the remote aspect
-  ratio.
+- An embedded console panel at the bottom with **VNC**, **Console**, and
+  **Files** buttons. The console scales with the viewport while preserving the
+  remote aspect ratio; Files opens a CodeMirror file browser for the host or a
+  running Docker container.
+- **Edit** on Docker container pages for bind mounts, ports, environment
+  variables and command arguments.
 
 For Docker/Proxmox workloads, the provider menu shows provider version and
 details such as cluster/node/API info. Virtualization details sit below the
@@ -124,5 +133,6 @@ Each resource has its own snowflake machine ID and URL:
 
 The page resolves the ID as either a host agent or a resource. Resource pages
 support rename, avatar upload/regeneration, start/stop/restart, metrics history
-and an embedded console where supported (Docker containers via `docker exec`,
-Proxmox LXC via `pct enter`).
+an embedded console where supported (Docker containers via `docker exec`,
+Proxmox LXC via `pct enter`), and a **Files** browser for hosts and running
+Docker containers.

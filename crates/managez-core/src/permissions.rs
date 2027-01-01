@@ -23,6 +23,8 @@ pub enum Permission {
     ResourcesLogsRead,
     ResourcesControl,
     ConsoleAccess,
+    FilesRead,
+    FilesWrite,
     AuditRead,
 }
 
@@ -41,6 +43,8 @@ impl Permission {
         Permission::ResourcesLogsRead,
         Permission::ResourcesControl,
         Permission::ConsoleAccess,
+        Permission::FilesRead,
+        Permission::FilesWrite,
         Permission::AuditRead,
     ];
 
@@ -59,6 +63,8 @@ impl Permission {
             Permission::ResourcesLogsRead => "resources.logs.read",
             Permission::ResourcesControl => "resources.control",
             Permission::ConsoleAccess => "console.access",
+            Permission::FilesRead => "files.read",
+            Permission::FilesWrite => "files.write",
             Permission::AuditRead => "audit.read",
         }
     }
@@ -87,6 +93,8 @@ impl FromStr for Permission {
             "resources_logs_read" => Ok(Permission::ResourcesLogsRead),
             "resources_control" => Ok(Permission::ResourcesControl),
             "console_access" => Ok(Permission::ConsoleAccess),
+            "files_read" => Ok(Permission::FilesRead),
+            "files_write" => Ok(Permission::FilesWrite),
             "audit_read" => Ok(Permission::AuditRead),
             other => Err(CoreError::validation(format!(
                 "unknown permission: {other}"
@@ -137,6 +145,8 @@ impl Role {
                 Permission::ResourcesLogsRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
+                Permission::FilesRead,
+                Permission::FilesWrite,
                 Permission::AuditRead,
             ],
             Role::Operator => &[
@@ -149,6 +159,8 @@ impl Role {
                 Permission::ResourcesLogsRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
+                Permission::FilesRead,
+                Permission::FilesWrite,
             ],
             Role::Viewer => &[
                 Permission::ProvidersRead,
@@ -157,6 +169,7 @@ impl Role {
                 Permission::AgentsMetricsRead,
                 Permission::ResourcesRead,
                 Permission::ResourcesLogsRead,
+                Permission::FilesRead,
             ],
         }
     }

@@ -31,6 +31,7 @@ tags:
   - name: Agents
   - name: Console and VNC
   - name: Virtualization
+  - name: Files
   - name: Avatars
   - name: Providers
   - name: Audit
@@ -1822,7 +1823,8 @@ paths:
   /projects/{project_id}/agents/{agent_id}/docker/containers:
     post:
       tags: [Virtualization]
-      summary: Create and start a Docker container
+      summary: Create a Docker container
+      description: Creates the container without starting it. Start it later with the resource actions endpoint.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/AgentId'
@@ -1831,18 +1833,10 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [image]
-              properties:
-                image:
-                  type: string
-                  example: nginx:latest
-                name:
-                  type: string
-                  nullable: true
+              $ref: '#/components/schemas/DockerContainerConfig'
       responses:
         '201':
-          description: Container created and started
+          description: Container created (not started)
           content:
             application/json:
               schema:
@@ -1857,6 +1851,66 @@ paths:
                     nullable: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/resources/{resource_id}/config:
+    get:
+      tags: [Virtualization]
+      summary: Inspect a Docker container configuration
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Current container configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DockerContainerConfig'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    put:
+      tags: [Virtualization]
+      summary: Update a Docker container configuration
+      description: |
+        Recreates the container with the submitted configuration while preserving
+        its machine ID and display name. Requires `resources.control`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - $ref: '#/components/parameters/ResourceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DockerContainerConfig'
+      responses:
+        '200':
+          description: Container configuration updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+                  resource_id:
+                    type: string
+                    description: New Docker container ID on the host.
+                  id:
+                    $ref: '#/components/schemas/SnowflakeId'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
   /projects/{project_id}/agents/{agent_id}/resources/{resource_id}:
@@ -1911,6 +1965,231 @@ paths:
                 properties:
                   logs:
                     type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files:
+    get:
+      tags: [Files]
+      summary: List files in a directory
+      description: |
+        Lists a directory on the host, or inside a Docker container when
+        `resource_id` is provided. Requires `files.read`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+            example: /etc
+        - name: resource_id
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Docker container ID to browse instead of the host filesystem.
+      responses:
+        '200':
+          description: Directory entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FileEntry'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files/read:
+    get:
+      tags: [Files]
+      summary: Read a file
+      description: Returns base64-encoded file content. Requires `files.read`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: resource_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Base64-encoded file content
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [content]
+                properties:
+                  content:
+                    type: string
+                    format: byte
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files/write:
+    put:
+      tags: [Files]
+      summary: Write a file
+      description: Writes base64-encoded content. Requires `files.write`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, content]
+              properties:
+                path:
+                  type: string
+                content:
+                  type: string
+                  format: byte
+                resource_id:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: File written
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files/create:
+    post:
+      tags: [Files]
+      summary: Create a file or directory
+      description: Requires `files.write`.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                directory:
+                  type: boolean
+                  default: false
+                resource_id:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Entry created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files/delete:
+    post:
+      tags: [Files]
+      summary: Delete a file or directory
+      description: Requires `files.write`. Deleting the filesystem root is rejected.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path]
+              properties:
+                path:
+                  type: string
+                resource_id:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Entry deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /projects/{project_id}/agents/{agent_id}/files/transfer:
+    post:
+      tags: [Files]
+      summary: Copy or move a file or directory
+      description: Requires `files.write`. Copying a path into itself is rejected.
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_path, to_path]
+              properties:
+                from_path:
+                  type: string
+                to_path:
+                  type: string
+                copy:
+                  type: boolean
+                  default: false
+                  description: Copy when true, move when false.
+                resource_id:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Entry copied or moved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OkResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -2583,6 +2862,57 @@ components:
         created_at:
           type: string
           format: date-time
+    DockerContainerConfig:
+      type: object
+      required: [image]
+      properties:
+        image:
+          type: string
+          example: code-server:latest
+        name:
+          type: string
+          nullable: true
+        binds:
+          type: array
+          items:
+            type: string
+          description: Volume bind mounts in `source:target[:ro]` form.
+          example: ["/srv/rust-dev:/home/coder/rust-dev"]
+        ports:
+          type: array
+          items:
+            type: string
+          description: Port mappings in `[host_ip:]host_port:container_port[/udp]` form.
+          example: ["127.0.0.1:8080:8080"]
+        env:
+          type: array
+          items:
+            type: string
+          description: Environment variables in `KEY=VALUE` form.
+          example: ["TZ=UTC"]
+        command:
+          type: array
+          items:
+            type: string
+          description: Optional container command arguments.
+    FileEntry:
+      type: object
+      required: [name, path, is_dir, size]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+        is_dir:
+          type: boolean
+        size:
+          type: integer
+          format: int64
+        modified:
+          type: integer
+          format: int64
+          nullable: true
+          description: Modification timestamp in seconds since the Unix epoch.
     PermissionRule:
       type: object
       required: [permission, effect]
@@ -2603,6 +2933,8 @@ components:
             - resources_logs_read
             - resources_control
             - console_access
+            - files_read
+            - files_write
             - audit_read
         effect:
           type: string

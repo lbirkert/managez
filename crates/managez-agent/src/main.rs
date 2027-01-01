@@ -284,6 +284,24 @@ fn start_agent_update(
     });
 }
 
+fn send_file_result(
+    event_tx: &tokio::sync::mpsc::UnboundedSender<AgentToServer>,
+    request_id: managez_core::Snowflake,
+    result: Result<(), String>,
+) {
+    let (success, message) = match result {
+        Ok(()) => (true, String::new()),
+        Err(err) => (false, err),
+    };
+    let _ = event_tx.send(AgentToServer::FileResponse {
+        request_id,
+        success,
+        message,
+        entries: Vec::new(),
+        content: None,
+    });
+}
+
 struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -594,12 +612,24 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                 request_id,
                                 image,
                                 name,
+                                binds,
+                                ports,
+                                env,
+                                command,
                             }) => {
                                 let virtualization = virtualization.clone();
                                 let event_tx = event_tx.clone();
+                                let config = managez_core::DockerContainerConfig {
+                                    image,
+                                    name,
+                                    binds,
+                                    ports,
+                                    env,
+                                    command,
+                                };
                                 tokio::spawn(async move {
                                     match virtualization
-                                        .create_docker_container(&image, name.as_deref())
+                                        .create_docker_container(&config)
                                         .await
                                     {
                                         Ok((resource_id, snapshot)) => {
@@ -621,6 +651,204 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                                             });
                                         }
                                     }
+                                });
+                            }
+                            Ok(ServerToAgent::DockerInspectContainer {
+                                request_id,
+                                resource_id,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .inspect_docker_container(&resource_id)
+                                        .await
+                                    {
+                                        Ok(config) => {
+                                            let _ = event_tx.send(AgentToServer::DockerInspect {
+                                                request_id,
+                                                success: true,
+                                                message: String::new(),
+                                                config: Some(config),
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::DockerInspect {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                config: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(ServerToAgent::DockerUpdateContainer {
+                                request_id,
+                                resource_id,
+                                config,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .update_docker_container(&resource_id, &config)
+                                        .await
+                                    {
+                                        Ok((new_id, snapshot)) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: true,
+                                                message: "container updated".to_owned(),
+                                                resource_id: Some(new_id),
+                                                snapshot,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::DockerOperation {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                resource_id: None,
+                                                snapshot: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(ServerToAgent::FileList {
+                                request_id,
+                                resource_id,
+                                path,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .file_list(resource_id.as_deref(), &path)
+                                        .await
+                                    {
+                                        Ok(entries) => {
+                                            let _ = event_tx.send(AgentToServer::FileResponse {
+                                                request_id,
+                                                success: true,
+                                                message: String::new(),
+                                                entries,
+                                                content: None,
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::FileResponse {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                entries: Vec::new(),
+                                                content: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(ServerToAgent::FileRead {
+                                request_id,
+                                resource_id,
+                                path,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    match virtualization
+                                        .file_read(resource_id.as_deref(), &path)
+                                        .await
+                                    {
+                                        Ok(content) => {
+                                            let _ = event_tx.send(AgentToServer::FileResponse {
+                                                request_id,
+                                                success: true,
+                                                message: String::new(),
+                                                entries: Vec::new(),
+                                                content: Some(content),
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = event_tx.send(AgentToServer::FileResponse {
+                                                request_id,
+                                                success: false,
+                                                message: err,
+                                                entries: Vec::new(),
+                                                content: None,
+                                            });
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(ServerToAgent::FileWrite {
+                                request_id,
+                                resource_id,
+                                path,
+                                content,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = virtualization
+                                        .file_write(resource_id.as_deref(), &path, &content)
+                                        .await;
+                                    send_file_result(
+                                        &event_tx,
+                                        request_id,
+                                        result,
+                                    );
+                                });
+                            }
+                            Ok(ServerToAgent::FileCreate {
+                                request_id,
+                                resource_id,
+                                path,
+                                directory,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = virtualization
+                                        .file_create(resource_id.as_deref(), &path, directory)
+                                        .await;
+                                    send_file_result(&event_tx, request_id, result);
+                                });
+                            }
+                            Ok(ServerToAgent::FileDelete {
+                                request_id,
+                                resource_id,
+                                path,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = virtualization
+                                        .file_delete(resource_id.as_deref(), &path)
+                                        .await;
+                                    send_file_result(&event_tx, request_id, result);
+                                });
+                            }
+                            Ok(ServerToAgent::FileTransfer {
+                                request_id,
+                                resource_id,
+                                from_path,
+                                to_path,
+                                copy,
+                            }) => {
+                                let virtualization = virtualization.clone();
+                                let event_tx = event_tx.clone();
+                                tokio::spawn(async move {
+                                    let result = virtualization
+                                        .file_transfer(
+                                            resource_id.as_deref(),
+                                            &from_path,
+                                            &to_path,
+                                            copy,
+                                        )
+                                        .await;
+                                    send_file_result(&event_tx, request_id, result);
                                 });
                             }
                             Ok(ServerToAgent::DockerGetLogs {

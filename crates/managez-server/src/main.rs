@@ -73,6 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         webauthn: Arc::new(webauthn),
         agent_hub: agent_hub::AgentHub::default(),
         docker_hub: agent_hub::DockerHub::default(),
+        file_hub: agent_hub::FileHub::default(),
         terminal_hub: agent_hub::TerminalHub::default(),
         vnc_hub: agent_hub::VncHub::default(),
     };

@@ -102,6 +102,37 @@ pub struct DockerImage {
     pub size_bytes: u64,
 }
 
+/// Configuration used to create or update a Docker container.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DockerContainerConfig {
+    pub image: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Bind mounts, each in Dockers `source:target[:ro]` format.
+    #[serde(default)]
+    pub binds: Vec<String>,
+    /// Port mappings, each in `host:container[/tcp|udp]` format.
+    #[serde(default)]
+    pub ports: Vec<String>,
+    /// Environment variables, each in `KEY=VALUE` format.
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// Optional command arguments, one per entry.
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+/// One entry in a directory listing returned by the agent file manager.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    #[serde(default)]
+    pub modified: Option<i64>,
+}
+
 /// A labelled provider detail shown in the machine inspection view.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VirtualizationInfoField {
@@ -245,6 +276,25 @@ pub enum AgentToServer {
         #[serde(default)]
         logs: String,
     },
+    /// Inspected configuration of a Docker container.
+    DockerInspect {
+        request_id: Snowflake,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        config: Option<DockerContainerConfig>,
+    },
+    /// Result of listing or reading files on a host or container.
+    FileResponse {
+        request_id: Snowflake,
+        success: bool,
+        message: String,
+        #[serde(default)]
+        entries: Vec<FileEntry>,
+        /// Base64-encoded file content when reading a file.
+        #[serde(default)]
+        content: Option<String>,
+    },
     /// Progress report while the agent downloads/builds an update.
     UpdateStatus {
         target_version: String,
@@ -312,12 +362,31 @@ pub enum ServerToAgent {
     DockerListImages {
         request_id: Snowflake,
     },
-    /// Ask a Docker host to create and start a container from an image.
+    /// Ask a Docker host to create a container from an image.
     DockerCreateContainer {
         request_id: Snowflake,
         image: String,
         #[serde(default)]
         name: Option<String>,
+        #[serde(default)]
+        binds: Vec<String>,
+        #[serde(default)]
+        ports: Vec<String>,
+        #[serde(default)]
+        env: Vec<String>,
+        #[serde(default)]
+        command: Vec<String>,
+    },
+    /// Ask a Docker host to inspect a container's configuration.
+    DockerInspectContainer {
+        request_id: Snowflake,
+        resource_id: String,
+    },
+    /// Ask a Docker host to recreate a container with updated configuration.
+    DockerUpdateContainer {
+        request_id: Snowflake,
+        resource_id: String,
+        config: DockerContainerConfig,
     },
     /// Ask a Docker host to remove a container.
     DockerRemoveContainer {
@@ -332,6 +401,54 @@ pub enum ServerToAgent {
         resource_id: String,
         #[serde(default)]
         tail: u32,
+    },
+    /// List files in a host or container directory (host when `resource_id` is absent).
+    FileList {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        path: String,
+    },
+    /// Read a text/binary file from a host or container.
+    FileRead {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        path: String,
+    },
+    /// Overwrite/create a file (base64-encoded content).
+    FileWrite {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        path: String,
+        content: String,
+    },
+    /// Create a file or directory.
+    FileCreate {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        path: String,
+        #[serde(default)]
+        directory: bool,
+    },
+    /// Delete a file or directory recursively.
+    FileDelete {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        path: String,
+    },
+    /// Copy or move a file/directory.
+    FileTransfer {
+        request_id: Snowflake,
+        #[serde(default)]
+        resource_id: Option<String>,
+        from_path: String,
+        to_path: String,
+        #[serde(default)]
+        copy: bool,
     },
     /// Ask the agent to download/build and switch to a fresh build.
     UpdateAgent {

@@ -2,9 +2,10 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Check, Copy, Plus, X } from '@lucide/svelte';
+	import { Check, Copy, Pencil, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
+	import FileBrowser from '#lib/FileBrowser.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -119,6 +120,8 @@
 	const canViewDetails = $derived(hasPermission(project, 'agents.details.read'));
 	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
 	const canViewLogs = $derived(hasPermission(project, 'resources.logs.read'));
+	const canReadFiles = $derived(hasPermission(project, 'files.read'));
+	const canWriteFiles = $derived(hasPermission(project, 'files.write'));
 	const canOpenConsole = $derived(hasPermission(project, 'console.access'));
 	const canControl = $derived(hasPermission(project, 'resources.control'));
 	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
@@ -133,7 +136,7 @@
 	let actionError = $state('');
 	let updateBusy = $state(false);
 	let removeBusy = $state(false);
-	let consoleMode = $state<'vnc' | 'terminal' | null>(null);
+	let consoleMode = $state<'vnc' | 'terminal' | 'files' | null>(null);
 	let nameDraft = $state('');
 	let renameFocused = $state(false);
 	let renameBusy = $state(false);
@@ -189,9 +192,23 @@
 	let selectedAppId = $state('');
 	let imageRef = $state('');
 	let containerName = $state('');
+	let createBinds = $state('');
+	let createPorts = $state('');
+	let createEnv = $state('');
+	let createCommand = $state('');
 	let createContainerBusy = $state(false);
 	let createContainerError = $state('');
 	let removeContainerBusy = $state(false);
+	let editContainerOpen = $state(false);
+	let editContainerLoading = $state(false);
+	let editContainerSaving = $state(false);
+	let editContainerError = $state('');
+	let editName = $state('');
+	let editImage = $state('');
+	let editBinds = $state('');
+	let editPorts = $state('');
+	let editEnv = $state('');
+	let editCommand = $state('');
 	let containerLogs = $state('');
 	let logsLoading = $state(false);
 	let logsError = $state('');
@@ -545,6 +562,13 @@
 		}
 	}
 
+	function linesToList(value: string) {
+		return value
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter(Boolean);
+	}
+
 	function openRunContainer() {
 		if (!agent || agent.provider_kind !== 'docker') return;
 		runContainerOpen = true;
@@ -552,7 +576,89 @@
 		selectedAppId = '';
 		imageRef = '';
 		containerName = '';
+		createBinds = '';
+		createPorts = '';
+		createEnv = '';
+		createCommand = '';
 		createContainerError = '';
+	}
+
+	async function openEditContainer() {
+		if (!agent || !resource || agent.provider_kind !== 'docker' || resource.kind !== 'container') return;
+		editContainerOpen = true;
+		editContainerLoading = true;
+		editContainerError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agent.id}/resources/${encodeURIComponent(resource.resource_id)}/config`
+			);
+			if (!res.ok) {
+				editContainerError = await responseError(res, 'Could not load container configuration');
+				return;
+			}
+			const config = (await res.json()) as {
+				image?: string;
+				name?: string | null;
+				binds?: string[];
+				ports?: string[];
+				env?: string[];
+				command?: string[];
+			};
+			editImage = config.image ?? '';
+			editName = config.name ?? '';
+			editBinds = (config.binds ?? []).join('\n');
+			editPorts = (config.ports ?? []).join('\n');
+			editEnv = (config.env ?? []).join('\n');
+			editCommand = (config.command ?? []).join(' ');
+		} catch {
+			editContainerError = 'API unreachable';
+		} finally {
+			editContainerLoading = false;
+		}
+	}
+
+	async function saveContainerConfig(event: SubmitEvent) {
+		event.preventDefault();
+		if (!agent || !resource || editContainerSaving) return;
+		const image = editImage.trim();
+		if (!image) {
+			editContainerError = 'An image is required.';
+			return;
+		}
+		editContainerSaving = true;
+		editContainerError = '';
+		try {
+			const res = await api(
+				`/api/projects/${projectId}/agents/${agent.id}/resources/${encodeURIComponent(resource.resource_id)}/config`,
+				{
+					method: 'PUT',
+					body: JSON.stringify({
+						image,
+						name: editName.trim() || null,
+						binds: linesToList(editBinds),
+						ports: linesToList(editPorts),
+						env: linesToList(editEnv),
+						command: editCommand.trim().split(/\s+/).filter(Boolean)
+					})
+				}
+			);
+			if (!res.ok) {
+				editContainerError = await responseError(res, 'Could not update container');
+				return;
+			}
+			const payload = (await res.json()) as { message?: string; id?: string };
+			editContainerOpen = false;
+			actionError = '';
+			actionMessage = payload.message ?? 'Container updated.';
+			await loadAgents(projectId, true);
+			if (payload.id && payload.id !== machineId) {
+				await goto(machineHref(projectId, payload.id));
+			}
+		} catch {
+			editContainerError = 'API unreachable';
+		} finally {
+			editContainerSaving = false;
+		}
 	}
 
 	function selectDockerApp(app: DockerApp) {
@@ -623,7 +729,11 @@
 				method: 'POST',
 				body: JSON.stringify({
 					image,
-					name: containerName.trim() || null
+					name: containerName.trim() || null,
+					binds: linesToList(createBinds),
+					ports: linesToList(createPorts),
+					env: linesToList(createEnv),
+					command: createCommand.trim().split(/\s+/).filter(Boolean)
 				})
 			});
 			if (!res.ok) {
@@ -982,6 +1092,15 @@
 				</button>
 				{#if agent.provider_kind === 'docker' && resource.kind === 'container'}
 					<button
+						class="secondary"
+						disabled={!agent.online}
+						title={agent.online ? 'Edit container configuration' : 'Host agent is offline'}
+						onclick={() => void openEditContainer()}
+					>
+						<Pencil size={13} strokeWidth={2} aria-hidden="true" />
+						Edit
+					</button>
+					<button
 						class="danger secondary"
 						disabled={!agent.online || removeContainerBusy}
 						title={agent.online ? 'Stop and remove this container' : 'Host agent is offline'}
@@ -1209,11 +1328,11 @@
 							type="button"
 							class="secondary small-btn"
 							disabled={!agent.online}
-							title={agent.online ? 'Create and start a Docker container' : 'Agent is offline'}
+							title={agent.online ? 'Create a Docker container' : 'Agent is offline'}
 							onclick={openRunContainer}
 						>
 							<Plus size={13} strokeWidth={2} aria-hidden="true" />
-							Run container
+							Create container
 						</button>
 					{/if}
 				</div>
@@ -1236,11 +1355,11 @@
 		</div>
 	{/if}
 
-	{#if canOpenConsole && (!resource || resourceConsoleSupported)}
+	{#if (canOpenConsole && (!resource || resourceConsoleSupported)) || canReadFiles}
 		<section class="console-panel" aria-label="Machine console">
 			{#if consoleMode === null}
 				<div class="console-idle">
-					{#if vncAvailable}
+					{#if canOpenConsole && vncAvailable}
 						<button
 							type="button"
 							class="console-launch"
@@ -1251,7 +1370,7 @@
 							VNC
 						</button>
 					{/if}
-					{#if terminalAvailable}
+					{#if canOpenConsole && terminalAvailable}
 						<button
 							type="button"
 							class="console-launch"
@@ -1266,6 +1385,17 @@
 							onclick={() => (consoleMode = 'terminal')}
 						>
 							Console
+						</button>
+					{/if}
+					{#if canReadFiles}
+						<button
+							type="button"
+							class="console-launch"
+							disabled={!machineOnline}
+							title={machineOnline ? 'Browse and edit files' : 'Machine is offline'}
+							onclick={() => (consoleMode = 'files')}
+						>
+							Files
 						</button>
 					{/if}
 				</div>
@@ -1287,11 +1417,18 @@
 							agentName={agent.name}
 							resourceId={resource?.resource_id ?? ''}
 						/>
-					{:else}
+					{:else if consoleMode === 'terminal'}
 						<Terminal
 							projectId={projectId}
 							agentId={agent.id}
 							resourceId={resource?.resource_id ?? ''}
+						/>
+					{:else}
+						<FileBrowser
+							{projectId}
+							agentId={agent.id}
+							resourceId={resource?.resource_id ?? ''}
+							canWrite={canWriteFiles}
 						/>
 					{/if}
 				</div>
@@ -1302,7 +1439,7 @@
 	{#if !isResource && agent.provider_kind === 'docker' && canControl}
 		<Popup
 			open={runContainerOpen}
-			title="Run container"
+			title="Create container"
 			size="lg"
 			onclose={() => {
 				if (!createContainerBusy) runContainerOpen = false;
@@ -1360,6 +1497,38 @@
 						bind:value={containerName}
 					/>
 				</label>
+				<label>
+					Bind mounts (one per line, e.g. /host/path:/container/path)
+					<textarea
+						rows="2"
+						placeholder="/home/user/data:/data"
+						bind:value={createBinds}
+					></textarea>
+				</label>
+				<label>
+					Ports (one per line, e.g. 8080:80 or 127.0.0.1:8080:80/tcp)
+					<textarea
+						rows="2"
+						placeholder="8080:80"
+						bind:value={createPorts}
+					></textarea>
+				</label>
+				<label>
+					Environment variables (one KEY=VALUE per line)
+					<textarea
+						rows="2"
+						placeholder="TZ=Europe/Berlin"
+						bind:value={createEnv}
+					></textarea>
+				</label>
+				<label>
+					Command override (optional)
+					<input
+						type="text"
+						placeholder="e.g. --auth password"
+						bind:value={createCommand}
+					/>
+				</label>
 				{#if createContainerError}
 					<p class="error small">{createContainerError}</p>
 				{/if}
@@ -1374,9 +1543,68 @@
 					Cancel
 				</button>
 				<button type="submit" form="run-container-form" disabled={createContainerBusy}>
-					{createContainerBusy ? 'Starting…' : 'Run container'}
+					{createContainerBusy ? 'Creating…' : 'Create container'}
 				</button>
 			{/snippet}
+		</Popup>
+	{/if}
+
+	{#if !isResource && agent.provider_kind === 'docker' && resource && resource.kind === 'container' && canControl}
+		<Popup
+			open={editContainerOpen}
+			title="Edit container"
+			size="lg"
+			onclose={() => {
+				if (!editContainerSaving) editContainerOpen = false;
+			}}
+		>
+			{#if editContainerLoading}
+				<p class="muted">Loading container configuration…</p>
+			{:else}
+				<form id="edit-container-form" class="popup-form" onsubmit={saveContainerConfig}>
+					<label>
+						Image
+						<input type="text" required maxlength="300" bind:value={editImage} />
+					</label>
+					<label>
+						Container name
+						<input type="text" maxlength="100" bind:value={editName} />
+					</label>
+					<label>
+						Bind mounts (one per line)
+						<textarea rows="2" bind:value={editBinds}></textarea>
+					</label>
+					<label>
+						Ports (one per line)
+						<textarea rows="2" bind:value={editPorts}></textarea>
+					</label>
+					<label>
+						Environment variables (one KEY=VALUE per line)
+						<textarea rows="2" bind:value={editEnv}></textarea>
+					</label>
+					<label>
+						Command override (optional)
+						<input type="text" bind:value={editCommand} />
+					</label>
+					<p class="muted small">Saving recreates the container with the updated configuration. It stays stopped until you start it.</p>
+					{#if editContainerError}
+						<p class="error small">{editContainerError}</p>
+					{/if}
+				</form>
+				{#snippet footer()}
+					<button
+						type="button"
+						class="secondary"
+						disabled={editContainerSaving}
+						onclick={() => (editContainerOpen = false)}
+					>
+						Cancel
+					</button>
+					<button type="submit" form="edit-container-form" disabled={editContainerSaving}>
+						{editContainerSaving ? 'Saving…' : 'Save changes'}
+					</button>
+				{/snippet}
+			{/if}
 		</Popup>
 	{/if}
 

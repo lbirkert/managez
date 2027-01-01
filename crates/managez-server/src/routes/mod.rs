@@ -14,7 +14,7 @@ pub mod util;
 
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -234,6 +234,34 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/projects/{project_id}/agents/{agent_id}/docker/containers",
             post(agents::create_docker_container),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/config",
+            get(agents::inspect_docker_container).put(agents::update_docker_container),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files",
+            get(agents::file_list),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files/read",
+            get(agents::file_read),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files/write",
+            put(agents::file_write),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files/create",
+            post(agents::file_create),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files/delete",
+            post(agents::file_delete),
+        )
+        .route(
+            "/projects/{project_id}/agents/{agent_id}/files/transfer",
+            post(agents::file_transfer),
         )
         .route("/agent/enroll", post(agents::enroll))
         .route("/agent/connect/{agent_id}", get(agents::connect_agent))

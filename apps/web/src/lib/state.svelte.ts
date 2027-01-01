@@ -114,6 +114,18 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
 		description: 'Open terminal and VNC consoles'
 	},
 	{
+		value: 'files_read',
+		permission: 'files.read',
+		label: 'Read files',
+		description: 'Browse and view files on hosts and containers'
+	},
+	{
+		value: 'files_write',
+		permission: 'files.write',
+		label: 'Write files',
+		description: 'Create, edit, copy, move and delete files on hosts and containers'
+	},
+	{
 		value: 'audit_read',
 		permission: 'audit.read',
 		label: 'Read audit log',
@@ -148,7 +160,9 @@ export function hasPermission(
 			'resources.read',
 			'resources.logs.read',
 			'resources.control',
-			'console.access'
+			'console.access',
+			'files.read',
+			'files.write'
 		].includes(permission);
 	}
 	return [
@@ -157,7 +171,8 @@ export function hasPermission(
 		'agents.details.read',
 		'agents.metrics.read',
 		'resources.read',
-		'resources.logs.read'
+		'resources.logs.read',
+		'files.read'
 	].includes(permission);
 }
 

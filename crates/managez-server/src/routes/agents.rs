@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::agent_hub::{DockerResponse, TerminalEvent, VncEvent};
+use crate::agent_hub::{DockerResponse, FileResponse, TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
 use crate::authz::{audit, membership_permissions, require_permission};
 use crate::error::{ApiError, ApiResult};
@@ -893,6 +893,45 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
                                     }
                                 }
                             }
+                            Ok(AgentToServer::DockerInspect {
+                                request_id,
+                                success,
+                                message,
+                                config,
+                            }) => {
+                                state
+                                    .docker_hub
+                                    .resolve(
+                                        request_id,
+                                        DockerResponse::Inspect {
+                                            success,
+                                            message,
+                                            config,
+                                        },
+                                    )
+                                    .await;
+                            }
+                            Ok(AgentToServer::FileResponse {
+                                request_id,
+                                success,
+                                message,
+                                entries,
+                                content,
+                            }) => {
+                                let response = match content {
+                                    Some(content) => FileResponse::Content {
+                                        success,
+                                        message,
+                                        content,
+                                    },
+                                    None => FileResponse::Entries {
+                                        success,
+                                        message,
+                                        entries,
+                                    },
+                                };
+                                state.file_hub.resolve(request_id, response).await;
+                            }
                             Ok(AgentToServer::DockerLogs {
                                 request_id,
                                 success,
@@ -984,6 +1023,10 @@ async fn handle_agent_socket(state: AppState, agent_id: i64, socket: WebSocket) 
 
     state
         .docker_hub
+        .fail_connection(agent_id, connection_id, "agent disconnected")
+        .await;
+    state
+        .file_hub
         .fail_connection(agent_id, connection_id, "agent disconnected")
         .await;
     let was_current = state.agent_hub.unregister(&agent_id, connection_id).await;
@@ -2287,6 +2330,57 @@ pub struct DockerCreateContainerRequest {
     pub image: String,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub binds: Vec<String>,
+    #[serde(default)]
+    pub ports: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
+fn clean_config_list(values: Vec<String>, max_len: usize) -> Vec<String> {
+    values
+        .into_iter()
+        .map(|value| {
+            value
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control() || *c == '\t')
+                .take(max_len)
+                .collect::<String>()
+        })
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+fn clean_container_config(
+    config: managez_core::DockerContainerConfig,
+) -> managez_core::DockerContainerConfig {
+    managez_core::DockerContainerConfig {
+        image: config
+            .image
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(300)
+            .collect(),
+        name: config
+            .name
+            .map(|name| {
+                name.trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(100)
+                    .collect::<String>()
+            })
+            .filter(|name| !name.is_empty()),
+        binds: clean_config_list(config.binds, 500),
+        ports: clean_config_list(config.ports, 100),
+        env: clean_config_list(config.env, 500),
+        command: clean_config_list(config.command, 500),
+    }
 }
 
 pub async fn create_docker_container(
@@ -2306,27 +2400,19 @@ pub async fn create_docker_container(
     if agent.provider_kind.as_deref() != Some("docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
-    let image: String = payload
-        .image
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(300)
-        .collect();
-    if image.is_empty() || payload.image.trim().is_empty() {
+    let config = clean_container_config(managez_core::DockerContainerConfig {
+        image: payload.image,
+        name: payload.name,
+        binds: payload.binds,
+        ports: payload.ports,
+        env: payload.env,
+        command: payload.command,
+    });
+    if config.image.is_empty() {
         return Err(ApiError::Validation("an image is required".to_owned()));
     }
-    let name = payload
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(|name| {
-            name.chars()
-                .filter(|c| !c.is_control())
-                .take(100)
-                .collect::<String>()
-        });
+    let image = config.image.clone();
+    let name = config.name.clone();
 
     let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
     if !state
@@ -2335,8 +2421,12 @@ pub async fn create_docker_container(
             &agent_id,
             &ServerToAgent::DockerCreateContainer {
                 request_id,
-                image: image.clone(),
-                name: name.clone(),
+                image: config.image.clone(),
+                name: config.name.clone(),
+                binds: config.binds.clone(),
+                ports: config.ports.clone(),
+                env: config.env.clone(),
+                command: config.command.clone(),
             },
         )
         .await
@@ -2514,6 +2604,614 @@ pub async fn remove_docker_container(
             Ok(Json(json!({ "ok": true, "message": message })))
         }
         _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+pub async fn inspect_docker_container(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesRead,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.clone()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if resource.kind != "container" {
+        return Err(ApiError::Conflict(
+            "only Docker containers can be configured".to_owned(),
+        ));
+    }
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::DockerInspectContainer {
+                request_id,
+                resource_id,
+            },
+        )
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(20)).await? {
+        DockerResponse::Inspect {
+            success,
+            message,
+            config,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            let config = config.ok_or_else(|| {
+                ApiError::Upstream("agent returned no container config".to_owned())
+            })?;
+            Ok(Json(
+                serde_json::to_value(config).map_err(|err| ApiError::Upstream(err.to_string()))?,
+            ))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+pub async fn update_docker_container(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id, resource_id)): Path<(i64, i64, String)>,
+    Json(payload): Json<managez_core::DockerContainerConfig>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::ResourcesControl,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    if agent.provider_kind.as_deref() != Some("docker") {
+        return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
+    }
+    let old_resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.clone()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if old_resource.kind != "container" {
+        return Err(ApiError::Conflict(
+            "only Docker containers can be configured".to_owned(),
+        ));
+    }
+    let config = clean_container_config(payload);
+    if config.image.is_empty() {
+        return Err(ApiError::Validation("an image is required".to_owned()));
+    }
+    let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent_id,
+            &ServerToAgent::DockerUpdateContainer {
+                request_id,
+                resource_id: resource_id.clone(),
+                config: config.clone(),
+            },
+        )
+        .await
+    {
+        state.docker_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_docker_response(&state, request_id, rx, std::time::Duration::from_secs(300)).await?
+    {
+        DockerResponse::Operation {
+            success,
+            message,
+            resource_id: new_id,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            let mut snowflake_id = old_resource.id;
+            if let Some(new_id) = new_id.as_deref().filter(|id| *id != resource_id) {
+                if let Some(mut replacement) = agent_resource::Entity::find()
+                    .filter(agent_resource::Column::AgentId.eq(agent_id))
+                    .filter(agent_resource::Column::ResourceId.eq(new_id.to_owned()))
+                    .one(&state.db)
+                    .await?
+                {
+                    let replacement_id = replacement.id;
+                    agent_resource::Entity::delete_by_id(replacement_id)
+                        .exec(&state.db)
+                        .await?;
+                    let _ = remove_owner_avatar(&state.db, "resource", replacement_id).await;
+                    replacement.id = old_resource.id;
+                    replacement.display_name = old_resource.display_name.clone();
+                    agent_resource::ActiveModel {
+                        id: Set(replacement.id),
+                        agent_id: Set(replacement.agent_id),
+                        resource_id: Set(replacement.resource_id),
+                        name: Set(replacement.name),
+                        display_name: Set(replacement.display_name),
+                        kind: Set(replacement.kind),
+                        state: Set(replacement.state),
+                        status: Set(replacement.status),
+                        cpu_percent: Set(replacement.cpu_percent),
+                        memory_used_bytes: Set(replacement.memory_used_bytes),
+                        memory_total_bytes: Set(replacement.memory_total_bytes),
+                        disk_used_bytes: Set(replacement.disk_used_bytes),
+                        disk_total_bytes: Set(replacement.disk_total_bytes),
+                        uptime_seconds: Set(replacement.uptime_seconds),
+                        node: Set(replacement.node),
+                        image: Set(replacement.image),
+                        vmid: Set(replacement.vmid),
+                        updated_at: Set(replacement.updated_at),
+                    }
+                    .insert(&state.db)
+                    .await?;
+                    snowflake_id = old_resource.id;
+                }
+            }
+            audit(
+                &state.db,
+                Some(project_id),
+                Some(auth_session.user.id),
+                "docker.container.update",
+                Some(agent.id.to_string()),
+                json!({
+                    "agent": agent.name,
+                    "resource_id": resource_id,
+                    "container_id": new_id,
+                    "image": config.image,
+                }),
+            )
+            .await;
+            Ok(Json(json!({
+                "ok": true,
+                "message": message,
+                "resource_id": new_id,
+                "id": snowflake_id.to_string(),
+            })))
+        }
+        _ => Err(ApiError::Upstream("unexpected agent response".to_owned())),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FilePathQuery {
+    pub path: String,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+}
+
+async fn check_file_resource(
+    state: &AppState,
+    agent_id: i64,
+    resource_id: Option<&str>,
+) -> ApiResult<()> {
+    let Some(resource_id) = resource_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    let resource = agent_resource::Entity::find()
+        .filter(agent_resource::Column::AgentId.eq(agent_id))
+        .filter(agent_resource::Column::ResourceId.eq(resource_id.to_owned()))
+        .one(&state.db)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    if resource.kind != "container" {
+        return Err(ApiError::Conflict(
+            "files are only available for Docker containers and the host".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+async fn begin_file_request(
+    state: &AppState,
+    agent_id: i64,
+) -> ApiResult<(i64, oneshot::Receiver<FileResponse>)> {
+    let connection_id = state
+        .agent_hub
+        .connection_id(&agent_id)
+        .await
+        .ok_or_else(|| ApiError::Conflict("agent is offline".to_owned()))?;
+    let request_id = next_id();
+    let rx = state
+        .file_hub
+        .register(request_id, agent_id, connection_id)
+        .await;
+    Ok((request_id, rx))
+}
+
+async fn await_file_response(
+    state: &AppState,
+    request_id: i64,
+    rx: oneshot::Receiver<FileResponse>,
+) -> ApiResult<FileResponse> {
+    match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+        Ok(Ok(FileResponse::Failed(message))) => Err(ApiError::Upstream(message)),
+        Ok(Ok(response)) => Ok(response),
+        Ok(Err(_)) => {
+            state.file_hub.cancel(request_id).await;
+            Err(ApiError::Upstream(
+                "agent connection closed before replying".to_owned(),
+            ))
+        }
+        Err(_) => {
+            state.file_hub.cancel(request_id).await;
+            Err(ApiError::Upstream(
+                "timed out waiting for the agent to reply".to_owned(),
+            ))
+        }
+    }
+}
+
+pub async fn file_list(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Query(query): Query<FilePathQuery>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesRead,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, query.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileList {
+                request_id,
+                resource_id: query.resource_id,
+                path: query.path,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Entries {
+            success,
+            message,
+            entries,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "entries": entries })))
+        }
+        FileResponse::Content {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Err(ApiError::Upstream("unexpected agent response".to_owned()))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
+    }
+}
+
+pub async fn file_read(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Query(query): Query<FilePathQuery>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesRead,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, query.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileRead {
+                request_id,
+                resource_id: query.resource_id,
+                path: query.path,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Content {
+            success,
+            message,
+            content,
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "content": content })))
+        }
+        FileResponse::Entries {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Err(ApiError::Upstream("unexpected agent response".to_owned()))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileWriteRequest {
+    pub path: String,
+    pub content: String,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+}
+
+pub async fn file_write(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<FileWriteRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesWrite,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, payload.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileWrite {
+                request_id,
+                resource_id: payload.resource_id,
+                path: payload.path,
+                content: payload.content,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Entries {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Content {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileCreateRequest {
+    pub path: String,
+    #[serde(default)]
+    pub directory: bool,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+}
+
+pub async fn file_create(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<FileCreateRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesWrite,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, payload.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileCreate {
+                request_id,
+                resource_id: payload.resource_id,
+                path: payload.path,
+                directory: payload.directory,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Entries {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Content {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileDeleteRequest {
+    pub path: String,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+}
+
+pub async fn file_delete(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<FileDeleteRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesWrite,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, payload.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileDelete {
+                request_id,
+                resource_id: payload.resource_id,
+                path: payload.path,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Entries {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Content {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileTransferRequest {
+    pub from_path: String,
+    pub to_path: String,
+    #[serde(default)]
+    pub copy: bool,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+}
+
+pub async fn file_transfer(
+    State(state): State<AppState>,
+    auth_session: AuthSession,
+    Path((project_id, agent_id)): Path<(i64, i64)>,
+    Json(payload): Json<FileTransferRequest>,
+) -> ApiResult<Json<Value>> {
+    require_permission(
+        &state.db,
+        project_id,
+        auth_session.user.id,
+        Permission::FilesWrite,
+    )
+    .await?;
+    let agent = find_project_agent(&state, project_id, agent_id).await?;
+    check_file_resource(&state, agent.id, payload.resource_id.as_deref()).await?;
+    let (request_id, rx) = begin_file_request(&state, agent.id).await?;
+    if !state
+        .agent_hub
+        .send(
+            &agent.id,
+            &ServerToAgent::FileTransfer {
+                request_id,
+                resource_id: payload.resource_id,
+                from_path: payload.from_path,
+                to_path: payload.to_path,
+                copy: payload.copy,
+            },
+        )
+        .await
+    {
+        state.file_hub.cancel(request_id).await;
+        return Err(ApiError::Conflict("agent is not connected".to_owned()));
+    }
+    match await_file_response(&state, request_id, rx).await? {
+        FileResponse::Entries {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Content {
+            success, message, ..
+        } => {
+            if !success {
+                return Err(ApiError::Upstream(message));
+            }
+            Ok(Json(json!({ "ok": true })))
+        }
+        FileResponse::Failed(message) => Err(ApiError::Upstream(message)),
     }
 }
 

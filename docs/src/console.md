@@ -48,6 +48,34 @@ Server → client:
 The terminal font uses JetBrains Mono with Symbols Nerd Font as a fallback so
 Nerd Font glyphs render. Other UI headings and labels use non-Nerd fonts.
 
+## Files
+
+The same panel has a **Files** button next to VNC and Console. It opens a
+full-filesystem browser and editor for the host or, on a running Docker
+container page, for that container's filesystem. The editor is CodeMirror and
+reads/writes text files as base64-encoded payloads through the agent RPC
+channel.
+
+Operations include browsing directories, viewing and saving files, creating
+new files or folders, deleting entries, copying paths, and using an in-panel
+clipboard to copy or move entries. Copying a path into itself and deleting the
+filesystem root are rejected.
+
+Access is split between `files.read` (browse and view) and `files.write`
+(create, edit, copy, move, delete):
+
+```text
+GET  /api/projects/{project_id}/agents/{agent_id}/files?path=/etc
+GET  /api/projects/{project_id}/agents/{agent_id}/files/read?path=/etc/hosts
+PUT  /api/projects/{project_id}/agents/{agent_id}/files/write
+POST /api/projects/{project_id}/agents/{agent_id}/files/create
+POST /api/projects/{project_id}/agents/{agent_id}/files/delete
+POST /api/projects/{project_id}/agents/{agent_id}/files/transfer
+```
+
+Pass `resource_id=<container-id>` (query or JSON body depending on the
+endpoint) to target a Docker container instead of the host.
+
 ## VNC
 
 The VNC panel embeds the official noVNC web UI from vendored static assets
