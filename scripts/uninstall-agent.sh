@@ -1,5 +1,5 @@
 #!/bin/sh
-# mangez-agent uninstaller.
+# managez-agent uninstaller.
 #
 # Usage:
 #   # Remove a system install (run as root):
@@ -17,7 +17,7 @@ MODE="auto"
 
 usage() {
 	cat <<'EOF'
-Stop and remove a mangez-agent installation (launcher, config, and service).
+Stop and remove a managez-agent installation (launcher, config, and service).
 
 Options:
   --mode MODE   Which installation to remove:
@@ -28,7 +28,7 @@ Options:
 
 Notes:
   - System installs must be uninstalled with sudo.
-  - This does not delete the machine entry on the mangez server; remove it in the UI.
+  - This does not delete the machine entry on the managez.org server; remove it in the UI.
 EOF
 }
 
@@ -72,18 +72,18 @@ case "$MODE" in
 			echo "error: --mode system must run as root (use sudo)" >&2
 			exit 1
 		fi
-		BIN_PATH="/usr/local/bin/mangez-agent"
-		CONFIG_PATH="/etc/mangez/agent.json"
-		CACHE_DIR="/var/cache/mangez-agent"
+		BIN_PATH="/usr/local/bin/managez-agent"
+		CONFIG_PATH="/etc/managez/agent.json"
+		CACHE_DIR="/var/cache/managez-agent"
 		;;
 	user)
 		if [ -z "${HOME:-}" ]; then
 			echo "error: HOME must be set for --mode user" >&2
 			exit 1
 		fi
-		BIN_PATH="$HOME/.local/bin/mangez-agent"
-		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/mangez/agent.json"
-		CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/mangez-agent"
+		BIN_PATH="$HOME/.local/bin/managez-agent"
+		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/managez/agent.json"
+		CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/managez-agent"
 		;;
 esac
 
@@ -91,17 +91,17 @@ OS_RAW="$(uname -s)"
 case "$OS_RAW" in
 	Darwin)
 		if [ "$MODE" = "system" ]; then
-			PLIST="/Library/LaunchDaemons/com.mangez.agent.plist"
+			PLIST="/Library/LaunchDaemons/com.managez.agent.plist"
 			DOMAIN="system"
 			launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
-			launchctl bootout "system/com.mangez.agent" >/dev/null 2>&1 || true
+			launchctl bootout "system/com.managez.agent" >/dev/null 2>&1 || true
 			launchctl unload "$PLIST" >/dev/null 2>&1 || true
 			rm -f "$PLIST"
 		else
-			PLIST="$HOME/Library/LaunchAgents/com.mangez.agent.plist"
+			PLIST="$HOME/Library/LaunchAgents/com.managez.agent.plist"
 			DOMAIN="gui/$(id -u)"
 			launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
-			launchctl bootout "$DOMAIN/com.mangez.agent" >/dev/null 2>&1 || true
+			launchctl bootout "$DOMAIN/com.managez.agent" >/dev/null 2>&1 || true
 			launchctl unload "$PLIST" >/dev/null 2>&1 || true
 			rm -f "$PLIST"
 		fi
@@ -109,20 +109,20 @@ case "$OS_RAW" in
 	Linux)
 		if [ "$MODE" = "system" ]; then
 			if command -v systemctl >/dev/null 2>&1; then
-				systemctl disable --now mangez-agent.service >/dev/null 2>&1 || true
-				systemctl stop mangez-agent.service >/dev/null 2>&1 || true
+				systemctl disable --now managez-agent.service >/dev/null 2>&1 || true
+				systemctl stop managez-agent.service >/dev/null 2>&1 || true
 			fi
-			rm -f /etc/systemd/system/mangez-agent.service
+			rm -f /etc/systemd/system/managez-agent.service
 			if command -v systemctl >/dev/null 2>&1; then
 				systemctl daemon-reload >/dev/null 2>&1 || true
 			fi
 		else
 			UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 			if command -v systemctl >/dev/null 2>&1; then
-				systemctl --user disable --now mangez-agent.service >/dev/null 2>&1 || true
-				systemctl --user stop mangez-agent.service >/dev/null 2>&1 || true
+				systemctl --user disable --now managez-agent.service >/dev/null 2>&1 || true
+				systemctl --user stop managez-agent.service >/dev/null 2>&1 || true
 			fi
-			rm -f "$UNIT_DIR/mangez-agent.service"
+			rm -f "$UNIT_DIR/managez-agent.service"
 			if command -v systemctl >/dev/null 2>&1; then
 				systemctl --user daemon-reload >/dev/null 2>&1 || true
 			fi
@@ -135,15 +135,15 @@ esac
 
 # Stop any process that was started outside the service manager (for example
 # a user install in another terminal).
-pkill -x mangez-agent >/dev/null 2>&1 || true
+pkill -x managez-agent >/dev/null 2>&1 || true
 
 rm -f "$BIN_PATH"
 rm -f "$CONFIG_PATH"
 rmdir "$(dirname "$CONFIG_PATH")" >/dev/null 2>&1 || true
 rm -rf "$CACHE_DIR"
 
-echo "mangez-agent (${MODE} install) removed."
+echo "managez-agent (${MODE} install) removed."
 echo "Launcher: $BIN_PATH"
 echo "Config: $CONFIG_PATH"
 echo "Cache: $CACHE_DIR"
-echo "Remove the machine entry in the mangez UI if it is no longer needed."
+echo "Remove the machine entry in the managez.org UI if it is no longer needed."

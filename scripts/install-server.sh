@@ -1,7 +1,7 @@
 #!/bin/sh
-# mangez-server installer for Linux x86_64.
+# managez-server installer for Linux x86_64.
 #
-# Installs a prebuilt mangez-server binary together with the static web UI
+# Installs a prebuilt managez-server binary together with the static web UI
 # (served by the server itself, no nginx/Node required), writes a systemd
 # service, and provisions a local PostgreSQL database when no DATABASE_URL is
 # supplied. The server runs migrations automatically on startup.
@@ -9,11 +9,11 @@ set -eu
 # Keep running if the invoking SSH session disappears mid-install.
 trap '' HUP
 
-RELEASE_BASE_URL="${MANGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/mangez/releases/download}"
-ASSET_NAME="mangez-server-linux-x86_64.tar.gz"
-SERVICE_NAME="mangez-server"
-PREFIX="/opt/mangez"
-CONFIG_DIR="/etc/mangez"
+RELEASE_BASE_URL="${MANAGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/managez/releases/download}"
+ASSET_NAME="managez-server-linux-x86_64.tar.gz"
+SERVICE_NAME="managez-server"
+PREFIX="/opt/managez"
+CONFIG_DIR="/etc/managez"
 VERSION=""
 ARCHIVE=""
 PUBLIC_URL=""
@@ -26,7 +26,7 @@ UPDATE=0
 
 usage() {
 	cat <<'EOF'
-Install or upgrade the mangez server on Linux x86_64.
+Install or upgrade the managez server on Linux x86_64.
 
 Usage:
   install-server.sh [options]
@@ -34,16 +34,16 @@ Usage:
 Options:
   --version VERSION       Install a specific release (e.g. 0.1.0, v0.1.0 or
                           main-nightly). Defaults to the latest GitHub release.
-  --archive PATH          Install from a local mangez-server-linux-x86_64.tar.gz
+  --archive PATH          Install from a local managez-server-linux-x86_64.tar.gz
                           bundle instead of downloading from GitHub.
   --public-url URL        Public URL where users and agents reach the server
                           (default: http://localhost:8080, or keep existing).
   --database-url URL      PostgreSQL connection string. If omitted, the script
                           installs/configures local PostgreSQL when needed, or
-                          preserves the existing /etc/mangez/server.env value.
+                          preserves the existing /etc/managez/server.env value.
   --bind-addr ADDR        Listen address (default: 0.0.0.0:8080).
-  --prefix DIR            Install directory (default: /opt/mangez).
-  --config-dir DIR        Config directory (default: /etc/mangez).
+  --prefix DIR            Install directory (default: /opt/managez).
+  --config-dir DIR        Config directory (default: /etc/managez).
   --no-postgres           Never install/configure PostgreSQL; a database URL
                           must be supplied or already present.
   --no-service            Do not create/start a systemd unit (useful for tests
@@ -54,7 +54,7 @@ Options:
   -h, --help              Show this help.
 
 Environment:
-  MANGEZ_RELEASE_BASE_URL Override the GitHub releases download base URL.
+  MANAGEZ_RELEASE_BASE_URL Override the GitHub releases download base URL.
 EOF
 }
 
@@ -154,7 +154,7 @@ EXISTING_SESSION_TTL="$(read_env_value SESSION_TTL_DAYS)"
 ENV_EXISTS=0
 [ -f "$ENV_FILE" ] && ENV_EXISTS=1
 INSTALL_EXISTS=0
-if [ -x "$PREFIX/mangez-server" ] || [ "$ENV_EXISTS" -eq 1 ] || [ -f "$UNIT_FILE" ]; then
+if [ -x "$PREFIX/managez-server" ] || [ "$ENV_EXISTS" -eq 1 ] || [ -f "$UNIT_FILE" ]; then
 	INSTALL_EXISTS=1
 fi
 if [ "$UPDATE" -eq 1 ] && [ "$INSTALL_EXISTS" -eq 0 ]; then
@@ -181,26 +181,26 @@ fi
 
 # Run the actual installation in a transient systemd unit so a dropped SSH
 # connection cannot cancel it halfway through. The caller waits for the unit
-# (when still connected) and gets its log; set MANGEZ_INSTALL_FOREGROUND=1 to
+# (when still connected) and gets its log; set MANAGEZ_INSTALL_FOREGROUND=1 to
 # skip detaching for debugging.
-if [ "${MANGEZ_INSTALL_DETACHED:-0}" != "1" ] && [ "${MANGEZ_INSTALL_FOREGROUND:-0}" != "1" ] && [ "$NO_SERVICE" -eq 0 ] && [ -f "$0" ] && [ -r "$0" ] && command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-	SELF_COPY="$(mktemp "${TMPDIR:-/tmp}/mangez-install-server.XXXXXX")"
+if [ "${MANAGEZ_INSTALL_DETACHED:-0}" != "1" ] && [ "${MANAGEZ_INSTALL_FOREGROUND:-0}" != "1" ] && [ "$NO_SERVICE" -eq 0 ] && [ -f "$0" ] && [ -r "$0" ] && command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+	SELF_COPY="$(mktemp "${TMPDIR:-/tmp}/managez-install-server.XXXXXX")"
 	cp "$0" "$SELF_COPY"
 	chmod 0700 "$SELF_COPY"
-	INSTALL_UNIT="mangez-install-$(date +%s)-$$"
-	INSTALL_LOG="/var/log/mangez-install.log"
+	INSTALL_UNIT="managez-install-$(date +%s)-$$"
+	INSTALL_LOG="/var/log/managez-install.log"
 	if ! : > "$INSTALL_LOG" 2>/dev/null; then
-		INSTALL_LOG="$(dirname "$SELF_COPY")/mangez-install.$$.log"
+		INSTALL_LOG="$(dirname "$SELF_COPY")/managez-install.$$.log"
 		: > "$INSTALL_LOG"
 	fi
 	log "Starting detached installation in systemd unit $INSTALL_UNIT"
 	log "Installation log: $INSTALL_LOG"
 	set +e
 	systemd-run --quiet --collect --wait --unit="$INSTALL_UNIT" \
-		--description="mangez server installation" \
+		--description="managez server installation" \
 		--property="StandardOutput=append:$INSTALL_LOG" \
 		--property="StandardError=append:$INSTALL_LOG" \
-		--setenv="MANGEZ_INSTALL_DETACHED=1" \
+		--setenv="MANAGEZ_INSTALL_DETACHED=1" \
 		/bin/sh "$SELF_COPY" "$@"
 	status=$?
 	set -e
@@ -211,7 +211,7 @@ if [ "${MANGEZ_INSTALL_DETACHED:-0}" != "1" ] && [ "${MANGEZ_INSTALL_FOREGROUND:
 	exit "$status"
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mangez-server-install.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/managez-server-install.XXXXXX")"
 cleanup() {
 	rm -rf "$WORK_DIR"
 }
@@ -264,8 +264,8 @@ fi
 EXTRACT_DIR="$WORK_DIR/package"
 mkdir -p "$EXTRACT_DIR"
 tar -xzf "$PACKAGE_ARCHIVE" -C "$EXTRACT_DIR"
-if [ ! -f "$EXTRACT_DIR/mangez-server" ] || [ ! -f "$EXTRACT_DIR/web/index.html" ]; then
-	die "invalid server package: expected mangez-server and web/index.html"
+if [ ! -f "$EXTRACT_DIR/managez-server" ] || [ ! -f "$EXTRACT_DIR/web/index.html" ]; then
+	die "invalid server package: expected managez-server and web/index.html"
 fi
 
 if [ "$UPDATE" -eq 1 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
@@ -281,9 +281,9 @@ else
 	log "Installing server to $PREFIX"
 fi
 mkdir -p "$PREFIX"
-cp "$EXTRACT_DIR/mangez-server" "$PREFIX/mangez-server.new"
-chmod 0755 "$PREFIX/mangez-server.new"
-mv -f "$PREFIX/mangez-server.new" "$PREFIX/mangez-server"
+cp "$EXTRACT_DIR/managez-server" "$PREFIX/managez-server.new"
+chmod 0755 "$PREFIX/managez-server.new"
+mv -f "$PREFIX/managez-server.new" "$PREFIX/managez-server"
 rm -rf "$PREFIX/web.new" "$PREFIX/web.old"
 cp -R "$EXTRACT_DIR/web" "$PREFIX/web.new"
 find "$PREFIX/web.new" -type d -exec chmod 0755 {} +
@@ -351,18 +351,18 @@ ensure_postgres() {
 
 	command -v runuser >/dev/null 2>&1 || die "runuser is required to configure local PostgreSQL"
 	DB_PASS="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32)"
-	HAS_ROLE="$(runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'mangez'" 2>/dev/null | tr -d '[:space:]')"
+	HAS_ROLE="$(runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'managez'" 2>/dev/null | tr -d '[:space:]')"
 	if [ "$HAS_ROLE" = "1" ]; then
-		runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "ALTER ROLE mangez WITH LOGIN PASSWORD '$DB_PASS'" >/dev/null
+		runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "ALTER ROLE managez WITH LOGIN PASSWORD '$DB_PASS'" >/dev/null
 	else
-		runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE mangez LOGIN PASSWORD '$DB_PASS'" >/dev/null
+		runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE ROLE managez LOGIN PASSWORD '$DB_PASS'" >/dev/null
 	fi
-	HAS_DB="$(runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'mangez'" 2>/dev/null | tr -d '[:space:]')"
+	HAS_DB="$(runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'managez'" 2>/dev/null | tr -d '[:space:]')"
 	if [ "$HAS_DB" != "1" ]; then
-		runuser -u postgres -- createdb -O mangez mangez >/dev/null
+		runuser -u postgres -- createdb -O managez managez >/dev/null
 	fi
-	DATABASE_URL="postgres://mangez:${DB_PASS}@127.0.0.1:5432/mangez"
-	log "Provisioned local PostgreSQL database and user 'mangez'"
+	DATABASE_URL="postgres://managez:${DB_PASS}@127.0.0.1:5432/managez"
+	log "Provisioned local PostgreSQL database and user 'managez'"
 }
 
 if [ -z "$DATABASE_URL" ]; then
@@ -450,7 +450,7 @@ if [ "$NO_SERVICE" -eq 1 ]; then
 		log "Installed files without a service."
 	fi
 	echo "Run manually with:"
-	echo "  set -a; . '$ENV_FILE'; set +a; '$PREFIX/mangez-server'"
+	echo "  set -a; . '$ENV_FILE'; set +a; '$PREFIX/managez-server'"
 	echo "Then open $PUBLIC_URL"
 	exit 0
 fi
@@ -458,27 +458,27 @@ fi
 if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
 	log "systemd not available; installed files without a service unit."
 	echo "Run manually with:"
-	echo "  set -a; . '$ENV_FILE'; set +a; '$PREFIX/mangez-server'"
+	echo "  set -a; . '$ENV_FILE'; set +a; '$PREFIX/managez-server'"
 	exit 0
 fi
 
-if ! id -u mangez >/dev/null 2>&1; then
+if ! id -u managez >/dev/null 2>&1; then
 	NOLOGIN="$(command -v nologin || echo /sbin/nologin)"
-	useradd --system --home-dir "$PREFIX" --shell "$NOLOGIN" mangez
+	useradd --system --home-dir "$PREFIX" --shell "$NOLOGIN" managez
 fi
 chown -R root:root "$PREFIX"
-chown root:mangez "$ENV_FILE"
+chown root:managez "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
-UPDATE_HELPER="/usr/local/lib/mangez-update"
-SUDOERS_FILE="/etc/sudoers.d/mangez-update"
+UPDATE_HELPER="/usr/local/lib/managez-update"
+SUDOERS_FILE="/etc/sudoers.d/managez-update"
 log "Installing web update helper $UPDATE_HELPER"
 mkdir -p "$(dirname "$UPDATE_HELPER")"
 cat > "$UPDATE_HELPER" <<EOF
 #!/bin/sh
-# Triggered by the mangez server (as root via sudo) to update itself.
+# Triggered by the managez server (as root via sudo) to update itself.
 set -eu
-TAG="\${1:?usage: mangez-update TAG}"
+TAG="\${1:?usage: managez-update TAG}"
 case "\$TAG" in
 main-nightly) ;;
 v*)
@@ -497,9 +497,9 @@ if [ "\${2:-}" != "--apply" ]; then
 		echo "systemd-run is required for self-updates" >&2
 		exit 1
 	fi
-	exec systemd-run --quiet --collect --unit "mangez-update-\$(date +%s)" /bin/sh "\$HELPER" "\$TAG" --apply
+	exec systemd-run --quiet --collect --unit "managez-update-\$(date +%s)" /bin/sh "\$HELPER" "\$TAG" --apply
 fi
-WORK_DIR=\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-update.XXXXXX")
+WORK_DIR=\$(mktemp -d "\${TMPDIR:-/tmp}/managez-update.XXXXXX")
 cleanup() { rm -rf "\$WORK_DIR"; }
 trap cleanup EXIT INT TERM
 SCRIPT="\$WORK_DIR/install-server.sh"
@@ -513,13 +513,13 @@ else
 	echo "curl or wget is required" >&2
 	exit 1
 fi
-MANGEZ_INSTALL_DETACHED=1 sh "\$SCRIPT" --update --version "\$TAG" --prefix "\$PREFIX" --config-dir "\$CONFIG_DIR"
+MANAGEZ_INSTALL_DETACHED=1 sh "\$SCRIPT" --update --version "\$TAG" --prefix "\$PREFIX" --config-dir "\$CONFIG_DIR"
 EOF
 chmod 0755 "$UPDATE_HELPER"
 mkdir -p /etc/sudoers.d
 cat > "$SUDOERS_FILE" <<EOF
-mangez ALL=(root) NOPASSWD: $UPDATE_HELPER main-nightly
-mangez ALL=(root) NOPASSWD: $UPDATE_HELPER v*
+managez ALL=(root) NOPASSWD: $UPDATE_HELPER main-nightly
+managez ALL=(root) NOPASSWD: $UPDATE_HELPER v*
 EOF
 chmod 0440 "$SUDOERS_FILE"
 if command -v visudo >/dev/null 2>&1; then
@@ -529,17 +529,17 @@ fi
 log "Installing systemd unit $UNIT_FILE"
 cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=mangez server
+Description=managez server
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=mangez
-Group=mangez
+User=managez
+Group=managez
 WorkingDirectory=$PREFIX
 EnvironmentFile=$ENV_FILE
-ExecStart=$PREFIX/mangez-server
+ExecStart=$PREFIX/managez-server
 Restart=always
 RestartSec=5
 PrivateTmp=true
@@ -558,9 +558,9 @@ if [ "$UPDATE" -eq 1 ]; then
 	if ! systemctl is-active --quiet "$SERVICE_NAME"; then
 		die "$SERVICE_NAME failed to start after update; inspect: journalctl -u $SERVICE_NAME -n 100 --no-pager"
 	fi
-	log "mangez server updated and restarted"
+	log "managez server updated and restarted"
 else
-	log "mangez server installed and started"
+	log "managez server installed and started"
 fi
 echo "Open: $PUBLIC_URL"
 echo "Logs: journalctl -u $SERVICE_NAME -f"

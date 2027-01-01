@@ -1,18 +1,18 @@
 openapi: 3.0.3
 info:
-  title: mangez API
+  title: managez.org API
   version: 0.1.0
   description: |
-    HTTP and WebSocket API for **mangez**, a self-hosted host management
+    HTTP and WebSocket API for **managez.org**, a self-hosted host management
     platform for standalone machines, Docker and Proxmox VE.
 
     All REST endpoints are mounted under `/api`. Browser sessions use the
-    `mangez_session` HttpOnly cookie. Agents authenticate their outbound
+    `managez_session` HttpOnly cookie. Agents authenticate their outbound
     WebSocket connection with the per-machine API key. IDs are 64-bit
     snowflakes represented as JSON strings.
   license:
     name: MIT
-    url: https://github.com/lbirkert/mangez/blob/main/LICENSE
+    url: https://github.com/lbirkert/managez/blob/main/LICENSE
 servers:
   - url: /api
     description: Same-origin API
@@ -1099,6 +1099,66 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /projects/{project_id}/roles:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      tags: [Members]
+      summary: List project roles and their configured permission rules
+      responses:
+        '200':
+          description: Roles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles]
+                properties:
+                  roles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoleInfo'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /projects/{project_id}/roles/{role}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: role
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [admin, operator, viewer]
+    patch:
+      tags: [Members]
+      summary: Update the default permission rules for a project role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rules]
+              properties:
+                rules:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/PermissionRule'
+      responses:
+        '200':
+          description: Role permission rules updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role]
+                properties:
+                  role:
+                    $ref: '#/components/schemas/RoleInfo'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /projects/{project_id}/guest:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -2014,7 +2074,7 @@ paths:
       tags: [Agent bootstrap]
       summary: Agent outbound WebSocket connection
       description: |
-        Upgraded by `mangez-agent`. The server sends a `connected` message with
+        Upgraded by `managez-agent`. The server sends a `connected` message with
         `protocol_version`, `heartbeat_interval_seconds` and `server_version`.
         Agents send heartbeats containing metrics and virtualization snapshots
         and respond to terminal, VNC, power and update messages.
@@ -2159,10 +2219,10 @@ paths:
               properties:
                 otp:
                   type: string
-                  description: Code printed by `/opt/mangez/mangez-server config-otp` on the server (valid 5 minutes without activity).
+                  description: Code printed by `/opt/managez/managez-server config-otp` on the server (valid 5 minutes without activity).
       responses:
         '200':
-          description: Config session cookie `mangez_config_session` is set
+          description: Config session cookie `managez_config_session` is set
           headers:
             Set-Cookie:
               schema:
@@ -2345,18 +2405,18 @@ components:
     cookieAuth:
       type: apiKey
       in: cookie
-      name: mangez_session
+      name: managez_session
     agentToken:
       type: apiKey
       in: header
-      name: x-mangez-agent-token
+      name: x-managez-agent-token
     bearerAuth:
       type: http
       scheme: bearer
     configAuth:
       type: apiKey
       in: cookie
-      name: mangez_config_session
+      name: managez_config_session
   parameters:
     ProjectId:
       name: project_id
@@ -2669,6 +2729,21 @@ components:
             type: string
         shared:
           type: boolean
+    RoleInfo:
+      type: object
+      required: [role, permissions, rules]
+      properties:
+        role:
+          type: string
+          enum: [owner, admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionRule'
     Member:
       type: object
       required: [user_id, email, display_name, avatar_url, role, is_guest, permission_rules, permissions, created_at]

@@ -2631,6 +2631,196 @@ body.resizing-sidebar {
 	color: var(--color-offline);
 }
 
+.rule-builder {
+	display: flex;
+	align-items: flex-end;
+	gap: 0.6rem;
+	flex-wrap: wrap;
+}
+
+.rule-field {
+	display: grid;
+	gap: 0.28rem;
+	min-width: 0;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 0.68rem;
+	letter-spacing: 0.04em;
+}
+
+.rule-field select,
+.rule-field input {
+	min-height: 32px;
+	padding-top: 0.25rem;
+	padding-bottom: 0.25rem;
+	font-size: 0.76rem;
+}
+
+.rule-field-entity-kind select {
+	min-width: 92px;
+}
+
+.rule-field-permission select {
+	min-width: 190px;
+}
+
+.rule-entity-fixed {
+	display: flex;
+	align-items: center;
+	min-height: 32px;
+	color: var(--text-2);
+	font-family: var(--font-display);
+	font-size: 0.78rem;
+	letter-spacing: 0;
+}
+
+.entity-picker {
+	position: relative;
+	flex: 1 1 240px;
+	max-width: 340px;
+}
+
+.entity-picker-control {
+	position: relative;
+}
+
+.entity-picker-control input {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.entity-options {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	right: 0;
+	z-index: 30;
+	display: grid;
+	gap: 2px;
+	max-height: 240px;
+	overflow-y: auto;
+	padding: 0.25rem;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius-2);
+	background: var(--surface-2);
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.entity-option {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	width: 100%;
+	padding: 0.35rem 0.45rem;
+	border: 1px solid transparent;
+	border-radius: var(--radius-2);
+	background: transparent;
+	color: var(--text);
+	text-align: left;
+	cursor: pointer;
+}
+
+.entity-option:hover,
+.entity-option.active {
+	background: var(--surface-hover);
+	border-color: var(--border);
+}
+
+.entity-option-text {
+	display: grid;
+	gap: 0.05rem;
+	min-width: 0;
+	font-size: 0.78rem;
+}
+
+.entity-option-text strong,
+.entity-option-text span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.entity-option-empty {
+	padding: 0.35rem 0.45rem;
+	margin: 0;
+}
+
+.entity-selected {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.flat-rule-row {
+	display: grid;
+	grid-template-columns: minmax(170px, 1.2fr) 64px minmax(150px, 1fr) auto;
+	align-items: center;
+	gap: 0.55rem;
+	padding: 0.42rem 0.55rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-2);
+	background: var(--bg-sub);
+}
+
+.rule-entity {
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-width: 0;
+}
+
+.rule-entity-text {
+	display: grid;
+	gap: 0.05rem;
+	min-width: 0;
+	font-size: 0.78rem;
+}
+
+.rule-entity-text strong,
+.rule-entity-text span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.rule-remove {
+	justify-self: end;
+}
+
+.role-list {
+	display: grid;
+	gap: 0.65rem;
+}
+
+.role-card {
+	display: grid;
+	gap: 0.45rem;
+	padding: 0.7rem 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-2);
+	background: var(--bg-sub);
+}
+
+.role-card-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.6rem;
+}
+
+.guest-member-row {
+	margin-top: 0.55rem;
+}
+
+@media (max-width: 860px) {
+	.flat-rule-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.flat-rule-row .rule-label {
+		grid-column: 1 / -1;
+	}
+}
 @media (max-width: 860px) {
 	.config-grid {
 		grid-template-columns: 1fr;

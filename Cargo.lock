@@ -2351,7 +2351,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-agent"
+name = "managez-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2360,7 +2360,7 @@ dependencies = [
  "clap",
  "des",
  "futures-util",
- "mangez-core",
+ "managez-core",
  "portable-pty",
  "reqwest",
  "serde",
@@ -2373,7 +2373,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-auth"
+name = "managez-auth"
 version = "0.1.0"
 dependencies = [
  "argon2 0.5.3",
@@ -2385,7 +2385,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-core"
+name = "managez-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -2396,10 +2396,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-db"
+name = "managez-db"
 version = "0.1.0"
 dependencies = [
- "mangez-migration",
+ "managez-migration",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -2407,7 +2407,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-migration"
+name = "managez-migration"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -2415,18 +2415,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "mangez-providers"
+name = "managez-providers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "mangez-core",
+ "managez-core",
  "serde",
  "serde_json",
  "thiserror 2.0.27",
 ]
 
 [[package]]
-name = "mangez-server"
+name = "managez-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2437,10 +2437,10 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "lettre",
- "mangez-auth",
- "mangez-core",
- "mangez-db",
- "mangez-providers",
+ "managez-auth",
+ "managez-core",
+ "managez-db",
+ "managez-providers",
  "md-5 0.10.6",
  "reqwest",
  "sea-orm",

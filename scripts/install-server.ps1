@@ -1,6 +1,6 @@
-# mangez-server installer for Windows x86_64.
+# managez-server installer for Windows x86_64.
 #
-# Downloads a prebuilt mangez-server bundle (including the static web UI),
+# Downloads a prebuilt managez-server bundle (including the static web UI),
 # installs it under Program Files, writes a .env configuration file, and
 # registers a startup scheduled task that keeps the server running.
 #
@@ -13,7 +13,7 @@ param(
     [string]$PublicUrl = "",
     [string]$DatabaseUrl = "",
     [string]$BindAddr = "",
-    [string]$Prefix = "$env:ProgramFiles\mangez",
+    [string]$Prefix = "$env:ProgramFiles\managez",
     [switch]$NoService,
     [switch]$Update,
     [switch]$Help
@@ -23,7 +23,7 @@ $ErrorActionPreference = "Stop"
 
 if ($Help) {
     @"
-Install or upgrade the mangez server on Windows x86_64.
+Install or upgrade the managez.org server on Windows x86_64.
 
 Usage:
   install-server.ps1 [options]
@@ -31,21 +31,21 @@ Usage:
 Options:
   -Version VERSION     Release tag or version to install (e.g. 0.1.0, v0.1.0,
                        or main-nightly). Defaults to the latest GitHub release.
-  -Archive PATH        Install from a local mangez-server-windows-x86_64.zip.
+  -Archive PATH        Install from a local managez-server-windows-x86_64.zip.
   -PublicUrl URL       Public URL where users and agents reach the server
                        (default: http://localhost:8080, or keep existing).
   -DatabaseUrl URL     PostgreSQL connection string, e.g.
-                       postgres://mangez:password@localhost:5432/mangez.
+                       postgres://managez:password@localhost:5432/managez.
                        Required unless already present in .env or DATABASE_URL.
   -BindAddr ADDR       Listen address (default: 0.0.0.0:8080).
-  -Prefix DIR          Install directory (default: %ProgramFiles%\mangez).
+  -Prefix DIR          Install directory (default: %ProgramFiles%\managez).
   -NoService           Do not register/start the scheduled task.
   -Update              Update an existing installation, preserving .env values.
   -Help                Show this help.
 
 Environment:
-  MANGEZ_RELEASE_BASE_URL  Override the GitHub releases download base URL.
-  DATABASE_URL             Used when -DatabaseUrl is omitted.
+  MANAGEZ_RELEASE_BASE_URL  Override the GitHub releases download base URL.
+  DATABASE_URL              Used when -DatabaseUrl is omitted.
 "@
     exit 0
 }
@@ -71,14 +71,14 @@ function Read-EnvFile([string]$Path) {
     return $values
 }
 
-$releaseBase = if ($env:MANGEZ_RELEASE_BASE_URL) {
-    $env:MANGEZ_RELEASE_BASE_URL.TrimEnd('/')
+$releaseBase = if ($env:MANAGEZ_RELEASE_BASE_URL) {
+    $env:MANAGEZ_RELEASE_BASE_URL.TrimEnd('/')
 } else {
-    "https://github.com/lbirkert/mangez/releases/download"
+    "https://github.com/lbirkert/managez/releases/download"
 }
 
 $envFile = Join-Path $Prefix ".env"
-if ($Update -and -not (Test-Path -LiteralPath (Join-Path $Prefix "mangez-server.exe")) -and -not (Test-Path -LiteralPath $envFile)) {
+if ($Update -and -not (Test-Path -LiteralPath (Join-Path $Prefix "managez-server.exe")) -and -not (Test-Path -LiteralPath $envFile)) {
     Fail "no existing installation found under $Prefix"
 }
 
@@ -87,20 +87,20 @@ if ($Version) {
     $tag = if ($trimmed.StartsWith("v") -or $trimmed -eq "main-nightly") { $trimmed } else { "v$trimmed" }
 } else {
     try {
-        $release = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/lbirkert/mangez/releases/latest" -Headers @{ "User-Agent" = "mangez-installer" }
+        $release = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/lbirkert/managez/releases/latest" -Headers @{ "User-Agent" = "managez-installer" }
         $tag = $release.tag_name
     } catch {
         Fail "could not determine latest release: $($_.Exception.Message). Specify -Version."
     }
 }
 
-$workDir = Join-Path ([IO.Path]::GetTempPath()) ("mangez-install-" + [guid]::NewGuid().ToString("N"))
+$workDir = Join-Path ([IO.Path]::GetTempPath()) ("managez-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 try {
-    $zipPath = if ($Archive) { $Archive } else { Join-Path $workDir "mangez-server-windows-x86_64.zip" }
+    $zipPath = if ($Archive) { $Archive } else { Join-Path $workDir "managez-server-windows-x86_64.zip" }
     if (-not $Archive) {
-        $url = "$releaseBase/$tag/mangez-server-windows-x86_64.zip"
+        $url = "$releaseBase/$tag/managez-server-windows-x86_64.zip"
         Write-Host "==> Downloading $url"
         try {
             Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zipPath
@@ -113,10 +113,10 @@ try {
 
     $extractDir = Join-Path $workDir "extract"
     Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
-    $sourceExe = Join-Path $extractDir "mangez-server.exe"
+    $sourceExe = Join-Path $extractDir "managez-server.exe"
     $sourceWeb = Join-Path $extractDir "web"
     if (-not (Test-Path -LiteralPath $sourceExe)) {
-        Fail "archive does not contain mangez-server.exe"
+        Fail "archive does not contain managez-server.exe"
     }
     if (-not (Test-Path -LiteralPath (Join-Path $sourceWeb "index.html"))) {
         Fail "archive does not contain web/index.html"
@@ -132,7 +132,7 @@ try {
         $envMap["DATABASE_URL"] = $env.DATABASE_URL
     }
     if (-not $envMap["DATABASE_URL"]) {
-        Fail "DATABASE_URL is required. Pass -DatabaseUrl 'postgres://user:password@host:5432/mangez'."
+        Fail "DATABASE_URL is required. Pass -DatabaseUrl 'postgres://user:password@host:5432/managez'."
     }
     if ($PublicUrl) {
         $envMap["PUBLIC_URL"] = $PublicUrl.TrimEnd('/')
@@ -169,13 +169,13 @@ try {
         }
     }
 
-    if (Get-ScheduledTask -TaskName "mangez-server" -ErrorAction SilentlyContinue) {
-        Write-Host "==> Stopping existing mangez-server task"
-        Stop-ScheduledTask -TaskName "mangez-server" -ErrorAction SilentlyContinue
+    if (Get-ScheduledTask -TaskName "managez-server" -ErrorAction SilentlyContinue) {
+        Write-Host "==> Stopping existing managez-server task"
+        Stop-ScheduledTask -TaskName "managez-server" -ErrorAction SilentlyContinue
     }
-    Get-Process -Name "mangez-server" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process -Name "managez-server" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-    Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $Prefix "mangez-server.exe") -Force
+    Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $Prefix "managez-server.exe") -Force
     $targetWeb = Join-Path $Prefix "web"
     if (Test-Path -LiteralPath $targetWeb) {
         Remove-Item -LiteralPath $targetWeb -Recurse -Force
@@ -203,24 +203,24 @@ if (Test-Path -LiteralPath $envFile) {
         }
     }
 }
-& (Join-Path $PSScriptRoot "mangez-server.exe")
+& (Join-Path $PSScriptRoot "managez-server.exe")
 exit $LASTEXITCODE
 '@
-    Set-Content -LiteralPath (Join-Path $Prefix "mangez-server-launcher.ps1") -Value $launcher -Encoding ASCII
+    Set-Content -LiteralPath (Join-Path $Prefix "managez-server-launcher.ps1") -Value $launcher -Encoding ASCII
 
     if ($NoService) {
-        Write-Host "==> Installed mangez-server $tag to $Prefix"
+        Write-Host "==> Installed managez-server $tag to $Prefix"
         Write-Host "Start it manually with:"
-        Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Prefix 'mangez-server-launcher.ps1')`""
+        Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Prefix 'managez-server-launcher.ps1')`""
     } else {
-        Write-Host "==> Registering mangez-server scheduled task"
-        $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Prefix 'mangez-server-launcher.ps1')`"" -WorkingDirectory $Prefix
+        Write-Host "==> Registering managez-server scheduled task"
+        $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $Prefix 'managez-server-launcher.ps1')`"" -WorkingDirectory $Prefix
         $trigger = New-ScheduledTaskTrigger -AtStartup
         $taskPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
-        Register-ScheduledTask -TaskName "mangez-server" -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
-        Start-ScheduledTask -TaskName "mangez-server"
-        Write-Host "==> Installed and started mangez-server $tag at $envMap['PUBLIC_URL']"
+        Register-ScheduledTask -TaskName "managez-server" -Action $action -Trigger $trigger -Principal $taskPrincipal -Settings $settings -Force | Out-Null
+        Start-ScheduledTask -TaskName "managez-server"
+        Write-Host "==> Installed and started managez-server $tag at $envMap['PUBLIC_URL']"
     }
 } finally {
     if (Test-Path -LiteralPath $workDir) {

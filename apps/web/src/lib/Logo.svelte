@@ -3,13 +3,13 @@
 </script>
 
 <svg
-	class="mangez-logo"
+	class="managez-logo"
 	width={size}
 	height={size}
 	viewBox="-40 -79 940 940"
 	fill="none"
 	role="img"
-	aria-label="mangez"
+	aria-label="managez.org"
 >
 	<!-- white sticker outline behind the black artwork -->
 	<g fill="#ffffff" stroke="#ffffff" stroke-linejoin="round">
@@ -65,7 +65,7 @@
 </svg>
 
 <style>
-	.mangez-logo {
+	.managez-logo {
 		display: block;
 		flex: none;
 	}

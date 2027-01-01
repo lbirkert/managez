@@ -1,23 +1,23 @@
 # Architecture
 
-mangez has four components:
+managez.org has four components:
 
 | Component | Location | Responsibility |
 | --- | --- | --- |
-| `mangez-server` | `crates/mangez-server` | HTTP API, WebSocket hub, auth/RBAC, persistence, static web serving |
-| `mangez-agent` | `crates/mangez-agent` | Outbound host agent: metrics, PTY/terminal, VNC tunnel, Docker/Proxmox discovery and actions |
-| `mangez-web` | `apps/web` | Static SvelteKit frontend (TypeScript, Svelte 5) |
+| `managez-server` | `crates/managez-server` | HTTP API, WebSocket hub, auth/RBAC, persistence, static web serving |
+| `managez-agent` | `crates/managez-agent` | Outbound host agent: metrics, PTY/terminal, VNC tunnel, Docker/Proxmox discovery and actions |
+| `managez-web` | `apps/web` | Static SvelteKit frontend (TypeScript, Svelte 5) |
 | PostgreSQL | external / Compose service | Users, projects, machines, metrics history, avatars, audit log |
 
 Supporting crates:
 
-- `mangez-core` — shared protocol types, snowflake IDs, permissions, provider
+- `managez-core` — shared protocol types, snowflake IDs, permissions, provider
   trait and error types.
-- `mangez-auth` — Argon2id password hashing, random token generation and
+- `managez-auth` — Argon2id password hashing, random token generation and
   hashing, email normalization.
-- `mangez-db` — SeaORM entities and connection setup.
-- `mangez-migration` — versioned database migrations.
-- `mangez-providers` — provider abstraction and legacy direct provider stubs.
+- `managez-db` — SeaORM entities and connection setup.
+- `managez-migration` — versioned database migrations.
+- `managez-providers` — provider abstraction and legacy direct provider stubs.
 
 ## Data flow
 
@@ -25,10 +25,10 @@ Supporting crates:
 Browser (SvelteKit static app)
    │  HTTPS REST + WebSocket (cookie session)
    ▼
-mangez-server ────── PostgreSQL
+managez-server ────── PostgreSQL
    ▲  outbound WebSocket
    │  (machine API key, JSON protocol)
-mangez-agent (on each host)
+managez-agent (on each host)
    ├─ system metrics (sysinfo)
    ├─ PTY shell / xterm.js
    ├─ RFB/VNC tunnel (local VNC server)
@@ -49,7 +49,7 @@ built frontend from `WEB_DIR` with SPA fallback to `200.html` / `index.html`.
 
 Key responsibilities:
 
-- Session cookie authentication (`mangez_session`, HttpOnly, SameSite=Lax) and
+- Session cookie authentication (`managez_session`, HttpOnly, SameSite=Lax) and
   Argon2id password verification.
 - TOTP two-factor authentication and WebAuthn passkeys.
 - Project-scoped RBAC with four roles (`owner`, `admin`, `operator`, `viewer`),
@@ -65,7 +65,7 @@ Key responsibilities:
 
 ## Agent
 
-`mangez-agent` is a small Rust binary for Linux, macOS, Windows and BSD. It is
+`managez-agent` is a small Rust binary for Linux, macOS, Windows and BSD. It is
 installed by a launcher script that downloads or builds the version matching
 the server at every start, then runs it. The agent:
 
@@ -82,7 +82,7 @@ See [Agent](agent.md) for details.
 
 Anything that can be operated as an isolated workload is a **machine**:
 
-- a host running `mangez-agent`;
+- a host running `managez-agent`;
 - a Docker container reported by an agent;
 - a Proxmox QEMU VM or LXC container reported by an agent.
 
@@ -95,9 +95,9 @@ name only; the provider's reported name is preserved.
 
 ## Identifiers
 
-mangez uses 64-bit snowflake IDs instead of UUIDs. IDs are stored as `BIGINT`
+managez.org uses 64-bit snowflake IDs instead of UUIDs. IDs are stored as `BIGINT`
 in PostgreSQL and serialized as decimal strings in JSON. The default epoch is
-2024-01-01 with 10 worker bits and 12 sequence bits; set `MANGEZ_WORKER_ID`
+2024-01-01 with 10 worker bits and 12 sequence bits; set `MANAGEZ_WORKER_ID`
 (0–1023) when running multiple server generators.
 
 ## Browser app

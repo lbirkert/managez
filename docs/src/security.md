@@ -7,7 +7,7 @@
   differences.
 - Sessions are random opaque tokens stored as SHA-256 hashes with expiry
   (`SESSION_TTL_DAYS`, default 14), IP address, user agent and last-used time.
-- The session cookie `mangez_session` is `HttpOnly`, `SameSite=Lax`, `Path=/`
+- The session cookie `managez_session` is `HttpOnly`, `SameSite=Lax`, `Path=/`
   and `Secure` when `COOKIE_SECURE=true` (automatically set by the server
   installer for HTTPS public URLs).
 - Users can list and revoke sessions or revoke all other sessions. Changing a
@@ -40,7 +40,7 @@ after entering the email.
 
 There is no central server-admin account. Server settings live at `/config` and
 are unlocked with a one-time code produced on the host by
-`/opt/mangez/mangez-server config-otp`. The code is stored hashed, expires after 5 minutes
+`/opt/managez/managez-server config-otp`. The code is stored hashed, expires after 5 minutes
 of inactivity, and every authenticated config request slides the expiry forward.
 The config cookie is `HttpOnly`, `SameSite=Strict`, `Path=/` and `Secure` when
 configured, with no client-side max-age so expiry is enforced by the server.
@@ -70,19 +70,21 @@ plain; optional credentials). Saved SMTP passwords are never returned by the API
 | Audit read | yes | yes | no | no |
 
 Owners cannot be removed or demoted while they are the last owner; admins
-cannot modify owners. Individual members can additionally have per-user
-allow/deny permission rules attached to their membership; rules override the
-role defaults per permission. All checks are enforced server-side.
+cannot modify owners. The **Permissions** tab lets project administrators edit
+the default allow/deny rules for the `admin`, `operator`, and `viewer` roles,
+and add per-user, per-guest, or per-role allow/deny permission rules (firewall-
+style, with later rules overriding role defaults). All checks are enforced
+server-side.
 
 ## Guest access
 
 Guest access is disabled by default and toggled in `/config`. When enabled, the
 login page offers **Continue as guest**, signing in to a shared read-only guest
-account. Guest access is granted per project on the **Permissions** tab with
-its own permission rules (for example machines read and console access); project
-owners explicitly enable or disable it per project. Guest accounts cannot
-register, create projects, change credentials, manage passkeys/2FA, or upload
-avatars.
+account. Rules on the **Permissions** tab configure the guest account's own
+permission rules (for example machines read and console access); enabling or
+disabling guest access is server configuration, not a project permission
+setting. Guest accounts cannot register, create projects, change credentials,
+manage passkeys/2FA, or upload avatars.
 
 ## Invitations
 

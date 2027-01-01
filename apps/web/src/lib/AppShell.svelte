@@ -11,7 +11,7 @@
 	const SIDEBAR_MIN_WIDTH = 190;
 	const SIDEBAR_MAX_WIDTH = 420;
 	const SIDEBAR_COLLAPSE_THRESHOLD = 140;
-	const SIDEBAR_STORAGE_KEY = 'mangez.sidebarWidth';
+	const SIDEBAR_STORAGE_KEY = 'managez.sidebarWidth';
 
 	type Props = {
 		me: Me;
@@ -106,30 +106,27 @@
 	style={`--sidebar-width: ${sidebarWidth}px`}
 >
 	<aside class="sidebar" aria-label="Project navigation">
-		<a class="sidebar-brand" href="/projects" title="mangez">
+		<a class="sidebar-brand" href="/projects" title="managez.org">
 			<Logo size={28} />
-			<h1>mangez</h1>
+			<h1>managez.org</h1>
 		</a>
 
-		<div class="sidebar-project">
-			<a class="sidebar-item sidebar-back" href="/projects" title="Back to Projects">
-				<ArrowLeft class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-				<span class="sidebar-label">Back to Projects</span>
-			</a>
-			{#if project}
+		{#if activeProjectId && project}
+			<nav class="sidebar-nav" aria-label="Project sections">
+				{#if path !== '/projects'}
+					<a class="sidebar-item sidebar-back" href="/projects" title="Back to Projects">
+						<ArrowLeft class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+						<span class="sidebar-label">Back to Projects</span>
+					</a>
+				{/if}
 				<a
-					class="sidebar-project-link"
+					class={`sidebar-item sidebar-project-link${path === `${projectBase}/settings` ? ' active' : ''}`}
 					href={`${projectBase}/settings`}
 					title="Project settings"
 				>
 					<Avatar name={project.project_name} url={project.icon_url} size={20} />
 					<span class="sidebar-project-name">{project.project_name}</span>
 				</a>
-			{/if}
-		</div>
-
-		{#if activeProjectId && project}
-			<nav class="sidebar-nav" aria-label="Project sections">
 				<a
 					class={path === `${projectBase}/permissions` || path === `${projectBase}/members`
 						? 'sidebar-item active'

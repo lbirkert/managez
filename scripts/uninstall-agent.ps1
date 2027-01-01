@@ -1,4 +1,4 @@
-# mangez-agent uninstaller for Windows.
+# managez-agent uninstaller for Windows.
 #
 # Options:
 #   -Mode auto|system|user   Which install to remove (default: auto = Administrator -> system, otherwise user)
@@ -11,7 +11,7 @@ param(
 
 if ($Help) {
     Write-Host @'
-Stop and remove a mangez-agent installation on Windows (launcher, cached
+Stop and remove a managez-agent installation on Windows (launcher, cached
 agents, config, and scheduled task).
 
 Options:
@@ -41,28 +41,28 @@ if ($Mode -eq 'system') {
         Write-Error '-Mode system must run from an Administrator PowerShell'
         exit 1
     }
-    $installRoot = Join-Path $env:ProgramData 'mangez'
+    $installRoot = Join-Path $env:ProgramData 'managez'
     $configDir = $installRoot
 } else {
-    $installRoot = Join-Path $env:LOCALAPPDATA 'mangez'
-    $configDir = Join-Path $env:APPDATA 'mangez'
+    $installRoot = Join-Path $env:LOCALAPPDATA 'managez'
+    $configDir = Join-Path $env:APPDATA 'managez'
 }
 $binDir = Join-Path $installRoot 'bin'
 $cacheDir = Join-Path $installRoot 'cache'
 $configPath = Join-Path $configDir 'agent.json'
 
-& schtasks.exe /End /TN 'mangez-agent' 2>$null | Out-Null
-& schtasks.exe /Delete /TN 'mangez-agent' /F 2>$null | Out-Null
+& schtasks.exe /End /TN 'managez-agent' 2>$null | Out-Null
+& schtasks.exe /Delete /TN 'managez-agent' /F 2>$null | Out-Null
 
-Get-Process -Name 'mangez-agent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process -Name 'managez-agent' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binDir 'mangez-agent.cmd')
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binDir 'mangez-launcher.ps1')
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binDir 'managez-agent.cmd')
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $binDir 'managez-launcher.ps1')
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $binDir
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $cacheDir
 Remove-Item -Force -ErrorAction SilentlyContinue $configPath
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $configDir
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installRoot
 
-Write-Host "mangez-agent ($Mode install) removed."
-Write-Host 'Remove the machine entry in the mangez UI if it is no longer needed.'
+Write-Host "managez-agent ($Mode install) removed."
+Write-Host 'Remove the machine entry in the managez.org UI if it is no longer needed.'

@@ -1,6 +1,6 @@
-<img src="apps/web/static/logo.svg" width="64" height="64" alt="mangez logo" align="right" />
+<img src="apps/web/static/logo.svg" width="64" height="64" alt="managez.org logo" align="right" />
 
-# mangez
+# managez.org
 
 Self-hostable control plane for monitoring and managing **standalone machines**, **Docker** hosts/containers, and **Proxmox VE** from one place.
 
@@ -11,33 +11,33 @@ The first milestone is deliberately small:
 3. Console & VNC access
 4. Integrations — Proxmox VE, Docker, standalone machines
 
-The current focus is **agent-first host management**: an easy-to-install outbound agent that gives mangez a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
+The current focus is **agent-first host management**: an easy-to-install outbound agent that gives managez.org a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
 
 ## Documentation
 
-- Published documentation (mdBook): <https://lbirkert.github.io/mangez/>
-- Interactive API reference (Scalar): <https://lbirkert.github.io/mangez/api/>
-- OpenAPI specification: [`docs/openapi.yaml`](./docs/openapi.yaml) ([published copy](https://lbirkert.github.io/mangez/api/openapi.yaml))
+- Published documentation (mdBook): <https://managez.org/>
+- Interactive API reference (Scalar): <https://managez.org/api/>
+- OpenAPI specification: [`docs/openapi.yaml`](./docs/openapi.yaml) ([published copy](https://managez.org/api/openapi.yaml))
 - Documentation source: [`docs/`](./docs) — the book and API reference are deployed to GitHub Pages by `.github/workflows/docs.yml`
 
 ## Status
 
 Implemented in the current scaffold:
 
-- **mangez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with the machine's API key, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
+- **managez-agent** — small Rust binary for Linux, macOS, Windows and BSD (x86_64/aarch64, plus Linux armv7) that enrolls with the machine's API key, opens an outbound WebSocket to the server, and reports CPU, RAM, and disk usage heartbeats. Config is stored with `0600` permissions on Unix.
 - **One-line installer** — served at `/api/agent/install.sh` (Unix) and `/api/agent/install.ps1` (Windows); the API embeds its own public base URL into the served script, so commands need no `--server`/`-Server` or target flag. The installer detects the OS family and machine architecture itself, then obtains the agent from an explicit `--binary`/`--binary-url`, a prebuilt GitHub release, or by building from the agent source archive served at `/api/agent/source.zip` (binaries are never served by or uploaded to the server). The server ships no prebuilt binaries; CI release bundles provide them. Supports four run modes: `system` (root systemd service, launchd daemon, or Windows SYSTEM startup task), `user` (non-root user service, macOS LaunchAgent, or Windows logon task), `transient` (test run with no install or config; the agent is discarded on stop and removed from the dashboard), and `transient-root` (like `transient` but run via sudo/Administrator, enabling automatic host setup such as macOS Screen Sharing or Linux VNC packages). The UI lets you pick **Unix** or **Windows** and the run mode for every install command.
 - **Agent management API + UI** — add machines first, then open a machine and click **Install Agent** for the API-key install/uninstall popup with target and run-mode pickers; each machine keeps its own API key so reinstalling the agent preserves machine metadata and history, and the key can be regenerated from the popup. Machines appear in a compact clickable flat list with live/offline status and CPU/RAM/disk usage, a Cockpit-style fleet overview (online machines, average CPU, aggregate memory/disk) below the page heading, and a machine detail page with inline rename, colored line-chart CPU/RAM/disk histograms (absolute + percentage values), an embedded VNC/console panel, shutdown/reboot actions, and machine removal. The machine detail page also reports exact OS version, kernel, machine model, CPU model/cores, RAM type/speed, storage devices, and provider-specific Docker/Proxmox VE details alongside the flat child container/VM list. Names are assigned when adding a machine and edited from the machine page. The UI auto-refreshes every 5 seconds.
-- **Automatic agent updates** — the installed `mangez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it updates itself automatically: launcher-managed services exit and let the launcher refetch, while agents started directly or in `transient`/`transient-root` mode download the matching release or build from `/api/agent/source.zip` and re-exec the new binary in place (persistent installs replace their installed executable; transient runs keep their enrollment config only in memory). Outdated agents show an **update available** badge and can also be updated remotely from the machine page; builds include the commit hash in their version.
+- **Automatic agent updates** — the installed `managez-agent` is a small launcher script that asks the server which agent version matches on every start, downloads and builds that version into a temporary directory (no build cache is kept), and runs it. When a connected agent reports a version mismatch with the server, it updates itself automatically: launcher-managed services exit and let the launcher refetch, while agents started directly or in `transient`/`transient-root` mode download the matching release or build from `/api/agent/source.zip` and re-exec the new binary in place (persistent installs replace their installed executable; transient runs keep their enrollment config only in memory). Outdated agents show an **update available** badge and can also be updated remotely from the machine page; builds include the commit hash in their version.
 - **Virtualization host auto-detection** — each agent probes its host on startup: a Proxmox VE node (`/etc/pve` + `pvesh`) reports VMs and LXC containers from `/cluster/resources` plus version/cluster/node details, while a Docker host reports containers with CPU/memory/disk stats and provider info. Docker endpoints are discovered from `DOCKER_HOST`, per-user Docker Desktop/Colima/OrbStack/Rancher Desktop sockets (including user homes when the agent runs as root), and `/var/run/docker.sock`. Every isolated workload is a first-class machine: the host and each detected Docker container, Proxmox VM, and Proxmox LXC container appear flat in the sidebar and machine list with their own snowflake machine ID, avatar, status, and resource charts. When a host agent goes offline, its virtual children are marked offline in the API and shown as unavailable in the sidebar until the host reconnects. Each machine has its own page at `/projects/<project>/machines/<machine-id>` with inline display-name rename (containers are renamed without changing the underlying container), Start/Stop/Restart for virtual children, and an embedded console for Docker containers and Proxmox LXC containers plus VNC for Proxmox QEMU VMs (via a temporary `vncproxy` with transparent browser authentication). Disk metrics ignore virtual/container filesystems and deduplicate shared devices so container hosts report real storage. Machine details are a compact copyable `Property: Value` list, and the host's provider card sits below it. On Docker hosts the provider card and machine page can also create and start a container from a local image (with searchable image picker and pull-on-demand image reference), and containers can be removed from their machine page. Unsupported hosts stay plain standalone machines.
 - **Web terminal over the agent tunnel** — browser xterm.js terminal relayed through the server WebSocket to the agent, backed by a native PTY (`portable-pty`); uses Ghostty's default macOS terminal font pairing (bundled JetBrains Mono + Symbols Nerd Font symbols-only) for the terminal so Nerd Font glyphs render in shells while UI headings stay on a non-Nerd font, supports input, resize, multiple concurrent sessions per agent, and role-gated access (`console.access`).
 - **VNC console over the agent tunnel** — the official noVNC v1.7.0 interface embedded directly in the machine page (not a popup), with its standard sidebar (including a **Show local cursor** setting), fullscreen mode and shared clipboard, relayed as raw RFB bytes through the server WebSocket to a VNC server reachable from the agent (default `127.0.0.1:5900`, configurable with `--vnc-target`). The embedded console/VNC panel sits at the bottom of the machine page and preserves the remote aspect ratio; a floating **X** button in its top-right corner disconnects and returns to the VNC/Console chooser. When nothing is listening locally and `vnc_auto` is enabled (default), the agent starts or provisions one on demand: on Linux it launches an existing display's `x11vnc` (installing `x11vnc`/`Xvfb` when running as root, and starting an `Xvfb` virtual display if needed); on macOS (root) it enables Screen Sharing and lets launchd socket-activate it on port 5900 in viewer context (it never `kickstart`s the daemon, which would make ScreenCaptureKit return black frames, and sets `VNCAlwaysStartOnConsole` so noVNC sees the logged-in console); on Windows it tries to start an installed TightVNC/UltraVNC service. Optional `vnc_password` sets a password for managed servers. Proxmox QEMU VMs also get VNC through the agent: it creates a temporary Proxmox `vncproxy`, authenticates with the one-time VNC password, and presents a no-auth RFB endpoint to the browser. Supports VNC password prompts and role-gated access (`console.access`).
-- **Projects, permissions, and guest access** — a dedicated **Projects** page lists your projects and projects shared with you (shared projects can be dismissed once or always and restored later). The sidebar has **Back to Projects**, a clickable project name leading to **Project settings**, **Permissions**, and **Machines**. Permissions are managed per user as allow/deny rules over firewall-like lists layered on role defaults (`owner`, `admin`, `operator`, `viewer`); invitations and role changes are also there. Optional guest accounts (enabled in `/config`) can sign in read-only with per-project permission rules configured on the Permissions tab.
+- **Projects, permissions, and guest access** — a dedicated **Projects** page lists your projects and projects shared with you (shared projects can be dismissed once or always and restored later). The sidebar has **Back to Projects**, a clickable project name leading to **Project settings**, **Permissions**, and **Machines**. Permissions are managed as a firewall-like list of entity (user, guest, or role), effect (allow/deny), and permission rules, with configurable role defaults (`admin`, `operator`, `viewer`) and per-user rules. Optional guest accounts (enabled in `/config`) can sign in read-only with their permission rules configured on the Permissions tab; guest access itself is server configuration.
 - **User management & account security** — users can update their profile, change their password (which signs out other sessions), view active sessions with IP/user-agent/last-used details, revoke individual sessions, or sign out all other sessions. Sign-in supports TOTP two-factor authentication (QR setup, replay protection, one-time recovery codes, disable with password + code) and passkeys/WebAuthn (register, list, remove, passwordless sign-in). The sidebar footer shows the signed-in user with a custom avatar; clicking it opens **User settings**. Invitation links support both new-account registration and existing-account sign-in.
-- **Configurable mail and server configuration** — a server-side settings page at `/config` (not tied to any central admin account) is unlocked with a one-time code printed on the server by `/opt/mangez/mangez-server config-otp`. Codes expire after 5 minutes of inactivity and every authenticated config request resets the timer. The dashboard configures registration, mandatory email verification, public app URL, and the SMTP server (host, port, STARTTLS/TLS/plain, credentials, sender), sends test mail, verifies the settings, and updates the server to the latest stable/nightly release or a specific release tag. When mail is enabled, users get account verification links and password-reset emails (with `/verify-email/<token>`, `/forgot-password`, and `/reset-password/<token>` pages).
+- **Configurable mail and server configuration** — a server-side settings page at `/config` (not tied to any central admin account) is unlocked with a one-time code printed on the server by `/opt/managez/managez-server config-otp`. Codes expire after 5 minutes of inactivity and every authenticated config request resets the timer. The dashboard configures registration, mandatory email verification, public app URL, and the SMTP server (host, port, STARTTLS/TLS/plain, credentials, sender), sends test mail, verifies the settings, and updates the server to the latest stable/nightly release or a specific release tag. When mail is enabled, users get account verification links and password-reset emails (with `/verify-email/<token>`, `/forgot-password`, and `/reset-password/<token>` pages).
 - **Custom avatars** — users, projects and machines share one avatar component and can upload a PNG/JPEG/WebP/GIF (up to 1.5 MB), regenerate a deterministic identicon, or reset to the default. Machine avatars appear in the machine list, machine detail page and collapsed sidebar rail; project icons appear in the sidebar project switcher.
 - **Dashboard UX** — SvelteKit multi-page routes (sign in/up, invitations, projects, machines, machine detail, settings) with a Proxmox VE/PDM-inspired fixed sidebar shell (drag-resizable/collapsible), project selector, flat machine and workload links, monochrome high-contrast theme, and an animated circuit-pattern sign-in screen.
-- **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events. Identifiers are 64-bit time-ordered snowflakes (`mangez-core::id`), stored as `BIGINT` and serialized as strings in JSON APIs; set `MANGEZ_WORKER_ID` (0–1023) when running multiple server instances.
-- **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx or directly by `mangez-server` via `WEB_DIR`, and a Docker Compose stack for PostgreSQL, API, and web UI.
+- **Rust workspace API** — Axum + PostgreSQL + SeaORM migrations, Argon2id passwords, cookie sessions, project-scoped RBAC, audit events. Identifiers are 64-bit time-ordered snowflakes (`managez-core::id`), stored as `BIGINT` and serialized as strings in JSON APIs; set `MANAGEZ_WORKER_ID` (0–1023) when running multiple server instances.
+- **SvelteKit 3 + Svelte 5 static frontend** (`@sveltejs/adapter-static`, prerendered shell + `200.html` SPA fallback) served by nginx or directly by `managez-server` via `WEB_DIR`, and a Docker Compose stack for PostgreSQL, API, and web UI.
 - **Provider abstraction** (`ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`) is modelled; direct server-side provider endpoints still return `501`, while the agent-first virtualization path (Proxmox VE / Docker host auto-detection) is implemented.
 - **SSH bootstrap** (install or restart a failed agent over SSH) is planned.
 
@@ -67,7 +67,7 @@ Implemented in the current scaffold:
 - Tunnels can be **on-demand**: the agent stays connected in standby and the server requests a tunnel when a user opens a console or action
 - One self-hosted server manages many clients with users, permissions, and auditing
 
-For mangez, the agent is the transport for metrics, shell/serial console, VNC bridging, and eventually container management. SSH is reserved for bootstrapping — first install, or restarting the agent if it failed to start — rather than regular operations.
+For managez.org, the agent is the transport for metrics, shell/serial console, VNC bridging, and eventually container management. SSH is reserved for bootstrapping — first install, or restarting the agent if it failed to start — rather than regular operations.
 
 ## Architecture
 
@@ -75,7 +75,7 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
                      Browser (SvelteKit)
                              │ HTTP + WebSocket
                              ▼
-                    mangez-server (Axum)
+                    managez-server (Axum)
              ┌───────────────┼────────────────┐
              │               │                │
           Auth/RBAC      Provider          Audit
@@ -87,17 +87,17 @@ For mangez, the agent is the transport for metrics, shell/serial console, VNC br
                                         │
                                         │ outbound WebSocket (enrollment, metrics, PTY terminal, VNC, virtualization)
                                         ▼
-                                  mangez-agent on host
+                                  managez-agent on host
                                   (metrics, shell terminal, VNC, host power control;
                                    auto-detects Proxmox VE or Docker resources + actions)
 ```
 
-- **Server**: `crates/mangez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
-- **Agent**: `crates/mangez-agent` — `mangez-agent` CLI (`enroll`, `run`, `transient`, `status`), system metrics collector, PTY terminal manager, VNC manager, Proxmox VE/Docker virtualization manager, outbound WebSocket
-- **Core**: `crates/mangez-core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
-- **Providers**: `crates/mangez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
-- **Database**: `crates/mangez-db` + `crates/mangez-migration` — SeaORM entities and PostgreSQL migrations
-- **Auth**: `crates/mangez-auth` — Argon2id, opaque/session token hashing, email normalization
+- **Server**: `crates/managez-server` — Axum HTTP API, cookie auth, RBAC, agent hub, provider routes, audit events
+- **Agent**: `crates/managez-agent` — `managez-agent` CLI (`enroll`, `run`, `transient`, `status`), system metrics collector, PTY terminal manager, VNC manager, Proxmox VE/Docker virtualization manager, outbound WebSocket
+- **Core**: `crates/managez-core` — shared domain types, agent protocol messages, permissions/roles, `Provider` trait, SSO extension point
+- **Providers**: `crates/managez-providers` — `ProxmoxProvider`, `DockerProvider`, `StandaloneProvider`
+- **Database**: `crates/managez-db` + `crates/managez-migration` — SeaORM entities and PostgreSQL migrations
+- **Auth**: `crates/managez-auth` — Argon2id, opaque/session token hashing, email normalization
 - **Web**: `apps/web` — SvelteKit 3 / Svelte 5 static UI (adapter-static; output in `apps/web/build` with gzip/brotli assets) with a shared monochrome design system in `apps/web/src/theme.css`
 - **Installers**: `scripts/install-agent.sh` (POSIX) and `scripts/install-agent.ps1` (Windows), plus matching uninstall scripts — served by the API and embedded in the server binary; `scripts/install-server.sh` (Linux x86_64) and `scripts/install-server.ps1` (Windows x86_64) install or update the server and bundled web UI
 
@@ -128,9 +128,9 @@ docker compose up --build
 
    The API rewrites the `{{SERVER_URL}}` placeholder in the served script to the reachable public URL, so the command carries no server or target flags. On Windows run the generated PowerShell command (it loads `/api/agent/install.ps1` and passes `-ApiKey ... -Mode ...`). Reinstalling with the same machine API key keeps the existing machine row, display name, avatar, metrics history, and settings.
 
-4. The installer tries the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `mangez-agent` locally with Rust if no release binary is available. It enrolls the machine, writes the config (`/etc/mangez/agent.json` for `system`, `$HOME/.config/mangez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `mangez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
+4. The installer tries the GitHub release, then falls back to downloading the agent source archive (`/api/agent/source.zip`) and building `managez-agent` locally with Rust if no release binary is available. It enrolls the machine, writes the config (`/etc/managez/agent.json` for `system`, `$HOME/.config/managez/agent.json` for `user`, ProgramData/AppData on Windows; transient modes write no config), and starts the service when applicable. The installed `managez-agent` command is a launcher that checks the server's agent version on every start and downloads or builds the matching version in a fresh temporary directory (no local binary cache).
 5. The machine appears in the dashboard with online status and CPU/RAM/disk metrics, refreshing every 5 seconds. Click a machine in the list or sidebar to open its page for inline rename, resource histograms, the embedded **VNC**/**Console** panel, and shutdown/reboot controls. VNC connects to a VNC server reachable from the agent (default `127.0.0.1:5900`; pass `--vnc-target host:port` during install or set `vnc_target` in `agent.json`). The agent automatically starts or provisions a local VNC server on demand; set `"vnc_auto": false` in `agent.json` to disable this, or `"vnc_password": "…"` to protect managed servers. Each install box also includes a ready-to-copy uninstall command (`uninstall-agent.sh` / `uninstall-agent.ps1`).
-6. Use **Project settings** (click the project name in the sidebar) to rename/delete a project and change its icon, **Permissions** to configure per-user permission rules, invite people, manage roles, and configure guest access, and click your avatar/name in the sidebar footer for **User settings** (profile/avatar, password, 2FA, passkeys, active sessions).
+6. Use **Project settings** (click the project name in the sidebar) to rename/delete a project and change its icon, **Permissions** to add user/guest/role permission rules and configure role defaults, and click your avatar/name in the sidebar footer for **User settings** (profile/avatar, password, 2FA, passkeys, active sessions).
 
 For machines that cannot reach `http://localhost:8080`, set `PUBLIC_URL` (API) and `PUBLIC_API_URL` (web) to an address reachable from those machines. `PUBLIC_URL` is read by the API at runtime; `PUBLIC_API_URL` is baked into the static frontend at build time (Docker Compose passes it as the `PUBLIC_API_URL` build arg, defaulting to `http://localhost:8080`). Rebuild the web image if the browser-facing API URL changes. Use HTTPS in production; agent traffic carries the agent token.
 
@@ -141,10 +141,10 @@ GitHub Actions builds the server and agent for **Linux x86_64** and **Windows x8
 - `.github/workflows/ci.yml` runs `cargo fmt`, the workspace tests, frontend type checks, and a static frontend build on pushes and pull requests.
 - `.github/workflows/main-nightly.yml` builds the same Linux/Windows bundles for every push to `main` and replaces the single `main-nightly` prerelease (old main build assets are deleted, so only the latest commit is kept).
 - `.github/workflows/release.yml` runs on `v*` tags (or manually via **Run workflow** with a tag such as `v0.1.0`) and publishes these release assets:
-  - `mangez-server-linux-x86_64.tar.gz` — `mangez-server`, the static `web/` UI, license, and README
-  - `mangez-server-windows-x86_64.zip` — `mangez-server.exe`, the static `web/` UI, license, and README
-  - `mangez-agent-linux-x86_64` — standalone Linux agent binary for the auto-updating agent launcher
-  - `mangez-agent-windows-x86_64.exe` — standalone Windows agent binary
+  - `managez-server-linux-x86_64.tar.gz` — `managez-server`, the static `web/` UI, license, and README
+  - `managez-server-windows-x86_64.zip` — `managez-server.exe`, the static `web/` UI, license, and README
+  - `managez-agent-linux-x86_64` — standalone Linux agent binary for the auto-updating agent launcher
+  - `managez-agent-windows-x86_64.exe` — standalone Windows agent binary
   - `install-server.sh` — Linux server installer/updater
   - `install-server.ps1` — Windows server installer/updater
 
@@ -160,38 +160,38 @@ git push origin v0.1.0
 The installer needs only a base Linux x86_64 system; it does not require Rust, Node, nginx, or a manually installed PostgreSQL server:
 
 ```bash
-curl -fsSL https://github.com/lbirkert/mangez/releases/latest/download/install-server.sh -o /tmp/mangez-install-server.sh && sudo sh /tmp/mangez-install-server.sh
+curl -fsSL https://github.com/lbirkert/managez/releases/latest/download/install-server.sh -o /tmp/managez-install-server.sh && sudo sh /tmp/managez-install-server.sh
 ```
 
 Or pin a version and public URL:
 
 ```bash
-curl -fsSL https://github.com/lbirkert/mangez/releases/download/v0.1.0/install-server.sh -o /tmp/mangez-install-server.sh && sudo sh /tmp/mangez-install-server.sh \
-  --public-url https://mangez.example.com
+curl -fsSL https://github.com/lbirkert/managez/releases/download/v0.1.0/install-server.sh -o /tmp/managez-install-server.sh && sudo sh /tmp/managez-install-server.sh \
+  --public-url https://managez.example.com
 ```
 
 What `install-server.sh` does:
 
-- Downloads `mangez-server-linux-x86_64.tar.gz` from the matching GitHub release (or use `--archive /path/to/bundle.tar.gz`).
-- Installs the binary to `/opt/mangez/mangez-server` and the static frontend to `/opt/mangez/web`, and configures `mangez-server` to serve both on port 8080 with SPA fallback.
-- Writes `/etc/mangez/server.env` (preserving a timestamped backup of any existing file) with `DATABASE_URL`, `BIND_ADDR`, `PUBLIC_URL`, and `WEB_DIR`. `COOKIE_SECURE` is enabled automatically for `https://` public URLs.
-- If no `--database-url` (or existing `DATABASE_URL`) is provided, installs and starts local PostgreSQL via `apt-get`, `dnf`/`yum`, or `pacman`, creates the `mangez` role/database with a random password, and writes the connection string to the config. Use `--no-postgres` to forbid package installation and supply `--database-url` yourself.
-- Creates the `mangez` system user and a `mangez-server.service` systemd unit (`Restart=always`), enables and starts it. The server runs SeaORM migrations automatically on startup.
-- Installs `/usr/local/lib/mangez-update` and a narrow sudoers rule so `/config` can update the server directly from the web UI. Run `/opt/mangez/mangez-server config-otp` on the server to print a 5-minute one-time code for `/config` (the CLI loads `/etc/mangez/server.env` automatically when `DATABASE_URL` is unset; override with `MANGEZ_SERVER_ENV`); there is no central admin account. The updater uses `systemd-run` to survive the server restart and calls the installer with `--update`.
+- Downloads `managez-server-linux-x86_64.tar.gz` from the matching GitHub release (or use `--archive /path/to/bundle.tar.gz`).
+- Installs the binary to `/opt/managez/managez-server` and the static frontend to `/opt/managez/web`, and configures `managez-server` to serve both on port 8080 with SPA fallback.
+- Writes `/etc/managez/server.env` (preserving a timestamped backup of any existing file) with `DATABASE_URL`, `BIND_ADDR`, `PUBLIC_URL`, and `WEB_DIR`. `COOKIE_SECURE` is enabled automatically for `https://` public URLs.
+- If no `--database-url` (or existing `DATABASE_URL`) is provided, installs and starts local PostgreSQL via `apt-get`, `dnf`/`yum`, or `pacman`, creates the `managez` role/database with a random password, and writes the connection string to the config. Use `--no-postgres` to forbid package installation and supply `--database-url` yourself.
+- Creates the `managez` system user and a `managez-server.service` systemd unit (`Restart=always`), enables and starts it. The server runs SeaORM migrations automatically on startup.
+- Installs `/usr/local/lib/managez-update` and a narrow sudoers rule so `/config` can update the server directly from the web UI. Run `/opt/managez/managez-server config-otp` on the server to print a 5-minute one-time code for `/config` (the CLI loads `/etc/managez/server.env` automatically when `DATABASE_URL` is unset; override with `MANAGEZ_SERVER_ENV`); there is no central admin account. The updater uses `systemd-run` to survive the server restart and calls the installer with `--update`.
 - Use `--no-service` with `--prefix`/`--config-dir` to install files without systemd (e.g. testing or a custom process manager), or `--version`/`--bind-addr` to override defaults.
-- Runs the installation inside a transient `systemd-run` unit, so it keeps going even if the SSH connection drops. While connected, the command waits and prints the install log; the log is also at `/var/log/mangez-install.log`. Set `MANGEZ_INSTALL_FOREGROUND=1` to disable detaching for debugging.
+- Runs the installation inside a transient `systemd-run` unit, so it keeps going even if the SSH connection drops. While connected, the command waits and prints the install log; the log is also at `/var/log/managez-install.log`. Set `MANAGEZ_INSTALL_FOREGROUND=1` to disable detaching for debugging.
 
-Check it with `systemctl status mangez-server` and `journalctl -u mangez-server -f`, then open the `PUBLIC_URL` (default `http://localhost:8080`). On a real server, put HTTPS in front (reverse proxy) and re-run the installer with the `https://` public URL so cookies and passkeys use the right origin.
+Check it with `systemctl status managez-server` and `journalctl -u managez-server -f`, then open the `PUBLIC_URL` (default `http://localhost:8080`). On a real server, put HTTPS in front (reverse proxy) and re-run the installer with the `https://` public URL so cookies and passkeys use the right origin.
 
 ### Windows server install
 
 Run PowerShell as Administrator:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/mangez/releases/latest/download/install-server.ps1')))" -DatabaseUrl 'postgres://mangez:password@localhost:5432/mangez'
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/managez/releases/latest/download/install-server.ps1')))" -DatabaseUrl 'postgres://managez:password@localhost:5432/managez'
 ```
 
-`install-server.ps1` downloads `mangez-server-windows-x86_64.zip`, installs to `%ProgramFiles%\mangez`, writes `.env`, and registers the `mangez-server` startup scheduled task. It supports `-Version`, `-Archive`, `-PublicUrl`, `-BindAddr`, `-Prefix`, `-Update` (preserving `.env`), and `-NoService`; PostgreSQL must be available and supplied via `-DatabaseUrl` or `$env:DATABASE_URL`.
+`install-server.ps1` downloads `managez-server-windows-x86_64.zip`, installs to `%ProgramFiles%\managez`, writes `.env`, and registers the `managez-server` startup scheduled task. It supports `-Version`, `-Archive`, `-PublicUrl`, `-BindAddr`, `-Prefix`, `-Update` (preserving `.env`), and `-NoService`; PostgreSQL must be available and supplied via `-DatabaseUrl` or `$env:DATABASE_URL`.
 
 ## Local development
 
@@ -206,7 +206,7 @@ just dev             # builds the agent fresh, runs API on :8080 and web on :517
 just build           # builds the Rust workspace and the web app
 ```
 
-The dev server embeds the current checkout in its build-time source archive, so generated install commands build `mangez-agent` from the local source in a fresh temporary `CARGO_TARGET_DIR` on every install and launcher start (no binary is staged or served by the dev server, and no build cache is kept). Nothing is staged by `just build` or Docker either.
+The dev server embeds the current checkout in its build-time source archive, so generated install commands build `managez-agent` from the local source in a fresh temporary `CARGO_TARGET_DIR` on every install and launcher start (no binary is staged or served by the dev server, and no build cache is kept). Nothing is staged by `just build` or Docker either.
 
 In local development leave `PUBLIC_API_URL` empty so the browser calls the web origin and Vite proxies `/api` (including WebSocket terminal traffic) to `http://127.0.0.1:8080`. Override the target with `API_PROXY_TARGET` if the API runs elsewhere.
 
@@ -224,7 +224,7 @@ Without `just`:
 ```bash
 cp .env.example .env
 # create the database and set DATABASE_URL
-cargo run -p mangez-server
+cargo run -p managez-server
 
 cd apps/web
 npm install
@@ -240,7 +240,7 @@ curl -fsSL http://localhost:8080/api/agent/install.sh | sh -s -- \
 
 For a root transient session use `--mode transient-root` under `sudo sh` (or pick **Transient (root)** in the UI).
 
-CI releases provide prebuilt `mangez-agent-<os>-<arch>` binaries (including `.exe` for Windows) under `https://github.com/lbirkert/mangez/releases/download/v<version>/`. The server never hosts agent binaries; if no release asset exists the installer compiles the embedded source archive locally.
+CI releases provide prebuilt `managez-agent-<os>-<arch>` binaries (including `.exe` for Windows) under `https://github.com/lbirkert/managez/releases/download/v<version>/`. The server never hosts agent binaries; if no release asset exists the installer compiles the embedded source archive locally.
 
 Checks:
 
@@ -260,7 +260,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | POST | `/api/auth/register` | Creates a user account and session (projects are created separately) |
 | POST | `/api/auth/guest` | Sign in as the read-only guest account when guest access is enabled |
 | GET | `/api/settings/public` | Public server settings (registration, verification, guest access) |
-| POST | `/api/auth/login` | Email/password login, sets `mangez_session` cookie |
+| POST | `/api/auth/login` | Email/password login, sets `managez_session` cookie |
 | POST | `/api/auth/logout` | Revokes current session |
 | GET/PATCH | `/api/auth/me` | Current user + projects; update display name |
 | POST | `/api/auth/password` | Change password (revokes all sessions, issues a new one) |
@@ -285,7 +285,9 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/members` | Members and roles |
 | PATCH/DELETE | `/api/projects/{id}/members/{uid}` | Change role / remove member |
 | PATCH | `/api/projects/{id}/members/{uid}/permissions` | Set per-user permission rule overrides |
-| POST/DELETE | `/api/projects/{id}/guest` | Enable/disable guest access with permission rules for this project |
+| GET | `/api/projects/{id}/roles` | List project roles with effective permissions and configured rules |
+| PATCH | `/api/projects/{id}/roles/{role}` | Update default permission rules for a role (`admin`, `operator`, `viewer`) |
+| POST/DELETE | `/api/projects/{id}/guest` | Set guest permission rules for this project / remove guest membership |
 | POST/DELETE | `/api/projects/{id}/dismiss` | Dismiss a shared project once/always or restore it |
 | GET/POST | `/api/projects/{id}/invitations` | List pending invitations / create invitation |
 | DELETE | `/api/projects/{id}/invitations/{iid}` | Revoke an invitation |
@@ -319,7 +321,7 @@ All responses are JSON. Errors use `{ "error": { "code": "...", "message": "..."
 | GET | `/api/projects/{id}/agents/{aid}/resources/{rid}/logs` | Fetch recent Docker container logs |
 | POST | `/api/projects/{id}/agents/{aid}/resources/{rid}/actions` | Send `start`, `stop`, or `restart` for a detected VM/container (requires `resources.control`) |
 | POST | `/api/agent/enroll` | Public: enroll using the machine API key, returns the same agent ID and token |
-| GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-mangez-agent-token` (or Bearer) |
+| GET | `/api/agent/connect/{aid}` | WebSocket: agent connects with `x-managez-agent-token` (or Bearer) |
 | GET | `/api/agent/install.sh` | Public: POSIX installer script (Linux/macOS/BSD) |
 | GET | `/api/agent/install.ps1` | Public: Windows installer script |
 | GET | `/api/agent/uninstall.sh` | Public: POSIX uninstall script |
@@ -339,12 +341,12 @@ Invitation links are generated by the web UI using the browser's current origin 
 | `operator` | Agents read, resource read/control, console access |
 | `viewer` | Agents read, resource and provider read access (no console access) |
 
-Each member's effective permissions are the role defaults above overridden by any per-user allow/deny rules configured on the **Permissions** tab. Guest access is disabled by default and enabled in `/config`; each project can then grant the shared guest account its own permission rules (for example read-only access). Machine creation, API-key access/regeneration, and machine removal require `agents.manage`. All agent management routes are project-scoped. Only owners can rename/delete a project or grant/remove owner role; a project must always retain at least one owner. Invitations use one-time, expiring, hashed tokens and are restricted to the invited email address. Permissions are enforced server-side; the frontend is not trusted for authorization.
+Each member's effective permissions are the role defaults above overridden by configured per-role rules and per-user allow/deny rules on the **Permissions** tab. Guest access is disabled by default and enabled in `/config`; the project Permissions tab configures the shared guest account's permission rules (for example read-only access). Machine creation, API-key access/regeneration, and machine removal require `agents.manage`. All agent management routes are project-scoped. Only owners can rename/delete a project or grant/remove owner role; a project must always retain at least one owner. Permissions are enforced server-side; the frontend is not trusted for authorization.
 
 ## Agent protocol
 
 - Enrollment: `POST /api/agent/enroll` with `{ api_key, hostname, os, arch, agent_version?, transient? }` (`token` is accepted as a legacy alias); the API key is looked up by its SHA-256 hash on an existing machine row, which is updated and returned. The response contains `{ agent_id, agent_token, heartbeat_interval_seconds }`.
-- Connection: outbound WebSocket to `/api/agent/connect/{agent_id}` using `x-mangez-agent-token`. Token is stored hashed (SHA-256) server-side; agent config is `0600`.
+- Connection: outbound WebSocket to `/api/agent/connect/{agent_id}` using `x-managez-agent-token`. Token is stored hashed (SHA-256) server-side; agent config is `0600`.
 - Heartbeats: JSON messages tagged by `type` (`heartbeat`, `connected`, `heartbeat_ack`, `error`), protocol version `1`, default interval 15 seconds (minimum 5).
 - Metrics currently reported: CPU percentage, memory used/total bytes, disk used/total bytes, uptime.
 - Presence: the server tracks live connections in memory (`AgentHub`); duplicate connections replace the previous one and only the current connection can mark an agent offline on disconnect.
@@ -356,7 +358,7 @@ Each member's effective permissions are the role defaults above overridden by an
 
 - Passwords hashed with Argon2id; minimum length 12
 - Session and agent tokens are random opaque values stored only as SHA-256 hashes; session cookie is `HttpOnly`, `SameSite=Lax`, optional `Secure`
-- Server configuration access uses short-lived OTPs generated only by the `/opt/mangez/mangez-server config-otp` CLI on the host (hashed at rest, 5-minute sliding inactivity expiry, strict config cookie) instead of a central admin account
+- Server configuration access uses short-lived OTPs generated only by the `/opt/managez/managez-server config-otp` CLI on the host (hashed at rest, 5-minute sliding inactivity expiry, strict config cookie) instead of a central admin account
 - Mail-backed email verification and password reset tokens are random, hashed at rest, single-use, and expiring (24 hours for verification, 60 minutes for reset)
 - Machine API keys are random opaque values stored hashed at rest (the dashboard displays the key for machine management); regenerating a key invalidates the previous one
 - Row-level checks via project memberships; audit events for auth, project, member, invitation, provider, and agent actions

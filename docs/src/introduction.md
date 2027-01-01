@@ -1,8 +1,8 @@
-# mangez
+# managez.org
 
-![mangez logo](assets/logo.svg)
+![managez.org logo](assets/logo.svg)
 
-**mangez** is a self-hosted control plane for managing machines, Docker
+**managez.org** is a self-hosted control plane for managing machines, Docker
 containers and Proxmox VE workloads from one browser dashboard. It is designed
 around a small outbound agent: hosts connect to the server, so no inbound
 firewall ports or NAT forwarding are required.
@@ -59,6 +59,6 @@ resource view.
 
 ## Status
 
-mangez is under active development. The core agent, machine, Docker, Proxmox
+managez.org is under active development. The core agent, machine, Docker, Proxmox
 VE, console/VNC, authentication and deployment flows are implemented; the API
 may still change between releases.

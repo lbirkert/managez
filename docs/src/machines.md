@@ -22,7 +22,7 @@ the current agent immediately.
 
 | Mode | Platform setup | Files | Use case |
 | --- | --- | --- | --- |
-| `system` | Linux systemd system unit or macOS LaunchDaemon | `/usr/local/bin`, `/etc/mangez/agent.json` | Permanent host agent running as root |
+| `system` | Linux systemd system unit or macOS LaunchDaemon | `/usr/local/bin`, `/etc/managez/agent.json` | Permanent host agent running as root |
 | `user` | Linux user systemd unit or macOS LaunchAgent | `~/.local/bin`, XDG config | Permanent agent as a non-root user |
 | `transient` | Direct foreground process | None (config in memory only) | Temporary connection/test; removed after disconnect |
 | `transient-root` | Direct foreground process with root privileges | None | Temporary agent that can provision VNC/system facilities |

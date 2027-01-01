@@ -34,16 +34,16 @@ jobs:
           npm ci
           npm run build
       - name: Build server and agent
-        run: cargo build --release --locked -p mangez-server -p mangez-agent
+        run: cargo build --release --locked -p managez-server -p managez-agent
       - name: Package Linux x64 artifacts
         run: |
           set -euo pipefail
           mkdir -p dist/bundle
-          cp target/release/mangez-server dist/bundle/mangez-server
+          cp target/release/managez-server dist/bundle/managez-server
           cp -R apps/web/build dist/bundle/web
           cp LICENSE README.md dist/bundle/
-          tar -C dist/bundle -czf dist/mangez-server-linux-x86_64.tar.gz .
-          cp target/release/mangez-agent dist/mangez-agent-linux-x86_64
+          tar -C dist/bundle -czf dist/managez-server-linux-x86_64.tar.gz .
+          cp target/release/managez-agent dist/managez-agent-linux-x86_64
           cp scripts/install-server.sh dist/install-server.sh
           cp scripts/install-server.ps1 dist/install-server.ps1
       - uses: actions/upload-artifact@v4
@@ -71,17 +71,17 @@ jobs:
           npm ci
           npm run build
       - name: Build server and agent
-        run: cargo build --release --locked -p mangez-server -p mangez-agent
+        run: cargo build --release --locked -p managez-server -p managez-agent
       - name: Package Windows x64 artifacts
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path dist/bundle/web | Out-Null
-          Copy-Item target/release/mangez-server.exe dist/bundle/mangez-server.exe
+          Copy-Item target/release/managez-server.exe dist/bundle/managez-server.exe
           Copy-Item -Recurse apps/web/build/* dist/bundle/web
           Copy-Item LICENSE,README.md dist/bundle/
-          Compress-Archive -Path dist/bundle/* -DestinationPath dist/mangez-server-windows-x86_64.zip -Force
-          Copy-Item target/release/mangez-agent.exe dist/mangez-agent-windows-x86_64.exe
+          Compress-Archive -Path dist/bundle/* -DestinationPath dist/managez-server-windows-x86_64.zip -Force
+          Copy-Item target/release/managez-agent.exe dist/managez-agent-windows-x86_64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-assets
@@ -101,22 +101,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: mangez ${{ github.event.inputs.tag || github.ref_name }}
+          name: managez.org ${{ github.event.inputs.tag || github.ref_name }}
           generate_release_notes: true
           body: |
             ## Install the server
 
             Linux x86_64:
             ```sh
-            curl -fsSL https://github.com/lbirkert/mangez/releases/download/${{ github.event.inputs.tag || github.ref_name }}/install-server.sh -o /tmp/mangez-install-server.sh && sudo sh /tmp/mangez-install-server.sh
+            curl -fsSL https://github.com/lbirkert/managez/releases/download/${{ github.event.inputs.tag || github.ref_name }}/install-server.sh -o /tmp/managez-install-server.sh && sudo sh /tmp/mangez-install-server.sh
             ```
 
             Windows x86_64 (run PowerShell as Administrator):
             ```powershell
-            powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/mangez/releases/download/${{ github.event.inputs.tag || github.ref_name }}/install-server.ps1')))" -DatabaseUrl 'postgres://mangez:password@localhost:5432/mangez'
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://github.com/lbirkert/managez/releases/download/${{ github.event.inputs.tag || github.ref_name }}/install-server.ps1')))" -DatabaseUrl 'postgres://managez:password@localhost:5432/managez'
             ```
 
-            The Windows installer accepts `-DatabaseUrl` (or `$env:DATABASE_URL`), installs the server bundle, writes `.env`, and registers the `mangez-server` startup scheduled task. Run `install-server.ps1 -Help` for all options.
+            The Windows installer accepts `-DatabaseUrl` (or `$env:DATABASE_URL`), installs the server bundle, writes `.env`, and registers the `managez-server` startup scheduled task. Run `install-server.ps1 -Help` for all options.
 
             Agents are added from a project's **Machines → Add a machine** panel, which generates a one-time install command for Linux, macOS, Windows, or BSD.
           files: dist/*

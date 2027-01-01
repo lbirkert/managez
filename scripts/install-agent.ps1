@@ -1,7 +1,7 @@
-# mangez-agent installer for Windows.
+# managez-agent installer for Windows.
 #
 # The server embeds its URL into this script before serving it. Usage:
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://mangez.example.com/api/agent/install.ps1'))) -ApiKey 'KEY' -Mode 'system'"
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing 'https://managez.example.com/api/agent/install.ps1'))) -ApiKey 'KEY' -Mode 'system'"
 #
 # The installer tries to download a prebuilt GitHub release binary first. If
 # none is available it downloads the server's agent source archive and builds
@@ -22,7 +22,7 @@ $Server = '{{SERVER_URL}}'
 
 if ($Help) {
     Write-Host @'
-Install and enroll the mangez agent on Windows.
+Install and enroll the managez agent on Windows.
 
 Options:
   -ApiKey KEY        Machine API key from the dashboard (required)
@@ -33,7 +33,7 @@ Options:
                      (transient as Administrator)
   -Name NAME         Optional friendly name for this machine
   -VncTarget ADDR    Local VNC server address (default: 127.0.0.1:5900)
-  -Binary PATH       Use a local mangez-agent.exe instead of downloading/building
+  -Binary PATH       Use a local managez-agent.exe instead of downloading/building
   -BinaryUrl URL     Download the binary from a custom URL
 
 The server URL is embedded in this script automatically.
@@ -62,7 +62,7 @@ if ([string]::IsNullOrWhiteSpace($ApiKey)) {
     Fail '-ApiKey is required'
 }
 if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Contains('{')) {
-    Fail 'this installer must be downloaded from a mangez server'
+    Fail 'this installer must be downloaded from a managez server'
 }
 if (($Mode -eq 'system' -or $Mode -eq 'transient-root') -and -not (Test-IsAdmin)) {
     Fail "-Mode $Mode must run from an Administrator PowerShell"
@@ -84,20 +84,20 @@ if ($fullTarget -ne 'windows-x86_64' -and $fullTarget -ne 'windows-aarch64') {
 }
 
 if ($Mode -eq 'system') {
-    $installRoot = Join-Path $env:ProgramData 'mangez'
+    $installRoot = Join-Path $env:ProgramData 'managez'
     $configDir = $installRoot
 } else {
-    $installRoot = Join-Path $env:LOCALAPPDATA 'mangez'
-    $configDir = Join-Path $env:APPDATA 'mangez'
+    $installRoot = Join-Path $env:LOCALAPPDATA 'managez'
+    $configDir = Join-Path $env:APPDATA 'managez'
 }
 $binDir = Join-Path $installRoot 'bin'
-$launcherCmd = Join-Path $binDir 'mangez-agent.cmd'
-$launcherPs1 = Join-Path $binDir 'mangez-launcher.ps1'
+$launcherCmd = Join-Path $binDir 'managez-agent.cmd'
+$launcherPs1 = Join-Path $binDir 'managez-launcher.ps1'
 $configPath = Join-Path $configDir 'agent.json'
 
-$releaseBase = if ($env:MANGEZ_RELEASE_BASE_URL) { $env:MANGEZ_RELEASE_BASE_URL } else { 'https://github.com/lbirkert/mangez/releases/download' }
+$releaseBase = if ($env:MANAGEZ_RELEASE_BASE_URL) { $env:MANAGEZ_RELEASE_BASE_URL } else { 'https://github.com/lbirkert/managez/releases/download' }
 
-$workDir = Join-Path ([IO.Path]::GetTempPath()) ("mangez-agent-install-" + [guid]::NewGuid().ToString('N'))
+$workDir = Join-Path ([IO.Path]::GetTempPath()) ("managez-agent-install-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
 function Try-Download([string]$Url, [string]$Destination) {
@@ -127,7 +127,7 @@ function Build-FromServerSource([string]$Destination, [string]$WorkRoot, [string
     if (-not $cargo) {
         return $false
     }
-    Write-Host "No prebuilt mangez-agent for $fullTarget v$Version; compiling the server source archive locally with Rust..."
+    Write-Host "No prebuilt managez-agent for $fullTarget v$Version; compiling the server source archive locally with Rust..."
     $archive = Join-Path $WorkRoot 'source.zip'
     if (-not (Try-Download "$Server/api/agent/source.zip" $archive)) {
         return $false
@@ -142,10 +142,10 @@ function Build-FromServerSource([string]$Destination, [string]$WorkRoot, [string
     }
     $buildTarget = Join-Path $WorkRoot 'cargo-target'
     $env:CARGO_TARGET_DIR = $buildTarget
-    $env:MANGEZ_BUILD_VERSION = $Version
+    $env:MANAGEZ_BUILD_VERSION = $Version
     try {
-        & cargo build --quiet --release --manifest-path (Join-Path $srcDir 'Cargo.toml') -p mangez-agent
-        $built = Join-Path $buildTarget 'release\mangez-agent.exe'
+        & cargo build --quiet --release --manifest-path (Join-Path $srcDir 'Cargo.toml') -p managez-agent
+        $built = Join-Path $buildTarget 'release\managez-agent.exe'
         if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
             Copy-Item -Force $built $Destination
             if (Test-BinaryVersion $Destination $Version) {
@@ -168,7 +168,7 @@ try {
         Fail "invalid agent version returned by server: $version"
     }
 
-    $tmpBin = Join-Path $workDir 'mangez-agent.exe'
+    $tmpBin = Join-Path $workDir 'managez-agent.exe'
 
     if ($Binary) {
         if (-not (Test-Path $Binary)) {
@@ -184,10 +184,10 @@ try {
         $releaseVersion = $version.Split('+')[0]
         if (-not [string]::IsNullOrWhiteSpace($releaseBase)) {
             foreach ($base in @("$($releaseBase.TrimEnd('/'))/v$releaseVersion", "$($releaseBase.TrimEnd('/'))/main-nightly")) {
-                foreach ($asset in @("mangez-agent-$fullTarget.exe", "mangez-agent-$fullTarget")) {
+                foreach ($asset in @("managez-agent-$fullTarget.exe", "managez-agent-$fullTarget")) {
                     if (Try-Download "$base/$asset" $tmpBin) {
                         if (Test-BinaryVersion $tmpBin $version) {
-                            Write-Host "Downloaded mangez-agent $version ($fullTarget) from release."
+                            Write-Host "Downloaded managez-agent $version ($fullTarget) from release."
                             $downloaded = $true
                             break
                         }
@@ -202,12 +202,12 @@ try {
             $downloaded = Build-FromServerSource $tmpBin $workDir $version
         }
         if (-not $downloaded) {
-            Fail 'could not obtain a mangez-agent binary. Install Rust (https://rustup.rs), or pass -Binary PATH.'
+            Fail 'could not obtain a managez-agent binary. Install Rust (https://rustup.rs), or pass -Binary PATH.'
         }
     }
 
     if ($Mode -eq 'transient' -or $Mode -eq 'transient-root') {
-        Write-Host 'Starting transient mangez-agent (no config or files are kept)...'
+        Write-Host 'Starting transient managez-agent (no config or files are kept)...'
         $transientArgs = @('transient', '--server', $Server, '--api-key', $ApiKey)
         if ($Name) { $transientArgs += @('--name', $Name) }
         if ($VncTarget) { $transientArgs += @('--vnc-target', $VncTarget) }
@@ -266,7 +266,7 @@ function Test-BinaryVersion([string]$Path, [string]$Expected) {
 }
 
 while ($true) {
-    $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ('mangez-agent-run-' + [guid]::NewGuid().ToString('N'))
+    $WorkDir = Join-Path ([IO.Path]::GetTempPath()) ('managez-agent-run-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
     $agentExit = 1
     try {
@@ -279,17 +279,17 @@ while ($true) {
             $version = ''
         }
         if (-not $version) {
-            Write-Error "mangez-agent: could not determine agent version from $ServerUrl"
+            Write-Error "managez-agent: could not determine agent version from $ServerUrl"
             $agentExit = 1
             break
         }
 
-        $bin = Join-Path $WorkDir "mangez-agent-$Target-$version.exe"
+        $bin = Join-Path $WorkDir "managez-agent-$Target-$version.exe"
         $downloaded = $false
         $releaseVersion = $version.Split('+')[0]
         if ($ReleaseBase) {
             foreach ($base in @("$($ReleaseBase.TrimEnd('/'))/v$releaseVersion", "$($ReleaseBase.TrimEnd('/'))/main-nightly")) {
-                foreach ($asset in @("mangez-agent-$Target.exe", "mangez-agent-$Target")) {
+                foreach ($asset in @("managez-agent-$Target.exe", "managez-agent-$Target")) {
                     if (Try-Download "$base/$asset" $bin) {
                         if (Test-BinaryVersion $bin $version) {
                             $downloaded = $true
@@ -312,9 +312,9 @@ while ($true) {
                         Expand-Archive -Path $archive -DestinationPath $src -Force
                         $buildTarget = Join-Path $WorkDir 'cargo-target'
                         $env:CARGO_TARGET_DIR = $buildTarget
-                        $env:MANGEZ_BUILD_VERSION = $version
-                        & cargo build --quiet --release --manifest-path (Join-Path $src 'Cargo.toml') -p mangez-agent 2>$null
-                        $built = Join-Path $buildTarget 'release\mangez-agent.exe'
+                        $env:MANAGEZ_BUILD_VERSION = $version
+                        & cargo build --quiet --release --manifest-path (Join-Path $src 'Cargo.toml') -p managez-agent 2>$null
+                        $built = Join-Path $buildTarget 'release\managez-agent.exe'
                         if ($LASTEXITCODE -eq 0 -and (Test-Path $built)) {
                             Copy-Item -Force $built $bin
                             if (Test-BinaryVersion $bin $version) {
@@ -329,18 +329,18 @@ while ($true) {
             }
         }
         if (-not $downloaded) {
-            Write-Error "mangez-agent: failed to obtain agent $version for $Target from $ServerUrl"
+            Write-Error "managez-agent: failed to obtain agent $version for $Target from $ServerUrl"
             $agentExit = 1
             break
         }
-        $env:MANGEZ_AGENT_LAUNCHER = '1'
+        $env:MANAGEZ_AGENT_LAUNCHER = '1'
         & $bin @agentArgs
         $agentExit = $LASTEXITCODE
     } finally {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $WorkDir
     }
     if ($agentExit -eq 75) {
-        Write-Host 'mangez-agent: update requested; fetching a fresh agent binary...'
+        Write-Host 'managez-agent: update requested; fetching a fresh agent binary...'
         continue
     }
     exit $agentExit
@@ -358,19 +358,19 @@ New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [IO.File]::WriteAllText($launcherPs1, $launcherContent, $utf8NoBom)
 
-$cmdContent = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0mangez-launcher.ps1`" %*`r`n"
+$cmdContent = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0managez-launcher.ps1`" %*`r`n"
 [IO.File]::WriteAllText($launcherCmd, $cmdContent, (New-Object System.Text.ASCIIEncoding))
 
 $taskCommand = "`"$launcherCmd`" run"
 if ($Mode -eq 'system') {
-    & schtasks.exe /Create /TN 'mangez-agent' /TR $taskCommand /SC ONSTART /RU SYSTEM /RL HIGHEST /F | Out-Null
+    & schtasks.exe /Create /TN 'managez-agent' /TR $taskCommand /SC ONSTART /RU SYSTEM /RL HIGHEST /F | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'failed to create the Windows startup task' }
-    & schtasks.exe /Run /TN 'mangez-agent' | Out-Null
-    Write-Host 'mangez-agent is installed, enrolled, and running as a Windows startup task (SYSTEM).'
-    Write-Host 'Logs: Event Viewer / Task Scheduler (task "mangez-agent")'
+    & schtasks.exe /Run /TN 'managez-agent' | Out-Null
+    Write-Host 'managez-agent is installed, enrolled, and running as a Windows startup task (SYSTEM).'
+    Write-Host 'Logs: Event Viewer / Task Scheduler (task "managez-agent")'
 } else {
-    & schtasks.exe /Create /TN 'mangez-agent' /TR $taskCommand /SC ONLOGON /F | Out-Null
+    & schtasks.exe /Create /TN 'managez-agent' /TR $taskCommand /SC ONLOGON /F | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'failed to create the Windows logon task' }
-    & schtasks.exe /Run /TN 'mangez-agent' | Out-Null
-    Write-Host 'mangez-agent is installed, enrolled, and running as a Windows logon task.'
+    & schtasks.exe /Run /TN 'managez-agent' | Out-Null
+    Write-Host 'managez-agent is installed, enrolled, and running as a Windows logon task.'
 }

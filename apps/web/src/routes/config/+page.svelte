@@ -64,7 +64,7 @@
 	let mailPassword = $state('');
 	let mailPasswordSet = $state(false);
 	let mailFromEmail = $state('');
-	let mailFromName = $state('mangez');
+	let mailFromName = $state('managez.org');
 	let saveBusy = $state(false);
 	let saveError = $state('');
 	let saveMessage = $state('');
@@ -308,13 +308,13 @@
 			<div class="auth-brand">
 				<Logo size={38} />
 				<div>
-					<h1>mangez</h1>
+					<h1>managez.org</h1>
 					<p class="auth-brand-sub">Server configuration</p>
 				</div>
 			</div>
 			<form onsubmit={submitOtp}>
 				<p class="muted small">
-					Generate a one-time code on the server with <code>/opt/mangez/mangez-server config-otp</code>.
+					Generate a one-time code on the server with <code>/opt/managez/managez-server config-otp</code>.
 					The code expires after 5 minutes without activity; each request resets the timer.
 				</p>
 				<label>
@@ -374,7 +374,7 @@
 						<input
 							type="url"
 							bind:value={appUrl}
-							placeholder="https://mangez.example.com"
+							placeholder="https://managez.example.com"
 							autocomplete="off"
 						/>
 					</label>
@@ -424,7 +424,7 @@
 					<div class="form-row">
 						<label>
 							From email
-							<input type="email" bind:value={mailFromEmail} placeholder="mangez@example.com" />
+							<input type="email" bind:value={mailFromEmail} placeholder="managez@example.com" />
 						</label>
 						<label>
 							From name

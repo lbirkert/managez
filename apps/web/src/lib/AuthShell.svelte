@@ -10,7 +10,7 @@
 		<div class="auth-brand">
 			<Logo size={38} />
 			<div>
-				<h1>mangez</h1>
+				<h1>managez.org</h1>
 				<p class="auth-brand-sub">Host management</p>
 			</div>
 		</div>

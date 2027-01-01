@@ -41,12 +41,12 @@ fn git_commit_hash(root: &std::path::Path) -> String {
 }
 
 fn compute_build_version(root: &std::path::Path) -> String {
-    if let Ok(value) = std::env::var("MANGEZ_BUILD_VERSION")
+    if let Ok(value) = std::env::var("MANAGEZ_BUILD_VERSION")
         && let Some(cleaned) = clean_build_version(&value)
     {
         return cleaned;
     }
-    if let Ok(value) = std::fs::read_to_string(root.join(".mangez-build-version"))
+    if let Ok(value) = std::fs::read_to_string(root.join(".managez-build-version"))
         && let Some(cleaned) = clean_build_version(&value)
     {
         return cleaned;
@@ -56,11 +56,11 @@ fn compute_build_version(root: &std::path::Path) -> String {
 }
 
 fn emit_build_version_rerun(root: &std::path::Path) {
-    println!("cargo:rerun-if-env-changed=MANGEZ_BUILD_VERSION");
+    println!("cargo:rerun-if-env-changed=MANAGEZ_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!(
         "cargo:rerun-if-changed={}",
-        root.join(".mangez-build-version").display()
+        root.join(".managez-build-version").display()
     );
     let git_dir = root.join(".git");
     println!(

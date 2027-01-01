@@ -1,8 +1,8 @@
 #!/bin/sh
-# mangez-agent installer for Linux, macOS and BSD.
+# managez-agent installer for Linux, macOS and BSD.
 #
 # The server embeds its URL into this script before serving it. Usage:
-#   curl -fsSL 'https://mangez.example.com/api/agent/install.sh' | sudo sh -s -- \
+#   curl -fsSL 'https://managez.example.com/api/agent/install.sh' | sudo sh -s -- \
 #     --api-key 'MACHINE_API_KEY' --mode system
 #
 # The concrete OS and architecture are detected automatically on the target
@@ -18,7 +18,7 @@
 #   transient       Test run without root; no config/files, removed on stop.
 #   transient-root  Test run as root; no config/files, enables host auto-setup.
 #
-# The installed `mangez-agent` command is a small launcher script. On every
+# The installed `managez-agent` command is a small launcher script. On every
 # start it asks the server for the current agent version, downloads or builds
 # that matching binary in a fresh temp directory, and runs it. No cache is kept.
 set -eu
@@ -30,13 +30,13 @@ BINARY=""
 BINARY_URL=""
 MODE="system"
 VNC_TARGET=""
-REPO_URL="${MANGEZ_REPO_URL:-https://github.com/lbirkert/mangez.git}"
-RELEASE_BASE_URL="${MANGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/mangez/releases/download}"
+REPO_URL="${MANAGEZ_REPO_URL:-https://github.com/lbirkert/managez.git}"
+RELEASE_BASE_URL="${MANAGEZ_RELEASE_BASE_URL:-https://github.com/lbirkert/managez/releases/download}"
 VERSION=""
 
 usage() {
 	cat <<'EOF'
-Install and enroll the mangez agent.
+Install and enroll the managez agent.
 
 Options:
   --api-key KEY       Machine API key from the dashboard (required)
@@ -48,7 +48,7 @@ Options:
                         transient-root  like transient, but runs as root (sudo)
   --name NAME         Optional friendly name for this machine
   --vnc-target ADDR   Local VNC server address (default: 127.0.0.1:5900)
-  --binary PATH       Use a local mangez-agent binary instead of downloading/building
+  --binary PATH       Use a local managez-agent binary instead of downloading/building
   --binary-url URL    Download the binary from a custom URL
   -h, --help          Show this help
 
@@ -108,7 +108,7 @@ fi
 
 case "$SERVER" in
 	""|*"{"*)
-		echo "error: this installer must be downloaded from a mangez server" >&2
+		echo "error: this installer must be downloaded from a managez server" >&2
 		exit 1
 		;;
 esac
@@ -158,16 +158,16 @@ case "$MODE" in
 			echo "error: --mode system must run as root (use sudo)" >&2
 			exit 1
 		fi
-		BIN_PATH="/usr/local/bin/mangez-agent"
-		CONFIG_PATH="/etc/mangez/agent.json"
+		BIN_PATH="/usr/local/bin/managez-agent"
+		CONFIG_PATH="/etc/managez/agent.json"
 		;;
 	user)
 		if [ -z "${HOME:-}" ]; then
 			echo "error: HOME must be set for --mode $MODE" >&2
 			exit 1
 		fi
-		BIN_PATH="$HOME/.local/bin/mangez-agent"
-		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/mangez/agent.json"
+		BIN_PATH="$HOME/.local/bin/managez-agent"
+		CONFIG_PATH="${XDG_CONFIG_HOME:-$HOME/.config}/managez/agent.json"
 		;;
 	transient-root)
 		if [ "$(id -u)" -ne 0 ]; then
@@ -183,7 +183,7 @@ case "$MODE" in
 		;;
 esac
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mangez-agent-install.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/managez-agent-install.XXXXXX")"
 LAUNCHER_TMP=""
 cleanup() {
 	rm -rf "$WORK_DIR"
@@ -195,7 +195,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-TMP_BIN="$WORK_DIR/mangez-agent"
+TMP_BIN="$WORK_DIR/managez-agent"
 
 http_get_text() {
 	if command -v curl >/dev/null 2>&1; then
@@ -262,7 +262,7 @@ build_from_server_source() {
 		echo "warning: cargo not found, cannot compile the agent from the server source archive" >&2
 		return 1
 	fi
-	echo "No prebuilt mangez-agent for $FULL_TARGET v$VERSION; compiling the server source archive locally with Rust..." >&2
+	echo "No prebuilt managez-agent for $FULL_TARGET v$VERSION; compiling the server source archive locally with Rust..." >&2
 	SRC_DIR="$WORK_DIR/src"
 	ARCHIVE="$WORK_DIR/source.zip"
 	if ! http_get_file "$SERVER/api/agent/source.zip" "$ARCHIVE" || [ ! -s "$ARCHIVE" ]; then
@@ -273,12 +273,12 @@ build_from_server_source() {
 		return 1
 	fi
 	CARGO_TARGET_DIR="$WORK_DIR/cargo-target"
-	MANGEZ_BUILD_VERSION="$VERSION"
-	export CARGO_TARGET_DIR MANGEZ_BUILD_VERSION
-	if ! cargo build --quiet --release --manifest-path "$SRC_DIR/Cargo.toml" -p mangez-agent; then
+	MANAGEZ_BUILD_VERSION="$VERSION"
+	export CARGO_TARGET_DIR MANAGEZ_BUILD_VERSION
+	if ! cargo build --quiet --release --manifest-path "$SRC_DIR/Cargo.toml" -p managez-agent; then
 		return 1
 	fi
-	BUILT="$CARGO_TARGET_DIR/release/mangez-agent"
+	BUILT="$CARGO_TARGET_DIR/release/managez-agent"
 	if [ ! -f "$BUILT" ]; then
 		echo "error: cargo build did not produce $BUILT" >&2
 		return 1
@@ -294,7 +294,7 @@ build_from_server_source() {
 
 try_release_download() {
 	for release_base in "${RELEASE_BASE_URL%/}/v${RELEASE_VERSION}" "${RELEASE_BASE_URL%/}/main-nightly"; do
-		if try_download "$release_base/mangez-agent-${FULL_TARGET}"; then
+		if try_download "$release_base/managez-agent-${FULL_TARGET}"; then
 			chmod 0755 "$TMP_BIN" 2>/dev/null || true
 			if binary_version_matches "$TMP_BIN"; then
 				return 0
@@ -318,11 +318,11 @@ elif [ -n "$BINARY_URL" ]; then
 	fi
 else
 	if [ -n "$RELEASE_BASE_URL" ] && try_release_download; then
-		echo "Downloaded mangez-agent ${VERSION} (${FULL_TARGET}) from release."
+		echo "Downloaded managez-agent ${VERSION} (${FULL_TARGET}) from release."
 	elif build_from_server_source; then
 		:
 	else
-		echo "error: could not obtain a mangez-agent binary for $FULL_TARGET v$VERSION." >&2
+		echo "error: could not obtain a managez-agent binary for $FULL_TARGET v$VERSION." >&2
 		echo "Install Rust (https://rustup.rs) and unzip, or pass --binary PATH." >&2
 		exit 1
 	fi
@@ -331,7 +331,7 @@ fi
 chmod 0755 "$TMP_BIN"
 
 if [ "$MODE" = "transient" ] || [ "$MODE" = "transient-root" ]; then
-	echo "Starting transient mangez-agent (no config or files are kept)..."
+	echo "Starting transient managez-agent (no config or files are kept)..."
 	set -- transient --server "$SERVER" --api-key "$API_KEY"
 	if [ -n "$NAME" ]; then
 		set -- "$@" --name "$NAME"
@@ -362,10 +362,10 @@ TARGET_Q=$(sh_quote "$FULL_TARGET")
 CONFIG_Q=$(sh_quote "$CONFIG_PATH")
 RELEASE_Q=$(sh_quote "$RELEASE_BASE_URL")
 REPO_Q=$(sh_quote "$REPO_URL")
-LAUNCHER_TMP="$(mktemp "${TMPDIR:-/tmp}/mangez-agent-launcher.XXXXXX")"
+LAUNCHER_TMP="$(mktemp "${TMPDIR:-/tmp}/managez-agent-launcher.XXXXXX")"
 cat >"$LAUNCHER_TMP" <<EOF
 #!/bin/sh
-# mangez-agent launcher: fetches/builds the server-matching agent on every start (no cache).
+# managez-agent launcher: fetches/builds the server-matching agent on every start (no cache).
 set -eu
 
 SERVER_URL=$SERVER_Q
@@ -433,9 +433,9 @@ build_source() {
 	else
 		return 1
 	fi
-	if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" MANGEZ_BUILD_VERSION="\$VERSION" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p mangez-agent; then
-		if [ -f "\$WORK_DIR/cargo-target/release/mangez-agent" ]; then
-			cp "\$WORK_DIR/cargo-target/release/mangez-agent" "\$BIN"
+	if CARGO_TARGET_DIR="\$WORK_DIR/cargo-target" MANAGEZ_BUILD_VERSION="\$VERSION" cargo build --quiet --release --manifest-path "\$SRC/Cargo.toml" -p managez-agent; then
+		if [ -f "\$WORK_DIR/cargo-target/release/managez-agent" ]; then
+			cp "\$WORK_DIR/cargo-target/release/managez-agent" "\$BIN"
 			return 0
 		fi
 	fi
@@ -443,12 +443,12 @@ build_source() {
 }
 
 while :; do
-	WORK_DIR="\$(mktemp -d "\${TMPDIR:-/tmp}/mangez-agent-run.XXXXXX")"
-	BIN="\$WORK_DIR/mangez-agent"
+	WORK_DIR="\$(mktemp -d "\${TMPDIR:-/tmp}/managez-agent-run.XXXXXX")"
+	BIN="\$WORK_DIR/managez-agent"
 	VERSION="\$(http_text "\$SERVER_URL/api/agent/version/\$TARGET" || true)"
 	case "\$VERSION" in
 		''|*[!0-9A-Za-z._+-]*)
-			echo "mangez-agent: could not determine agent version from \$SERVER_URL" >&2
+			echo "managez-agent: could not determine agent version from \$SERVER_URL" >&2
 			exit 1
 			;;
 	esac
@@ -457,7 +457,7 @@ while :; do
 	downloaded=0
 	if [ -n "\$RELEASE_BASE_URL" ]; then
 		for release_base in "\${RELEASE_BASE_URL%/}/v\$RELEASE_VERSION" "\${RELEASE_BASE_URL%/}/main-nightly"; do
-			if http_file "\$release_base/mangez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
+			if http_file "\$release_base/managez-agent-\$TARGET" "\$BIN" && [ -s "\$BIN" ]; then
 				chmod 0755 "\$BIN" 2>/dev/null || true
 				if binary_version_matches "\$BIN"; then
 					downloaded=1
@@ -479,19 +479,19 @@ while :; do
 		fi
 	fi
 	if [ "\$downloaded" -eq 0 ] || [ ! -s "\$BIN" ]; then
-		echo "mangez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
+		echo "managez-agent: failed to obtain agent \$VERSION for \$TARGET" >&2
 		exit 1
 	fi
 	chmod 0755 "\$BIN"
 
 	set +e
-	MANGEZ_AGENT_LAUNCHER=1 "\$BIN" "\$@"
+	MANAGEZ_AGENT_LAUNCHER=1 "\$BIN" "\$@"
 	AGENT_EXIT="\$?"
 	set -e
 	rm -rf "\$WORK_DIR"
 	WORK_DIR=""
 	if [ "\$AGENT_EXIT" -eq 75 ]; then
-		echo "mangez-agent: update requested; fetching a fresh agent binary..." >&2
+		echo "managez-agent: update requested; fetching a fresh agent binary..." >&2
 		continue
 	fi
 	exit "\$AGENT_EXIT"
@@ -509,16 +509,16 @@ LAUNCHER_TMP=""
 
 if [ "$HOST_OS" = "macos" ]; then
 	if [ "$MODE" = "system" ]; then
-		PLIST="/Library/LaunchDaemons/com.mangez.agent.plist"
-		LOG_FILE="/var/log/mangez-agent.log"
+		PLIST="/Library/LaunchDaemons/com.managez.agent.plist"
+		LOG_FILE="/var/log/managez-agent.log"
 		DOMAIN="system"
-		LAUNCH_LABEL="system/com.mangez.agent"
+		LAUNCH_LABEL="system/com.managez.agent"
 		mkdir -p /Library/LaunchDaemons /var/log
 	else
-		PLIST="$HOME/Library/LaunchAgents/com.mangez.agent.plist"
-		LOG_FILE="$HOME/Library/Logs/mangez-agent.log"
+		PLIST="$HOME/Library/LaunchAgents/com.managez.agent.plist"
+		LOG_FILE="$HOME/Library/Logs/managez-agent.log"
 		DOMAIN="gui/$(id -u)"
-		LAUNCH_LABEL="gui/$(id -u)/com.mangez.agent"
+		LAUNCH_LABEL="gui/$(id -u)/com.managez.agent"
 		mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 	fi
 	cat >"$PLIST" <<EOF
@@ -527,7 +527,7 @@ if [ "$HOST_OS" = "macos" ]; then
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.mangez.agent</string>
+	<string>com.managez.agent</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>$BIN_PATH</string>
@@ -553,17 +553,17 @@ EOF
 	fi
 	launchctl kickstart -k "$LAUNCH_LABEL" >/dev/null 2>&1 || true
 	if [ "$MODE" = "system" ]; then
-		echo "mangez-agent is installed, enrolled, and running under launchd (system daemon)."
+		echo "managez-agent is installed, enrolled, and running under launchd (system daemon)."
 	else
-		echo "mangez-agent is installed, enrolled, and running under launchd (user agent)."
+		echo "managez-agent is installed, enrolled, and running under launchd (user agent)."
 	fi
 	echo "Logs: tail -f $LOG_FILE"
 elif [ "$MODE" = "user" ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
 	UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 	mkdir -p "$UNIT_DIR"
-	cat >"$UNIT_DIR/mangez-agent.service" <<EOF
+	cat >"$UNIT_DIR/managez-agent.service" <<EOF
 [Unit]
-Description=mangez host agent (user)
+Description=managez host agent (user)
 After=network-online.target
 Wants=network-online.target
 
@@ -577,15 +577,15 @@ RestartSec=5
 WantedBy=default.target
 EOF
 	systemctl --user daemon-reload
-	systemctl --user enable mangez-agent.service >/dev/null 2>&1 || true
-	systemctl --user restart mangez-agent.service
-	echo "mangez-agent is installed, enrolled, and running as a user systemd service."
+	systemctl --user enable managez-agent.service >/dev/null 2>&1 || true
+	systemctl --user restart managez-agent.service
+	echo "managez-agent is installed, enrolled, and running as a user systemd service."
 	echo "Tip: enable lingering to start at boot without a login session: sudo loginctl enable-linger $(id -un)"
-	echo "Logs: journalctl --user -u mangez-agent -f"
+	echo "Logs: journalctl --user -u managez-agent -f"
 elif [ "$MODE" = "system" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-	cat >/etc/systemd/system/mangez-agent.service <<EOF
+	cat >/etc/systemd/system/managez-agent.service <<EOF
 [Unit]
-Description=mangez host agent
+Description=managez host agent
 After=network-online.target
 Wants=network-online.target
 
@@ -599,12 +599,12 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 	systemctl daemon-reload
-	systemctl enable mangez-agent.service >/dev/null 2>&1 || true
-	systemctl restart mangez-agent.service
-	echo "mangez-agent is installed, enrolled, and running under systemd (system service)."
-	echo "Logs: journalctl -u mangez-agent -f"
+	systemctl enable managez-agent.service >/dev/null 2>&1 || true
+	systemctl restart managez-agent.service
+	echo "managez-agent is installed, enrolled, and running under systemd (system service)."
+	echo "Logs: journalctl -u managez-agent -f"
 else
-	echo "mangez-agent is installed and enrolled."
+	echo "managez-agent is installed and enrolled."
 	echo "A suitable service manager was not detected. Start it manually:"
 	echo "  \"$BIN_PATH\" run --config \"$CONFIG_PATH\""
 fi

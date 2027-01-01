@@ -1,12 +1,11 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
 	import PermissionRules from '#lib/PermissionRules.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
+		PERMISSION_OPTIONS,
 		api,
-		formatDateTime,
 		hasPermission,
 		loadMe,
 		permissionLabel,
@@ -28,18 +27,27 @@
 		created_at: string;
 	};
 
-	type Invitation = {
-		id: string;
-		email: string;
+	type RoleInfo = {
 		role: string;
-		expires_at: string;
-		created_at: string;
-		expired: boolean;
+		permissions: string[];
+		rules: PermissionRule[];
 	};
 
-	type IssuedInvite = Invitation & {
-		token: string;
-		url: string;
+	type EntityTarget = {
+		kind: 'user' | 'guest' | 'role';
+		id: string;
+	};
+
+	type FlatRule = {
+		key: string;
+		target: EntityTarget;
+		entityKind: 'user' | 'guest' | 'role';
+		entityName: string;
+		entityDetail: string;
+		avatarUrl?: string;
+		index: number;
+		permission: string;
+		effect: 'allow' | 'deny';
 	};
 
 	const projectId = $derived(page.params.projectId ?? '');
@@ -56,43 +64,121 @@
 	let membersLoading = $state(false);
 	let membersError = $state('');
 
-	let invitations = $state<Invitation[]>([]);
-	let invitationsLoading = $state(false);
-	let invitationsError = $state('');
+	let roles = $state<RoleInfo[]>([]);
+	let rolesLoading = $state(false);
+	let rolesError = $state('');
 
 	let guestAccessEnabled = $state(false);
-	let guestError = $state('');
-	let guestBusy = $state(false);
+	let ruleError = $state('');
+	let ruleBusy = $state(false);
 
-	let memberInviteEmail = $state('');
-	let memberInviteRole = $state('viewer');
-	let memberInviteHours = $state(168);
-	let memberInviteBusy = $state(false);
-	let memberInviteError = $state('');
-	let issuedInvite = $state<IssuedInvite | null>(null);
-	let inviteCopyStatus = $state('');
+	let entityKind = $state<'user' | 'guest' | 'role'>('user');
+	let selectedUserId = $state('');
+	let userQuery = $state('');
+	let userPickerOpen = $state(false);
+	let selectedRole = $state('operator');
+	let newPermission = $state(PERMISSION_OPTIONS[0].value);
+	let newEffect = $state<'allow' | 'deny'>('allow');
 
-	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+	let loadedProjectId = '';
 
 	const ownerCount = $derived(members.filter((member) => member.role === 'owner').length);
 	const regularMembers = $derived(members.filter((member) => !member.is_guest));
 	const guestMember = $derived(members.find((member) => member.is_guest) ?? null);
+	const assignableMembers = $derived(
+		members.filter((member) => !member.is_guest && member.role !== 'owner')
+	);
 	const roleOptions = $derived(
 		['owner', 'admin', 'operator', 'viewer'].filter(
 			(role) => role !== 'owner' || canManageProject
 		)
 	);
-	let loadedProjectId = '';
+	const ruleRoleOptions = ['admin', 'operator', 'viewer'];
+
+	const filteredUserMatches = $derived.by(() => {
+		const query = userQuery.trim().toLowerCase();
+		const matches = assignableMembers.filter((member) => {
+			if (!query) return true;
+			return (
+				member.display_name.toLowerCase().includes(query) ||
+				member.email.toLowerCase().includes(query)
+			);
+		});
+		return matches.slice(0, 8);
+	});
+
+	const selectedUser = $derived(
+		members.find((member) => member.user_id === selectedUserId) ?? null
+	);
+
+	const builderTarget = $derived.by((): EntityTarget => {
+		if (entityKind === 'user') return { kind: 'user', id: selectedUserId };
+		if (entityKind === 'guest') return { kind: 'guest', id: 'guest' };
+		return { kind: 'role', id: selectedRole };
+	});
+
+	const canAddRule = $derived(
+		canManageMembers &&
+			!ruleBusy &&
+			(entityKind !== 'guest' || guestAccessEnabled) &&
+			(entityKind !== 'user' || selectedUserId !== '')
+	);
+
+	const flatRules = $derived.by((): FlatRule[] => {
+		const list: FlatRule[] = [];
+		for (const member of regularMembers) {
+			if (member.role === 'owner') continue;
+			member.permission_rules.forEach((rule, index) => {
+				list.push({
+					key: `user:${member.user_id}:${index}`,
+					target: { kind: 'user', id: member.user_id },
+					entityKind: 'user',
+					entityName: member.display_name || member.email,
+					entityDetail: member.email,
+					avatarUrl: member.avatar_url,
+					index,
+					permission: rule.permission,
+					effect: rule.effect
+				});
+			});
+		}
+		if (guestMember) {
+			guestMember.permission_rules.forEach((rule, index) => {
+				list.push({
+					key: `guest:${index}`,
+					target: { kind: 'guest', id: 'guest' },
+					entityKind: 'guest',
+					entityName: 'Guest account',
+					entityDetail: 'Guest',
+					index,
+					permission: rule.permission,
+					effect: rule.effect
+				});
+			});
+		}
+		for (const role of roles) {
+			if (role.role === 'owner') continue;
+			role.rules.forEach((rule, index) => {
+				list.push({
+					key: `role:${role.role}:${index}`,
+					target: { kind: 'role', id: role.role },
+					entityKind: 'role',
+					entityName: roleLabel(role.role),
+					entityDetail: 'Role',
+					index,
+					permission: rule.permission,
+					effect: rule.effect
+				});
+			});
+		}
+		return list;
+	});
 
 	$effect(() => {
 		if (!session.me || !projectId) return;
 		if (loadedProjectId === projectId) return;
 		loadedProjectId = projectId;
-		void Promise.all([loadMembers(projectId), loadInvitations(projectId), loadGuestSettings()]);
-	});
-
-	onDestroy(() => {
-		if (copyTimer) clearTimeout(copyTimer);
+		void Promise.all([loadMembers(projectId), loadRoles(projectId), loadGuestSettings()]);
 	});
 
 	async function loadGuestSettings() {
@@ -125,23 +211,110 @@
 		}
 	}
 
-	async function loadInvitations(targetProjectId = projectId, silent = false) {
+	async function loadRoles(targetProjectId = projectId, silent = false) {
 		if (!targetProjectId) return;
-		if (!silent) invitationsLoading = true;
-		invitationsError = '';
+		if (!silent) rolesLoading = true;
+		rolesError = '';
 		try {
-			const res = await api(`/api/projects/${targetProjectId}/invitations`);
+			const res = await api(`/api/projects/${targetProjectId}/roles`);
 			if (!res.ok) {
-				invitationsError = await responseError(res, 'Failed to load invitations');
+				rolesError = await responseError(res, 'Failed to load roles');
 				return;
 			}
-			const payload = (await res.json()) as { invitations: Invitation[] };
-			invitations = payload.invitations;
+			const payload = (await res.json()) as { roles: RoleInfo[] };
+			roles = payload.roles;
 		} catch {
-			invitationsError = 'API unreachable';
+			rolesError = 'API unreachable';
 		} finally {
-			if (!silent) invitationsLoading = false;
+			if (!silent) rolesLoading = false;
 		}
+	}
+
+	function rulesFor(target: EntityTarget): PermissionRule[] {
+		if (target.kind === 'user') {
+			return members.find((member) => member.user_id === target.id)?.permission_rules ?? [];
+		}
+		if (target.kind === 'guest') {
+			return guestMember?.permission_rules ?? [];
+		}
+		return roles.find((role) => role.role === target.id)?.rules ?? [];
+	}
+
+	async function saveRulesFor(target: EntityTarget, rules: PermissionRule[]) {
+		if (!projectId) return 'Project unavailable';
+		let path = '';
+		let method = 'PATCH';
+		if (target.kind === 'user') {
+			path = `/api/projects/${projectId}/members/${target.id}/permissions`;
+		} else if (target.kind === 'guest') {
+			path = `/api/projects/${projectId}/guest`;
+			method = 'POST';
+		} else {
+			path = `/api/projects/${projectId}/roles/${target.id}`;
+		}
+		try {
+			const res = await api(path, {
+				method,
+				body: JSON.stringify({ rules })
+			});
+			if (!res.ok) {
+				return await responseError(res, 'Could not save permission rules');
+			}
+			await Promise.all([loadMembers(projectId, true), loadRoles(projectId, true), loadMe(true)]);
+			return null;
+		} catch {
+			return 'API unreachable';
+		}
+	}
+
+	function selectUser(member: Member) {
+		selectedUserId = member.user_id;
+		userQuery = member.display_name || member.email;
+		userPickerOpen = false;
+	}
+
+	async function addRule() {
+		if (!canAddRule) return;
+		const target = builderTarget;
+		ruleBusy = true;
+		ruleError = '';
+		try {
+			const failure = await saveRulesFor(target, [
+				...rulesFor(target),
+				{ permission: newPermission, effect: newEffect }
+			]);
+			if (failure) {
+				ruleError = failure;
+				return;
+			}
+		} finally {
+			ruleBusy = false;
+		}
+	}
+
+	async function removeRule(target: EntityTarget, index: number) {
+		if (!canManageMembers || ruleBusy) return;
+		ruleBusy = true;
+		ruleError = '';
+		try {
+			const failure = await saveRulesFor(
+				target,
+				rulesFor(target).filter((_, current) => current !== index)
+			);
+			if (failure) {
+				ruleError = failure;
+				return;
+			}
+		} finally {
+			ruleBusy = false;
+		}
+	}
+
+	async function saveRoleRules(roleName: string, rules: PermissionRule[]) {
+		const failure = await saveRulesFor({ kind: 'role', id: roleName }, rules);
+		if (failure) rolesError = failure;
+		else rolesError = '';
+		return failure;
 	}
 
 	function canManageRow(member: Member) {
@@ -175,64 +348,6 @@
 		}
 	}
 
-	async function saveMemberPermissions(member: Member, rules: PermissionRule[]) {
-		if (!projectId) return 'Project unavailable';
-		try {
-			const res = await api(
-				`/api/projects/${projectId}/members/${member.user_id}/permissions`,
-				{
-					method: 'PATCH',
-					body: JSON.stringify({ rules })
-				}
-			);
-			if (!res.ok) {
-				return await responseError(res, 'Could not save permission rules');
-			}
-			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
-			return null;
-		} catch {
-			return 'API unreachable';
-		}
-	}
-
-	async function saveGuestRules(rules: PermissionRule[]) {
-		if (!projectId) return 'Project unavailable';
-		guestError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/guest`, {
-				method: 'POST',
-				body: JSON.stringify({ rules })
-			});
-			if (!res.ok) {
-				guestError = await responseError(res, 'Could not update guest access');
-				return guestError;
-			}
-			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
-			return null;
-		} catch {
-			guestError = 'API unreachable';
-			return guestError;
-		}
-	}
-
-	async function disableGuestAccess() {
-		if (!projectId || guestBusy) return;
-		guestBusy = true;
-		guestError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/guest`, { method: 'DELETE' });
-			if (!res.ok) {
-				guestError = await responseError(res, 'Could not disable guest access');
-				return;
-			}
-			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
-		} catch {
-			guestError = 'API unreachable';
-		} finally {
-			guestBusy = false;
-		}
-	}
-
 	async function removeMember(member: Member) {
 		if (!projectId) return;
 		const confirmed = await confirmAction({
@@ -251,78 +366,14 @@
 				membersError = await responseError(res, 'Could not remove member');
 				return;
 			}
+			if (selectedUserId === member.user_id) {
+				selectedUserId = '';
+				userQuery = '';
+			}
 			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
 		} catch {
 			membersError = 'API unreachable';
 		}
-	}
-
-	async function createInvitation(event: SubmitEvent) {
-		event.preventDefault();
-		if (!projectId) return;
-		memberInviteBusy = true;
-		memberInviteError = '';
-		inviteCopyStatus = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/invitations`, {
-				method: 'POST',
-				body: JSON.stringify({
-					email: memberInviteEmail.trim(),
-					role: memberInviteRole,
-					expires_in_hours: memberInviteHours
-				})
-			});
-			if (!res.ok) {
-				memberInviteError = await responseError(res, 'Could not create invitation');
-				return;
-			}
-			const payload = (await res.json()) as { invitation: Invitation; token: string };
-			const url = `${window.location.origin}/invite/${encodeURIComponent(payload.token)}`;
-			issuedInvite = { ...payload.invitation, token: payload.token, url };
-			memberInviteEmail = '';
-			await loadInvitations(projectId, true);
-		} catch {
-			memberInviteError = 'API unreachable';
-		} finally {
-			memberInviteBusy = false;
-		}
-	}
-
-	async function revokeInvitation(invitation: Invitation) {
-		if (!projectId) return;
-		const confirmed = await confirmAction({
-			title: 'Revoke invitation',
-			message: `Revoke the invitation for ${invitation.email}?`,
-			confirmLabel: 'Revoke',
-			danger: true
-		});
-		if (!confirmed) return;
-		invitationsError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/invitations/${invitation.id}`, {
-				method: 'DELETE'
-			});
-			if (!res.ok && res.status !== 204) {
-				invitationsError = await responseError(res, 'Could not revoke invitation');
-				return;
-			}
-			if (issuedInvite?.id === invitation.id) issuedInvite = null;
-			await loadInvitations(projectId, true);
-		} catch {
-			invitationsError = 'API unreachable';
-		}
-	}
-
-	async function copyInviteLink() {
-		if (!issuedInvite) return;
-		try {
-			await navigator.clipboard.writeText(issuedInvite.url);
-			inviteCopyStatus = 'Copied';
-		} catch {
-			inviteCopyStatus = 'Copy failed';
-		}
-		if (copyTimer) clearTimeout(copyTimer);
-		copyTimer = setTimeout(() => (inviteCopyStatus = ''), 2000);
 	}
 </script>
 
@@ -336,7 +387,9 @@
 	<section class="section-head">
 		<div>
 			<h2>Permissions</h2>
-			<p class="muted">Per-user permission rules and guest access for {project.project_name}.</p>
+			<p class="muted">
+				Permission rules for users, the guest account and roles in {project.project_name}.
+			</p>
 		</div>
 	</section>
 
@@ -344,47 +397,197 @@
 		<p class="error">{membersError}</p>
 	{/if}
 
-	<div class="card guest-access-card">
-		<div class="card-head">
-			<div>
-				<h3>Guest access</h3>
-				<p class="muted small">
-					Allow visitors using the guest account to read this project, with the permissions
-					configured below.
-				</p>
-			</div>
-			{#if canManageMembers && guestMember}
-				<button class="danger small-btn" onclick={disableGuestAccess} disabled={guestBusy}>
-					{guestBusy ? 'Disabling…' : 'Disable guest access'}
+	<div class="card">
+		<h3>Add permission rule</h3>
+		{#if canManageMembers}
+			<div class="rule-builder">
+				<label class="rule-field rule-field-entity-kind">
+					Entity
+					<select bind:value={entityKind}>
+						<option value="user">User</option>
+						<option value="guest">Guest</option>
+						<option value="role">Role</option>
+					</select>
+				</label>
+
+				{#if entityKind === 'user'}
+					<div class="rule-field entity-picker">
+						<span class="field-label">User</span>
+						<div class="entity-picker-control">
+							<input
+								type="text"
+								placeholder="Type to search users"
+								bind:value={userQuery}
+								onfocus={() => (userPickerOpen = true)}
+								oninput={() => {
+									selectedUserId = '';
+									userPickerOpen = true;
+								}}
+								onblur={() => setTimeout(() => (userPickerOpen = false), 120)}
+							/>
+							{#if userPickerOpen && filteredUserMatches.length > 0}
+								<div class="entity-options">
+									{#each filteredUserMatches as member (member.user_id)}
+										<button
+											type="button"
+											class={`entity-option${selectedUserId === member.user_id ? ' active' : ''}`}
+											onmousedown={(event) => event.preventDefault()}
+											onclick={() => selectUser(member)}
+										>
+											<Avatar
+												name={member.display_name || member.email}
+												url={member.avatar_url}
+												size={22}
+											/>
+											<span class="entity-option-text">
+												<strong>{member.display_name || member.email}</strong>
+												<span class="muted small">{member.email}</span>
+											</span>
+										</button>
+									{/each}
+								</div>
+							{:else if userPickerOpen && assignableMembers.length === 0}
+								<div class="entity-options">
+									<p class="muted small entity-option-empty">No other members yet.</p>
+								</div>
+							{/if}
+						</div>
+						{#if selectedUser}
+							<span class="muted small entity-selected">
+								Selected: {selectedUser.display_name || selectedUser.email}
+							</span>
+						{/if}
+					</div>
+				{:else if entityKind === 'guest'}
+					<div class="rule-field">
+						<span class="field-label">Guest</span>
+						<span class="rule-entity-fixed">
+							{#if guestAccessEnabled}
+								Guest account
+							{:else}
+								Guest accounts disabled
+							{/if}
+						</span>
+					</div>
+				{:else}
+					<label class="rule-field">
+						Role
+						<select bind:value={selectedRole}>
+							{#each ruleRoleOptions as role}
+								<option value={role}>{roleLabel(role)}</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
+
+				<label class="rule-field">
+					Effect
+					<select bind:value={newEffect}>
+						<option value="allow">Allow</option>
+						<option value="deny">Deny</option>
+					</select>
+				</label>
+				<label class="rule-field rule-field-permission">
+					Permission
+					<select bind:value={newPermission}>
+						{#each PERMISSION_OPTIONS as option (option.value)}
+							<option value={option.value}>{option.label}</option>
+						{/each}
+					</select>
+				</label>
+				<button type="button" onclick={addRule} disabled={!canAddRule}>
+					{ruleBusy ? 'Adding…' : 'Add rule'}
 				</button>
+			</div>
+			{#if entityKind === 'guest' && !guestAccessEnabled}
+				<p class="hint">
+					Guest accounts are disabled on this server. Enable guest accounts in the server
+					configuration to configure guest permissions.
+				</p>
 			{/if}
-		</div>
-		{#if !guestAccessEnabled}
-			<p class="hint">
-				Guest accounts are disabled on this server. Enable guest accounts in the server
-				configuration, then configure project access here.
-			</p>
-		{:else if guestMember}
-			<p class="muted small">
-				Guest access is enabled for this project. Effective permissions:
-				{guestMember.permissions.map(permissionLabel).join(', ') || 'none'}
-			</p>
 		{:else}
-			<p class="muted small">Guest access is not enabled for this project yet.</p>
+			<p class="muted small">You need permission to manage members to edit rules.</p>
 		{/if}
-		{#if guestError}
-			<p class="error">{guestError}</p>
+		{#if ruleError}
+			<p class="error small">{ruleError}</p>
 		{/if}
-		<PermissionRules
-			rules={guestMember?.permission_rules ?? []}
-			canEdit={canManageMembers}
-			onsave={saveGuestRules}
-			saveLabel={guestMember ? 'Save rules' : 'Enable guest access'}
-		/>
 	</div>
 
 	<div class="card">
-		<h3>User permissions</h3>
+		<h3>Permission rules</h3>
+		<p class="muted small">
+			Allow and deny rules are layered over role defaults. Later rules override earlier ones.
+		</p>
+		{#if flatRules.length === 0}
+			<p class="muted small">No permission rules. The role defaults apply.</p>
+		{:else}
+			<div class="rule-list">
+				{#each flatRules as rule (rule.key)}
+					<div class="rule-row flat-rule-row">
+						<span class="rule-entity">
+							{#if rule.entityKind === 'user'}
+								<Avatar name={rule.entityName} url={rule.avatarUrl} size={24} />
+							{/if}
+							<span class="rule-entity-text">
+								<strong>{rule.entityName}</strong>
+								<span class="muted small">{rule.entityDetail}</span>
+							</span>
+						</span>
+						<span class={`badge rule-effect ${rule.effect}`}>{rule.effect}</span>
+						<span class="rule-label">{permissionLabel(rule.permission)}</span>
+						{#if canManageMembers}
+							<button
+								type="button"
+								class="secondary small-btn rule-remove"
+								onclick={() => removeRule(rule.target, rule.index)}
+								disabled={ruleBusy}
+							>
+								Remove
+							</button>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</div>
+
+	<div class="card">
+		<h3>Roles</h3>
+		<p class="muted small">
+			Role rules define the defaults for every user assigned to that role. Roles can be assigned
+			to users below.
+		</p>
+		{#if rolesError}
+			<p class="error">{rolesError}</p>
+		{/if}
+		{#if rolesLoading && roles.length === 0}
+			<p class="muted">Loading…</p>
+		{:else}
+			<div class="role-list">
+				{#each roles as role (role.role)}
+					<div class="role-card">
+						<div class="role-card-head">
+							<strong>{roleLabel(role.role)}</strong>
+							<span class="muted small">{role.permissions.length} permissions</span>
+						</div>
+						{#if role.role === 'owner'}
+							<p class="muted small">Project owners always have full access.</p>
+						{:else}
+							<PermissionRules
+								rules={role.rules}
+								canEdit={canManageMembers}
+								onsave={(rules) => saveRoleRules(role.role, rules)}
+								saveLabel="Save role rules"
+							/>
+						{/if}
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</div>
+
+	<div class="card">
+		<h3>Members</h3>
 		{#if membersLoading && regularMembers.length === 0}
 			<p class="muted">Loading…</p>
 		{:else if regularMembers.length === 0}
@@ -424,121 +627,31 @@
 								{/if}
 							</div>
 						</div>
-						<div class="permission-member-body">
-							{#if member.role === 'owner'}
-								<p class="muted small">Project owners always have full access.</p>
-							{:else}
-								<p class="muted small">
-									Effective: {member.permissions.map(permissionLabel).join(', ') || 'none'}
-								</p>
-								<PermissionRules
-									rules={member.permission_rules}
-									canEdit={canManageRow(member)}
-									onsave={(rules) => saveMemberPermissions(member, rules)}
-								/>
-							{/if}
-						</div>
 					</div>
 				{/each}
 			</div>
 		{/if}
-	</div>
-
-	{#if canManageMembers}
-		<div class="card">
-			<h3>Invite someone</h3>
-			<form class="invite-form" onsubmit={createInvitation}>
-				<label>
-					Email
-					<input
-						type="email"
-						required
-						placeholder="teammate@example.com"
-						bind:value={memberInviteEmail}
-					/>
-				</label>
-				<div class="form-row">
-					<label>
-						Role
-						<select bind:value={memberInviteRole}>
-							{#each roleOptions as role}
-								<option value={role}>{roleLabel(role)}</option>
-							{/each}
-						</select>
-					</label>
-					<label>
-						Invitation expires in
-						<select bind:value={memberInviteHours}>
-							<option value={24}>24 hours</option>
-							<option value={168}>7 days</option>
-							<option value={720}>30 days</option>
-						</select>
-					</label>
-				</div>
-				{#if memberInviteError}
-					<p class="error">{memberInviteError}</p>
-				{/if}
-				<div>
-					<button type="submit" disabled={memberInviteBusy}>
-						{memberInviteBusy ? 'Creating…' : 'Create invitation'}
-					</button>
-				</div>
-			</form>
-
-			{#if issuedInvite}
-				<div class="install-box">
-					<div class="install-head">
-						<strong>Invitation link</strong>
-						<span class="muted small">For {issuedInvite.email}</span>
-					</div>
-					<pre class="command">{issuedInvite.url}</pre>
-					<div class="install-actions">
-						<button type="button" onclick={copyInviteLink}>
-							{inviteCopyStatus || 'Copy link'}
-						</button>
-						<button type="button" class="secondary" onclick={() => (issuedInvite = null)}>
-							Dismiss
-						</button>
-						<span class="muted small">
-							Role: {roleLabel(issuedInvite.role)} · Expires {formatDateTime(
-								issuedInvite.expires_at
-							)}
-						</span>
-					</div>
-				</div>
-			{/if}
-		</div>
-	{/if}
-
-	<div class="card">
-		<h3>Pending invitations</h3>
-		{#if invitationsError}
-			<p class="error">{invitationsError}</p>
-		{/if}
-		{#if invitationsLoading && invitations.length === 0}
-			<p class="muted">Loading…</p>
-		{:else if invitations.length === 0}
-			<p class="muted small">No pending invitations.</p>
-		{:else}
-			<div class="list">
-				{#each invitations as invitation (invitation.id)}
-					<div class="list-row">
-						<div>
-							<strong>{invitation.email}</strong>
-							<p class="muted small">
-								{roleLabel(invitation.role)} · Expires {formatDateTime(
-									invitation.expires_at
-								)}{#if invitation.expired} · expired{/if}
-							</p>
+		{#if guestMember}
+			<div class="permission-member guest-member-row">
+				<div class="list-row">
+					<div class="member-main">
+						<Avatar name="Guest account" size={30} />
+						<div class="member-text">
+							<strong>Guest account</strong>
+							<span class="muted small">
+								Effective: {guestMember.permissions.map(permissionLabel).join(', ') || 'none'}
+							</span>
 						</div>
-						{#if canManageMembers}
-							<button class="danger small-btn" onclick={() => revokeInvitation(invitation)}>
-								Revoke
-							</button>
-						{/if}
 					</div>
-				{/each}
+					<span class="badge">Guest</span>
+				</div>
 			</div>
+		{/if}
+		{#if !guestAccessEnabled}
+			<p class="hint">
+				Guest accounts are disabled on this server. Enable guest accounts in the server
+				configuration to make guest access available.
+			</p>
 		{/if}
 	</div>
 {/if}

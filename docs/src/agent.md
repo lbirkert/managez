@@ -1,13 +1,13 @@
 # Agent
 
-`mangez-agent` is the single binary installed on managed hosts. Its main
+`managez-agent` is the single binary installed on managed hosts. Its main
 commands are:
 
 ```text
-mangez-agent --config <PATH> enroll --server <URL> --api-key <KEY> [--name <NAME>] [--vnc-target <HOST:PORT>]
-mangez-agent --config <PATH> run
-mangez-agent transient --server <URL> --api-key <KEY> [--name <NAME>]
-mangez-agent status
+managez-agent --config <PATH> enroll --server <URL> --api-key <KEY> [--name <NAME>] [--vnc-target <HOST:PORT>]
+managez-agent --config <PATH> run
+managez-agent transient --server <URL> --api-key <KEY> [--name <NAME>]
+managez-agent status
 ```
 
 A config file is created with `0600` permissions on Unix and contains the
@@ -16,7 +16,7 @@ VNC behavior settings. `--token` remains a legacy alias for `--api-key`.
 
 ## Installer flow
 
-The install scripts are served by `mangez-server` with `{{SERVER_URL}}`
+The install scripts are served by `managez-server` with `{{SERVER_URL}}`
 replaced by the request base URL:
 
 - `/api/agent/install.sh` and `/api/agent/uninstall.sh` (POSIX)
@@ -43,12 +43,12 @@ matches the version it expects.
 
 Persistent installs write a small launcher at the configured binary path:
 
-- `system`: `/usr/local/bin/mangez-agent` + `/etc/mangez/agent.json`
-- `user`: `~/.local/bin/mangez-agent` + XDG config directory
+- `system`: `/usr/local/bin/managez-agent` + `/etc/managez/agent.json`
+- `user`: `~/.local/bin/managez-agent` + XDG config directory
 
 The launcher queries `/api/agent/version/<target>` on every start, fetches or
 builds the matching agent into a temporary work directory (no persistent
-binary cache), verifies `--version`, runs it with `MANGEZ_AGENT_LAUNCHER=1`,
+binary cache), verifies `--version`, runs it with `MANAGEZ_AGENT_LAUNCHER=1`,
 and cleans up. It handles exit code 75 by looping and refetching.
 
 When a connected agent sees a different `server_version` in the `connected`
@@ -72,7 +72,7 @@ The agent opens an outbound WebSocket to:
 /api/agent/connect/{agent_id}
 ```
 
-authenticating with the `x-mangez-agent-token` header (the machine API key) or
+authenticating with the `x-managez-agent-token` header (the machine API key) or
 `Authorization: Bearer`. Messages are JSON objects tagged with `type`:
 
 - Agent → server: `heartbeat` (protocol version, uptime, CPU/memory/disk
@@ -128,5 +128,5 @@ reason to the browser.
 - `vnc_auto` (default `true`)
 - `vnc_password` (optional)
 
-The config path can be overridden by `--config` or `MANGEZ_AGENT_CONFIG`
-(default `/etc/mangez/agent.json`).
+The config path can be overridden by `--config` or `MANAGEZ_AGENT_CONFIG`
+(default `/etc/managez/agent.json`).

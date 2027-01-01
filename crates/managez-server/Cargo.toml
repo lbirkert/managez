@@ -1,0 +1,43 @@
+[package]
+name = "managez-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "managez-server"
+path = "src/main.rs"
+
+[dependencies]
+managez-auth.workspace = true
+managez-core.workspace = true
+managez-db.workspace = true
+managez-providers.workspace = true
+
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+clap.workspace = true
+dotenvy.workspace = true
+futures-util.workspace = true
+lettre.workspace = true
+md-5.workspace = true
+reqwest.workspace = true
+sea-orm = { version = "2.0", features = [
+    "runtime-tokio-rustls",
+    "sqlx-postgres",
+    "macros",
+    "with-chrono",
+    "with-json",
+] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+totp-rs.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+webauthn-rs.workspace = true

@@ -9,18 +9,18 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
-RUN cargo build --release -p mangez-server
+RUN cargo build --release -p managez-server
 
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --create-home --uid 10001 mangez
+    && useradd --system --create-home --uid 10001 managez
 
-COPY --from=builder /app/target/release/mangez-server /usr/local/bin/mangez-server
+COPY --from=builder /app/target/release/managez-server /usr/local/bin/managez-server
 
-USER mangez
+USER managez
 EXPOSE 8080
 
-ENTRYPOINT ["mangez-server"]
+ENTRYPOINT ["managez-server"]

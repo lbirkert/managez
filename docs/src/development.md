@@ -14,13 +14,13 @@ The workspace requires a running PostgreSQL database for the server. Set
 
 ```text
 crates/
-  mangez-core/       shared types, protocol, snowflake IDs, permissions
-  mangez-auth/       Argon2id, token generation/hashing, email helpers
-  mangez-db/         SeaORM entities and connection setup
-  mangez-migration/  migrations
-  mangez-providers/  provider trait and legacy direct provider stubs
-  mangez-server/     Axum API, WebSockets, static serving
-  mangez-agent/      host agent binary
+  managez-core/       shared types, protocol, snowflake IDs, permissions
+  managez-auth/       Argon2id, token generation/hashing, email helpers
+  managez-db/         SeaORM entities and connection setup
+  managez-migration/  migrations
+  managez-providers/  provider trait and legacy direct provider stubs
+  managez-server/     Axum API, WebSockets, static serving
+  managez-agent/      host agent binary
 apps/web/            SvelteKit static frontend
 scripts/             agent/server install and uninstall scripts
 docs/                mdBook documentation + OpenAPI spec + Scalar page

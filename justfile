@@ -32,7 +32,7 @@ dev:
     trap 'exit 130' INT
     trap 'exit 143' TERM
     (cd apps/web && npm install)
-    cargo run -p mangez-server &
+    cargo run -p managez-server &
     api_pid=$!
     (cd apps/web && npm run dev) &
     web_pid=$!

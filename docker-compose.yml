@@ -2,13 +2,13 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: mangez
-      POSTGRES_PASSWORD: mangez
-      POSTGRES_DB: mangez
+      POSTGRES_USER: managez
+      POSTGRES_PASSWORD: managez
+      POSTGRES_DB: managez
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mangez -d mangez"]
+      test: ["CMD-SHELL", "pg_isready -U managez -d managez"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -18,7 +18,7 @@ services:
       context: .
       dockerfile: docker/api.Dockerfile
     environment:
-      DATABASE_URL: postgres://mangez:mangez@postgres:5432/mangez
+      DATABASE_URL: postgres://managez:managez@postgres:5432/managez
       BIND_ADDR: 0.0.0.0:8080
       SESSION_TTL_DAYS: "14"
       COOKIE_SECURE: "false"
