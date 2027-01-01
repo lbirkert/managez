@@ -77,7 +77,6 @@
 		if (cpuCores && cpuCores > 0) return `${currentCpu.toFixed(1)}% / ${cpuCores} Cores`;
 		return `${currentCpu.toFixed(1)}%`;
 	});
-	const cpuChartMax = $derived(cpuCores && cpuCores > 0 ? cpuCores * 100 : 100);
 	const resourceSupportsTerminal = $derived(
 		Boolean(
 			resource &&
@@ -256,7 +255,11 @@
 	});
 
 	const cpuSeries = $derived(
-		samples.map((sample) => ({ timestamp: sample.recorded_at, value: sample.cpu_percent }))
+		samples.map((sample) => ({
+			timestamp: sample.recorded_at,
+			value:
+				cpuCores && cpuCores > 0 ? sample.cpu_percent / cpuCores : sample.cpu_percent
+		}))
 	);
 	const memorySeries = $derived(
 		samples.map((sample) => ({
@@ -1063,11 +1066,11 @@
 
 	<div class="histogram-grid">
 		<MetricChart
-			title="CPU usage"
+			title="Average CPU usage"
 			subtitle="Last 60 minutes"
 			samples={cpuSeries}
 			unit="%"
-			max={cpuChartMax}
+			max={100}
 			tone="cpu"
 			detail={cpuCores && cpuCores > 0 ? `${cpuCores} Cores` : ''}
 		/>
