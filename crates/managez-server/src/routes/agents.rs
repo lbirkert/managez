@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::agent_hub::{DockerResponse, TerminalEvent, VncEvent};
 use crate::auth::AuthSession;
-use crate::authz::{audit, require_permission};
+use crate::authz::{audit, membership_permissions, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::avatars::remove_owner_avatar;
 use crate::routes::util::versioned_avatar_url;
@@ -198,13 +198,17 @@ pub async fn list_agents(
     auth_session: AuthSession,
     Path(project_id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
-    require_permission(
+    let membership = require_permission(
         &state.db,
         project_id,
         auth_session.user.id,
         Permission::AgentsRead,
     )
     .await?;
+    let permissions = membership_permissions(&state.db, &membership).await?;
+    let can_read_resources = permissions.contains(&Permission::ResourcesRead);
+    let can_view_details = permissions.contains(&Permission::AgentsDetailsRead);
+    let can_view_metrics = permissions.contains(&Permission::AgentsMetricsRead);
 
     let agents = agent::Entity::find()
         .filter(agent::Column::ProjectId.eq(project_id))
@@ -220,7 +224,7 @@ pub async fn list_agents(
     }
     let mut resources_by_agent: std::collections::HashMap<i64, Vec<Value>> =
         std::collections::HashMap::new();
-    if !agent_ids.is_empty() {
+    if can_read_resources && !agent_ids.is_empty() {
         let resources = agent_resource::Entity::find()
             .filter(agent_resource::Column::AgentId.is_in(agent_ids))
             .order_by_asc(agent_resource::Column::Name)
@@ -234,7 +238,16 @@ pub async fn list_agents(
             resources_by_agent
                 .entry(resource.agent_id)
                 .or_default()
-                .push(resource_json(&state.db, &resource, parent_online).await?);
+                .push(
+                    resource_json(
+                        &state.db,
+                        &resource,
+                        parent_online,
+                        can_view_details,
+                        can_view_metrics,
+                    )
+                    .await?,
+                );
         }
     }
 
@@ -254,29 +267,29 @@ pub async fn list_agents(
             "project_id": a.project_id.to_string(),
             "name": a.name,
             "avatar_url": avatar_url,
-            "hostname": a.hostname,
-            "os": a.os,
-            "arch": a.arch,
-            "agent_version": a.agent_version,
+            "hostname": if can_view_details { json!(a.hostname) } else { Value::Null },
+            "os": if can_view_details { json!(a.os) } else { Value::Null },
+            "arch": if can_view_details { json!(a.arch) } else { Value::Null },
+            "agent_version": if can_view_details { json!(a.agent_version) } else { Value::Null },
             "updating_version": a.updating_version,
             "transient": transient,
             "update_available": update_available,
             "provider_kind": a.provider_kind,
-            "provider_version": a.provider_version,
-            "provider_info": a.provider_info,
-            "host_info": a.host_info,
+            "provider_version": if can_view_details { json!(a.provider_version) } else { Value::Null },
+            "provider_info": if can_view_details { json!(a.provider_info) } else { Value::Null },
+            "host_info": if can_view_details { json!(a.host_info) } else { Value::Null },
             "resources": resources,
             "status": if online { "online" } else { "offline" },
             "online": online,
-            "last_seen_at": a.last_seen_at,
-            "uptime_seconds": a.uptime_seconds,
-            "cpu_percent": a.cpu_percent,
-            "memory_used_bytes": a.memory_used_bytes,
-            "memory_total_bytes": a.memory_total_bytes,
-            "disk_used_bytes": a.disk_used_bytes,
-            "disk_total_bytes": a.disk_total_bytes,
-            "created_at": a.created_at,
-            "updated_at": a.updated_at,
+            "last_seen_at": if can_view_details { json!(a.last_seen_at) } else { Value::Null },
+            "uptime_seconds": if can_view_metrics { json!(a.uptime_seconds) } else { Value::Null },
+            "cpu_percent": if can_view_metrics { json!(a.cpu_percent) } else { Value::Null },
+            "memory_used_bytes": if can_view_metrics { json!(a.memory_used_bytes) } else { Value::Null },
+            "memory_total_bytes": if can_view_metrics { json!(a.memory_total_bytes) } else { Value::Null },
+            "disk_used_bytes": if can_view_metrics { json!(a.disk_used_bytes) } else { Value::Null },
+            "disk_total_bytes": if can_view_metrics { json!(a.disk_total_bytes) } else { Value::Null },
+            "created_at": if can_view_details { json!(a.created_at) } else { Value::Null },
+            "updated_at": if can_view_details { json!(a.updated_at) } else { Value::Null },
         }));
     }
 
@@ -1573,7 +1586,7 @@ pub async fn get_agent_metrics(
         &state.db,
         project_id,
         auth_session.user.id,
-        Permission::AgentsRead,
+        Permission::AgentsMetricsRead,
     )
     .await?;
 
@@ -1624,7 +1637,7 @@ pub async fn get_machine_metrics(
         &state.db,
         project_id,
         auth_session.user.id,
-        Permission::AgentsRead,
+        Permission::AgentsMetricsRead,
     )
     .await?;
 
@@ -1854,6 +1867,8 @@ async fn resource_json(
     db: &DatabaseConnection,
     resource: &agent_resource::Model,
     parent_online: bool,
+    include_details: bool,
+    include_metrics: bool,
 ) -> Result<Value, sea_orm::DbErr> {
     let avatar_url = versioned_avatar_url(db, "resource", resource.id).await?;
     let display_name = resource
@@ -1862,30 +1877,31 @@ async fn resource_json(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(&resource.name);
-    let (state, status) = if parent_online {
-        (resource.state.clone(), resource.status.clone())
+    let state = if parent_online {
+        resource.state.clone()
     } else {
-        ("offline".to_owned(), None)
+        "offline".to_owned()
     };
+    let status = parent_online.then(|| resource.status.clone()).flatten();
     Ok(json!({
         "id": resource.id.to_string(),
         "agent_id": resource.agent_id.to_string(),
         "resource_id": resource.resource_id,
         "name": display_name,
-        "reported_name": resource.name,
+        "reported_name": if include_details { json!(resource.name) } else { Value::Null },
         "avatar_url": avatar_url,
         "kind": resource.kind,
         "state": state,
-        "status": status,
-        "cpu_percent": resource.cpu_percent,
-        "memory_used_bytes": resource.memory_used_bytes,
-        "memory_total_bytes": resource.memory_total_bytes,
-        "disk_used_bytes": resource.disk_used_bytes,
-        "disk_total_bytes": resource.disk_total_bytes,
-        "uptime_seconds": resource.uptime_seconds,
-        "node": resource.node,
-        "image": resource.image,
-        "vmid": resource.vmid,
+        "status": if include_details { json!(status) } else { Value::Null },
+        "cpu_percent": if include_metrics { json!(resource.cpu_percent) } else { Value::Null },
+        "memory_used_bytes": if include_metrics { json!(resource.memory_used_bytes) } else { Value::Null },
+        "memory_total_bytes": if include_metrics { json!(resource.memory_total_bytes) } else { Value::Null },
+        "disk_used_bytes": if include_metrics { json!(resource.disk_used_bytes) } else { Value::Null },
+        "disk_total_bytes": if include_metrics { json!(resource.disk_total_bytes) } else { Value::Null },
+        "uptime_seconds": if include_metrics { json!(resource.uptime_seconds) } else { Value::Null },
+        "node": if include_details { json!(resource.node) } else { Value::Null },
+        "image": if include_details { json!(resource.image) } else { Value::Null },
+        "vmid": if include_details { json!(resource.vmid) } else { Value::Null },
     }))
 }
 
@@ -2382,7 +2398,7 @@ pub async fn docker_container_logs(
         &state.db,
         project_id,
         auth_session.user.id,
-        Permission::ResourcesRead,
+        Permission::ResourcesLogsRead,
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;

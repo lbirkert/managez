@@ -2597,7 +2597,10 @@ components:
             - providers_write
             - agents_read
             - agents_manage
+            - agents_details_read
+            - agents_metrics_read
             - resources_read
+            - resources_logs_read
             - resources_control
             - console_access
             - audit_read

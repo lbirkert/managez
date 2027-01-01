@@ -3,7 +3,7 @@
 	import { ArrowLeft, Server, ShieldCheck } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
-	import type { Agent, Me } from '#lib/state.svelte.js';
+	import { hasPermission, type Agent, type Me } from '#lib/state.svelte.js';
 	import { onMount, type Snippet } from 'svelte';
 
 	const SIDEBAR_DEFAULT_WIDTH = 248;
@@ -45,6 +45,9 @@
 	}
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
+	const canReadPermissions = $derived(hasPermission(project, 'members.read'));
+	const canReadAgents = $derived(hasPermission(project, 'agents.read'));
+	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
 
 	onMount(() => {
@@ -127,79 +130,79 @@
 					<Avatar name={project.project_name} url={project.icon_url} size={20} />
 					<span class="sidebar-project-name">{project.project_name}</span>
 				</a>
-				<a
-					class={path === `${projectBase}/permissions` || path === `${projectBase}/members`
-						? 'sidebar-item active'
-						: 'sidebar-item'}
-					href={`${projectBase}/permissions`}
-					title="Permissions"
-				>
-					<ShieldCheck class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-					<span class="sidebar-label">Permissions</span>
-				</a>
+				{#if canReadPermissions}
+					<a
+						class={path === `${projectBase}/permissions` || path === `${projectBase}/members`
+							? 'sidebar-item active'
+							: 'sidebar-item'}
+						href={`${projectBase}/permissions`}
+						title="Permissions"
+					>
+						<ShieldCheck class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+						<span class="sidebar-label">Permissions</span>
+					</a>
+				{/if}
 
-				<a
-					class={path === `${projectBase}/machines` ? 'sidebar-item active' : 'sidebar-item'}
-					href={`${projectBase}/machines`}
-					title="Machines"
-				>
-					<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-					<span class="sidebar-label">Machines</span>
-					<span class="nav-count">{machineCount}</span>
-				</a>
+				{#if canReadAgents}
+					<a
+						class={path === `${projectBase}/machines` ? 'sidebar-item active' : 'sidebar-item'}
+						href={`${projectBase}/machines`}
+						title="Machines"
+					>
+						<Server class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+						<span class="sidebar-label">Machines</span>
+						<span class="nav-count">{machineCount}</span>
+					</a>
 
-				<div class="sidebar-tree-children" aria-label="Project machines">
-					{#if agents.length === 0}
-						<p class="sidebar-empty muted small">
-							{agentsLoading ? 'Loading…' : 'No machines yet.'}
-						</p>
-					{:else}
-						{#each agents as agent (agent.id)}
-							<a
-								class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
-								href={`${projectBase}/machines/${agent.id}`}
-								title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
-							>
-								<span class="sidebar-machine-avatar">
-									<Avatar name={agent.name} url={agent.avatar_url} size={20} />
-									<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
-								</span>
-								<span class="sidebar-machine-name">{agent.name}</span>
-								{#if agent.online && agent.cpu_percent != null}
-									<span class="sidebar-machine-meta">
-										{Math.round(agent.cpu_percent)}%
-									</span>
-								{/if}
-							</a>
-							{#each agent.resources ?? [] as resource (resource.id)}
+					<div class="sidebar-tree-children" aria-label="Project machines">
+						{#if agents.length === 0}
+							<p class="sidebar-empty muted small">
+								{agentsLoading ? 'Loading…' : 'No machines yet.'}
+							</p>
+						{:else}
+							{#each agents as agent (agent.id)}
 								<a
-									class={`sidebar-item sidebar-machine${machineId === resource.id ? ' active' : ''}${resourceUnavailable(agent, resource) ? ' unavailable' : ''}`}
-									href={`${projectBase}/machines/${resource.id}`}
-									title={`${resource.name} · ${resourceUnavailable(agent, resource) ? 'unavailable' : resource.state}`}
+									class={`sidebar-item sidebar-machine${machineId === agent.id ? ' active' : ''}`}
+									href={`${projectBase}/machines/${agent.id}`}
+									title={`${agent.name} · ${agent.online ? 'online' : 'offline'}`}
 								>
 									<span class="sidebar-machine-avatar">
-										<Avatar name={resource.name} url={resource.avatar_url} size={20} />
-										<span
-											class={agent.online && resource.state === 'running'
-												? 'status-dot active'
-												: 'status-dot'}
-										></span>
+										<Avatar name={agent.name} url={agent.avatar_url} size={20} />
+										<span class={agent.online ? 'status-dot active' : 'status-dot'}></span>
 									</span>
-									<span class="sidebar-machine-name">{resource.name}</span>
-									{#if resourceUnavailable(agent, resource)}
-										<span class="sidebar-machine-meta sidebar-machine-unavailable">
-											unavailable
-										</span>
-									{:else if resource.cpu_percent != null}
+									<span class="sidebar-machine-name">{agent.name}</span>
+									{#if canViewMetrics && agent.online && agent.cpu_percent != null}
 										<span class="sidebar-machine-meta">
-											{Math.round(resource.cpu_percent)}%
+											{Math.round(agent.cpu_percent)}%
 										</span>
 									{/if}
 								</a>
+								{#each agent.resources ?? [] as resource (resource.id)}
+									<a
+										class={`sidebar-item sidebar-machine${machineId === resource.id ? ' active' : ''}${resourceUnavailable(agent, resource) ? ' unavailable' : ''}`}
+										href={`${projectBase}/machines/${resource.id}`}
+										title={`${resource.name} · ${resourceUnavailable(agent, resource) ? 'unavailable' : resource.state}`}
+									>
+										<span class="sidebar-machine-avatar">
+											<Avatar name={resource.name} url={resource.avatar_url} size={20} />
+											<span
+												class={agent.online && resource.state === 'running'
+													? 'status-dot active'
+													: 'status-dot'}
+											></span>
+										</span>
+										<span class="sidebar-machine-name">{resource.name}</span>
+										{#if canViewMetrics && !resourceUnavailable(agent, resource) && resource.cpu_percent != null}
+											<span class="sidebar-machine-meta">
+												{Math.round(resource.cpu_percent)}%
+											</span>
+										{/if}
+									</a>
+								{/each}
 							{/each}
-						{/each}
-					{/if}
-				</div>
+						{/if}
+					</div>
+				{/if}
 			</nav>
 		{/if}
 

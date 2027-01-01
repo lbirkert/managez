@@ -78,10 +78,28 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
 		description: 'Install, update, rename and remove machines'
 	},
 	{
+		value: 'agents_details_read',
+		permission: 'agents.details.read',
+		label: 'View machine details',
+		description: 'View host hardware, OS, agent version and provider details'
+	},
+	{
+		value: 'agents_metrics_read',
+		permission: 'agents.metrics.read',
+		label: 'View machine metrics',
+		description: 'View CPU, memory, disk, uptime and metric history'
+	},
+	{
 		value: 'resources_read',
 		permission: 'resources.read',
 		label: 'Read workloads',
 		description: 'View containers, VMs and workload details'
+	},
+	{
+		value: 'resources_logs_read',
+		permission: 'resources.logs.read',
+		label: 'View container logs',
+		description: 'View Docker container log output'
 	},
 	{
 		value: 'resources_control',
@@ -121,9 +139,26 @@ export function hasPermission(
 	if (project.role === 'owner') return true;
 	if (project.role === 'admin') return !['project.manage'].includes(permission);
 	if (project.role === 'operator') {
-		return !['project.manage', 'members.manage', 'providers.write'].includes(permission);
+		return [
+			'members.read',
+			'providers.read',
+			'agents.read',
+			'agents.details.read',
+			'agents.metrics.read',
+			'resources.read',
+			'resources.logs.read',
+			'resources.control',
+			'console.access'
+		].includes(permission);
 	}
-	return ['agents.read', 'resources.read'].includes(permission);
+	return [
+		'providers.read',
+		'agents.read',
+		'agents.details.read',
+		'agents.metrics.read',
+		'resources.read',
+		'resources.logs.read'
+	].includes(permission);
 }
 
 export type User = {
@@ -326,6 +361,14 @@ let latestAgentsRequest = 0;
 export async function loadAgents(projectId: string, silent = false) {
 	if (!projectId) return;
 	const requestId = ++latestAgentsRequest;
+	const project = session.me?.projects.find((item) => item.project_id === projectId);
+	if (project && !hasPermission(project, 'agents.read')) {
+		projectState.agents = [];
+		projectState.loadedProjectId = projectId;
+		projectState.loading = false;
+		projectState.error = '';
+		return;
+	}
 	if (!silent) {
 		projectState.loading = true;
 		projectState.error = '';

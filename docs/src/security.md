@@ -65,7 +65,10 @@ plain; optional credentials). Saved SMTP passwords are never returned by the API
 | Providers write | yes | yes | no | no |
 | Machines / agents read | yes | yes | yes | yes |
 | Machines / agents manage | yes | yes | no | no |
+| Machine details read | yes | yes | yes | yes |
+| Machine metrics read | yes | yes | yes | yes |
 | Resources control | yes | yes | yes | no |
+| Container logs read | yes | yes | yes | yes |
 | Console / VNC access | yes | yes | yes | no |
 | Audit read | yes | yes | no | no |
 
@@ -81,9 +84,10 @@ server-side.
 Guest access is disabled by default and toggled in `/config`. When enabled, the
 login page offers **Continue as guest**, signing in to a shared read-only guest
 account. Rules on the **Permissions** tab configure the guest account's own
-permission rules (for example machines read and console access); enabling or
-disabling guest access is server configuration, not a project permission
-setting. Guest accounts cannot register, create projects, change credentials,
+permission rules (for example machines read and console access); the viewer
+default does not include reading permission rules, so guests cannot open the
+Permissions tab unless explicitly allowed. Enabling or disabling guest access
+is server configuration, not a project permission setting. Guest accounts cannot register, create projects, change credentials,
 manage passkeys/2FA, or upload avatars.
 
 ## Invitations

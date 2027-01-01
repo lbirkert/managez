@@ -114,6 +114,11 @@
 		{ value: 'transient-root', label: 'Transient (root)', hint: 'Test mode as root; enables automatic host setup.' }
 	];
 
+	const canReadAgents = $derived(hasPermission(project, 'agents.read'));
+	const canReadResources = $derived(hasPermission(project, 'resources.read'));
+	const canViewDetails = $derived(hasPermission(project, 'agents.details.read'));
+	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
+	const canViewLogs = $derived(hasPermission(project, 'resources.logs.read'));
 	const canOpenConsole = $derived(hasPermission(project, 'console.access'));
 	const canControl = $derived(hasPermission(project, 'resources.control'));
 	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
@@ -421,11 +426,16 @@
 		if (projectState.loadedProjectId !== projectId) {
 			void loadAgents(projectId);
 		}
-		void loadMetrics();
 		if (metricsTimer) clearInterval(metricsTimer);
-		metricsTimer = setInterval(() => {
-			if (document.visibilityState === 'visible') void loadMetrics(true);
-		}, 10000);
+		metricsTimer = undefined;
+		if (canViewMetrics) {
+			void loadMetrics();
+			metricsTimer = setInterval(() => {
+				if (document.visibilityState === 'visible') void loadMetrics(true);
+			}, 10000);
+		} else {
+			samples = [];
+		}
 	});
 
 	onDestroy(() => {
@@ -511,7 +521,7 @@
 	}
 
 	async function loadMetrics(silent = false) {
-		if (!projectId || !machineId) return;
+		if (!projectId || !machineId || !canViewMetrics) return;
 		if (!silent) metricsLoading = true;
 		metricsError = '';
 		const requestedKey = `${projectId}/${machineId}`;
@@ -551,6 +561,7 @@
 	}
 
 	async function loadContainerLogs() {
+		if (!canViewLogs) return;
 		if (!agent || !resource || agent.provider_kind !== 'docker' || resource.kind !== 'container') return;
 		const requestedKey = `${projectId}/${agent.id}/${resource.resource_id}`;
 		logsLoading = true;
@@ -576,7 +587,11 @@
 
 	$effect(() => {
 		const key =
-			agent && resource && agent.provider_kind === 'docker' && resource.kind === 'container'
+			canViewLogs &&
+			agent &&
+			resource &&
+			agent.provider_kind === 'docker' &&
+			resource.kind === 'container'
 				? `${projectId}/${agent.id}/${resource.resource_id}`
 				: '';
 		if (!key) {
@@ -857,6 +872,12 @@
 		<p class="muted">Create a project first.</p>
 		<a class="btn" href="/projects/new">Create project</a>
 	</div>
+{:else if !canReadAgents}
+	<div class="card empty">
+		<h3>Permission required</h3>
+		<p class="muted">You need the Read machines permission to view this machine.</p>
+		<a class="btn" href="/projects">Back to projects</a>
+	</div>
 {:else if !loaded && !agent}
 	<div class="card"><p class="muted">Loading machine…</p></div>
 {:else if !agent}
@@ -1020,80 +1041,82 @@
 		{/if}
 	</div>
 
-	<div class="overview-grid" aria-label="Current machine metrics">
-		<div class="stat-card">
-			<span class="stat-label">CPU</span>
-			<strong>{cpuSummary}</strong>
+	{#if canViewMetrics}
+		<div class="overview-grid" aria-label="Current machine metrics">
+			<div class="stat-card">
+				<span class="stat-label">CPU</span>
+				<strong>{cpuSummary}</strong>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">Memory</span>
+				<strong>
+					{formatBytes(currentMemoryUsed)} / {formatBytes(currentMemoryTotal)}
+				</strong>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">Disk</span>
+				<strong>
+					{formatBytes(currentDiskUsed)} / {formatBytes(currentDiskTotal)}
+				</strong>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">Uptime</span>
+				<strong>{formatDuration(currentUptime)}</strong>
+			</div>
 		</div>
-		<div class="stat-card">
-			<span class="stat-label">Memory</span>
-			<strong>
-				{formatBytes(currentMemoryUsed)} / {formatBytes(currentMemoryTotal)}
-			</strong>
-		</div>
-		<div class="stat-card">
-			<span class="stat-label">Disk</span>
-			<strong>
-				{formatBytes(currentDiskUsed)} / {formatBytes(currentDiskTotal)}
-			</strong>
-		</div>
-		<div class="stat-card">
-			<span class="stat-label">Uptime</span>
-			<strong>{formatDuration(currentUptime)}</strong>
-		</div>
-	</div>
 
-	<section class="section-head">
-		<div>
-			<h2>Resource history</h2>
-			<p class="muted small">
-				Last seen {formatRelative(agent.last_seen_at)}{#if lastMetricsAt}· updated {formatRelative(
-						lastMetricsAt
-					)}{/if}
-			</p>
-		</div>
-		<button class="secondary small-btn" onclick={() => loadMetrics()} disabled={metricsLoading}>
-			{metricsLoading ? 'Refreshing…' : 'Refresh'}
-		</button>
-	</section>
+		<section class="section-head">
+			<div>
+				<h2>Resource history</h2>
+				<p class="muted small">
+					Last seen {formatRelative(agent.last_seen_at)}{#if lastMetricsAt}· updated {formatRelative(
+							lastMetricsAt
+						)}{/if}
+				</p>
+			</div>
+			<button class="secondary small-btn" onclick={() => loadMetrics()} disabled={metricsLoading}>
+				{metricsLoading ? 'Refreshing…' : 'Refresh'}
+			</button>
+		</section>
 
-	{#if metricsError}
-		<p class="error">{metricsError}</p>
+		{#if metricsError}
+			<p class="error">{metricsError}</p>
+		{/if}
+
+		<div class="histogram-grid">
+			<MetricChart
+				title="Average CPU usage"
+				subtitle="Last 60 minutes"
+				samples={cpuSeries}
+				unit="%"
+				max={100}
+				tone="cpu"
+				detail={cpuCores && cpuCores > 0 ? `${cpuCores} Cores` : ''}
+			/>
+			<MetricChart
+				title="Memory usage"
+				subtitle="Used of total"
+				samples={memorySeries}
+				unit="%"
+				max={100}
+				tone="memory"
+				detail={latestSample
+					? `${formatBytes(latestSample.memory_used_bytes)} / ${formatBytes(latestSample.memory_total_bytes)}`
+					: ''}
+			/>
+			<MetricChart
+				title="Disk usage"
+				subtitle="Used of total"
+				samples={diskSeries}
+				unit="%"
+				max={100}
+				tone="disk"
+				detail={latestSample
+					? `${formatBytes(latestSample.disk_used_bytes)} / ${formatBytes(latestSample.disk_total_bytes)}`
+					: ''}
+			/>
+		</div>
 	{/if}
-
-	<div class="histogram-grid">
-		<MetricChart
-			title="Average CPU usage"
-			subtitle="Last 60 minutes"
-			samples={cpuSeries}
-			unit="%"
-			max={100}
-			tone="cpu"
-			detail={cpuCores && cpuCores > 0 ? `${cpuCores} Cores` : ''}
-		/>
-		<MetricChart
-			title="Memory usage"
-			subtitle="Used of total"
-			samples={memorySeries}
-			unit="%"
-			max={100}
-			tone="memory"
-			detail={latestSample
-				? `${formatBytes(latestSample.memory_used_bytes)} / ${formatBytes(latestSample.memory_total_bytes)}`
-				: ''}
-		/>
-		<MetricChart
-			title="Disk usage"
-			subtitle="Used of total"
-			samples={diskSeries}
-			unit="%"
-			max={100}
-			tone="disk"
-			detail={latestSample
-				? `${formatBytes(latestSample.disk_used_bytes)} / ${formatBytes(latestSample.disk_total_bytes)}`
-				: ''}
-		/>
-	</div>
 
 	{#if canManageAgents}
 		<div class="card">
@@ -1118,30 +1141,32 @@
 		</div>
 	{/if}
 
-	<div class="card machine-details-card">
-		<div class="card-head">
-			<h3>Machine details</h3>
-			<button type="button" class="secondary small-btn details-copy" onclick={copyDetails}>
-				{#if detailsCopied}
-					<Check size={13} strokeWidth={2} aria-hidden="true" />
-					Copied
-				{:else}
-					<Copy size={13} strokeWidth={2} aria-hidden="true" />
-					Copy
-				{/if}
-			</button>
+	{#if canViewDetails}
+		<div class="card machine-details-card">
+			<div class="card-head">
+				<h3>Machine details</h3>
+				<button type="button" class="secondary small-btn details-copy" onclick={copyDetails}>
+					{#if detailsCopied}
+						<Check size={13} strokeWidth={2} aria-hidden="true" />
+						Copied
+					{:else}
+						<Copy size={13} strokeWidth={2} aria-hidden="true" />
+						Copy
+					{/if}
+				</button>
+			</div>
+			<dl class="property-list">
+				{#each detailLines as line, index (`${line.label}-${index}`)}
+					<div class="property-row">
+						<dt>{line.label}</dt>
+						<dd>{line.value}</dd>
+					</div>
+				{/each}
+			</dl>
 		</div>
-		<dl class="property-list">
-			{#each detailLines as line, index (`${line.label}-${index}`)}
-				<div class="property-row">
-					<dt>{line.label}</dt>
-					<dd>{line.value}</dd>
-				</div>
-			{/each}
-		</dl>
-	</div>
+	{/if}
 
-	{#if isResource && resource && agent.provider_kind === 'docker' && resource.kind === 'container'}
+	{#if canViewLogs && isResource && resource && agent.provider_kind === 'docker' && resource.kind === 'container'}
 		<div class="card container-logs-card">
 			<div class="card-head">
 				<h3>Container logs</h3>
@@ -1166,7 +1191,7 @@
 		</div>
 	{/if}
 
-	{#if !isResource && agent.provider_kind}
+	{#if !isResource && agent.provider_kind && (canViewDetails || (agent.provider_kind === 'docker' && canControl))}
 		<div class="card virtualization-card">
 			<div class="card-head">
 				<div>
@@ -1174,9 +1199,11 @@
 					<p class="muted small">Virtualization host detected by the agent</p>
 				</div>
 				<div class="inline-actions">
-					<span class="muted small">
-						{#if agent.provider_version}v{agent.provider_version}{/if}
-					</span>
+					{#if canViewDetails}
+						<span class="muted small">
+							{#if agent.provider_version}v{agent.provider_version}{/if}
+						</span>
+					{/if}
 					{#if agent.provider_kind === 'docker' && canControl}
 						<button
 							type="button"
@@ -1191,7 +1218,7 @@
 					{/if}
 				</div>
 			</div>
-			{#if providerInfoFields.length > 0}
+			{#if canViewDetails && providerInfoFields.length > 0}
 				<div class="meta-grid provider-info-grid">
 					{#each providerInfoFields as field (field.label)}
 						<div>
@@ -1201,7 +1228,7 @@
 					{/each}
 				</div>
 			{/if}
-			{#if !agent.resources || agent.resources.length === 0}
+			{#if canReadResources && (!agent.resources || agent.resources.length === 0)}
 				<p class="muted small">
 					No {resourceHeading.toLowerCase()} reported by the {providerLabel(agent.provider_kind)} host yet.
 				</p>

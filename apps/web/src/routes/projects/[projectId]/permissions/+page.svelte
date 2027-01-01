@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
-	import PermissionRules from '#lib/PermissionRules.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		PERMISSION_OPTIONS,
@@ -54,6 +53,7 @@
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
+	const canReadPermissions = $derived(hasPermission(project, 'members.read'));
 	const canManageMembers = $derived(
 		hasPermission(project, 'members.manage') &&
 			(project?.role === 'owner' || project?.role === 'admin')
@@ -65,18 +65,12 @@
 	let membersError = $state('');
 
 	let roles = $state<RoleInfo[]>([]);
-	let rolesLoading = $state(false);
 	let rolesError = $state('');
 
-	let guestAccessEnabled = $state(false);
 	let ruleError = $state('');
 	let ruleBusy = $state(false);
 
-	let entityKind = $state<'user' | 'guest' | 'role'>('user');
-	let selectedUserId = $state('');
-	let userQuery = $state('');
-	let userPickerOpen = $state(false);
-	let selectedRole = $state('operator');
+	let targetInput = $state('');
 	let newPermission = $state(PERMISSION_OPTIONS[0].value);
 	let newEffect = $state<'allow' | 'deny'>('allow');
 
@@ -85,9 +79,6 @@
 	const ownerCount = $derived(members.filter((member) => member.role === 'owner').length);
 	const regularMembers = $derived(members.filter((member) => !member.is_guest));
 	const guestMember = $derived(members.find((member) => member.is_guest) ?? null);
-	const assignableMembers = $derived(
-		members.filter((member) => !member.is_guest && member.role !== 'owner')
-	);
 	const roleOptions = $derived(
 		['owner', 'admin', 'operator', 'viewer'].filter(
 			(role) => role !== 'owner' || canManageProject
@@ -95,34 +86,34 @@
 	);
 	const ruleRoleOptions = ['admin', 'operator', 'viewer'];
 
-	const filteredUserMatches = $derived.by(() => {
-		const query = userQuery.trim().toLowerCase();
-		const matches = assignableMembers.filter((member) => {
-			if (!query) return true;
-			return (
-				member.display_name.toLowerCase().includes(query) ||
-				member.email.toLowerCase().includes(query)
-			);
-		});
-		return matches.slice(0, 8);
+	const targetParse = $derived.by((): { target: EntityTarget | null; error: string | null } => {
+		const raw = targetInput.trim();
+		if (!raw) return { target: null, error: null };
+		if (raw.startsWith('@')) {
+			const name = raw.slice(1).trim().toLowerCase();
+			if (!name) return { target: null, error: 'Enter a role or @Guest after @.' };
+			if (name === 'guest') return { target: { kind: 'guest', id: 'guest' }, error: null };
+			if (name === 'owner') {
+				return { target: null, error: 'Project owners always have full access.' };
+			}
+			if (!ruleRoleOptions.includes(name)) {
+				return { target: null, error: 'Role must be @admin, @operator, @viewer, or @Guest.' };
+			}
+			return { target: { kind: 'role', id: name }, error: null };
+		}
+		const email = raw.toLowerCase();
+		if (guestMember && guestMember.email.toLowerCase() === email) {
+			return { target: { kind: 'guest', id: 'guest' }, error: null };
+		}
+		const member = regularMembers.find((item) => item.email.toLowerCase() === email);
+		if (!member) return { target: null, error: 'No project member has that email address.' };
+		if (member.role === 'owner') {
+			return { target: null, error: 'Project owners always have full access.' };
+		}
+		return { target: { kind: 'user', id: member.user_id }, error: null };
 	});
 
-	const selectedUser = $derived(
-		members.find((member) => member.user_id === selectedUserId) ?? null
-	);
-
-	const builderTarget = $derived.by((): EntityTarget => {
-		if (entityKind === 'user') return { kind: 'user', id: selectedUserId };
-		if (entityKind === 'guest') return { kind: 'guest', id: 'guest' };
-		return { kind: 'role', id: selectedRole };
-	});
-
-	const canAddRule = $derived(
-		canManageMembers &&
-			!ruleBusy &&
-			(entityKind !== 'guest' || guestAccessEnabled) &&
-			(entityKind !== 'user' || selectedUserId !== '')
-	);
+	const canAddRule = $derived(canManageMembers && !ruleBusy && targetParse.target !== null);
 
 	const flatRules = $derived.by((): FlatRule[] => {
 		const list: FlatRule[] = [];
@@ -148,8 +139,8 @@
 					key: `guest:${index}`,
 					target: { kind: 'guest', id: 'guest' },
 					entityKind: 'guest',
-					entityName: 'Guest account',
-					entityDetail: 'Guest',
+					entityName: '@Guest',
+					entityDetail: 'Default role',
 					index,
 					permission: rule.permission,
 					effect: rule.effect
@@ -163,7 +154,7 @@
 					key: `role:${role.role}:${index}`,
 					target: { kind: 'role', id: role.role },
 					entityKind: 'role',
-					entityName: roleLabel(role.role),
+					entityName: `@${role.role}`,
 					entityDetail: 'Role',
 					index,
 					permission: rule.permission,
@@ -178,22 +169,17 @@
 		if (!session.me || !projectId) return;
 		if (loadedProjectId === projectId) return;
 		loadedProjectId = projectId;
-		void Promise.all([loadMembers(projectId), loadRoles(projectId), loadGuestSettings()]);
+		if (!canReadPermissions) {
+			members = [];
+			roles = [];
+			return;
+		}
+		void Promise.all([loadMembers(projectId), loadRoles(projectId)]);
 	});
 
-	async function loadGuestSettings() {
-		try {
-			const res = await api('/api/settings/public');
-			if (!res.ok) return;
-			const payload = (await res.json()) as { guest_access_enabled?: boolean };
-			guestAccessEnabled = Boolean(payload.guest_access_enabled);
-		} catch {
-			guestAccessEnabled = false;
-		}
-	}
 
 	async function loadMembers(targetProjectId = projectId, silent = false) {
-		if (!targetProjectId) return;
+		if (!targetProjectId || !canReadPermissions) return;
 		if (!silent) membersLoading = true;
 		membersError = '';
 		try {
@@ -212,8 +198,7 @@
 	}
 
 	async function loadRoles(targetProjectId = projectId, silent = false) {
-		if (!targetProjectId) return;
-		if (!silent) rolesLoading = true;
+		if (!targetProjectId || !canReadPermissions) return;
 		rolesError = '';
 		try {
 			const res = await api(`/api/projects/${targetProjectId}/roles`);
@@ -225,8 +210,6 @@
 			roles = payload.roles;
 		} catch {
 			rolesError = 'API unreachable';
-		} finally {
-			if (!silent) rolesLoading = false;
 		}
 	}
 
@@ -267,15 +250,14 @@
 		}
 	}
 
-	function selectUser(member: Member) {
-		selectedUserId = member.user_id;
-		userQuery = member.display_name || member.email;
-		userPickerOpen = false;
-	}
-
 	async function addRule() {
-		if (!canAddRule) return;
-		const target = builderTarget;
+		if (!canManageMembers || ruleBusy) return;
+		const parsed = targetParse;
+		if (!parsed.target) {
+			ruleError = parsed.error ?? 'Enter @Role, an email address, or @Guest.';
+			return;
+		}
+		const target = parsed.target;
 		ruleBusy = true;
 		ruleError = '';
 		try {
@@ -287,6 +269,7 @@
 				ruleError = failure;
 				return;
 			}
+			targetInput = '';
 		} finally {
 			ruleBusy = false;
 		}
@@ -308,13 +291,6 @@
 		} finally {
 			ruleBusy = false;
 		}
-	}
-
-	async function saveRoleRules(roleName: string, rules: PermissionRule[]) {
-		const failure = await saveRulesFor({ kind: 'role', id: roleName }, rules);
-		if (failure) rolesError = failure;
-		else rolesError = '';
-		return failure;
 	}
 
 	function canManageRow(member: Member) {
@@ -366,10 +342,6 @@
 				membersError = await responseError(res, 'Could not remove member');
 				return;
 			}
-			if (selectedUserId === member.user_id) {
-				selectedUserId = '';
-				userQuery = '';
-			}
 			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
 		} catch {
 			membersError = 'API unreachable';
@@ -383,12 +355,19 @@
 		<p class="muted">Browse your projects first.</p>
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
+{:else if !canReadPermissions}
+	<div class="card empty">
+		<h3>Permission required</h3>
+		<p class="muted">You need the Read permissions permission to view permission rules.</p>
+		<a class="btn" href="/projects">Back to projects</a>
+	</div>
 {:else}
 	<section class="section-head">
 		<div>
 			<h2>Permissions</h2>
 			<p class="muted">
-				Permission rules for users, the guest account and roles in {project.project_name}.
+				Single permission rule list for roles, members and the guest account in
+				{project.project_name}.
 			</p>
 		</div>
 	</section>
@@ -396,90 +375,23 @@
 	{#if membersError}
 		<p class="error">{membersError}</p>
 	{/if}
+	{#if rolesError}
+		<p class="error">{rolesError}</p>
+	{/if}
 
 	<div class="card">
 		<h3>Add permission rule</h3>
 		{#if canManageMembers}
 			<div class="rule-builder">
-				<label class="rule-field rule-field-entity-kind">
+				<label class="rule-field rule-field-entity">
 					Entity
-					<select bind:value={entityKind}>
-						<option value="user">User</option>
-						<option value="guest">Guest</option>
-						<option value="role">Role</option>
-					</select>
+					<input
+						type="text"
+						placeholder="@admin, @operator, @viewer, @Guest or email@example.com"
+						bind:value={targetInput}
+						oninput={() => (ruleError = '')}
+					/>
 				</label>
-
-				{#if entityKind === 'user'}
-					<div class="rule-field entity-picker">
-						<span class="field-label">User</span>
-						<div class="entity-picker-control">
-							<input
-								type="text"
-								placeholder="Type to search users"
-								bind:value={userQuery}
-								onfocus={() => (userPickerOpen = true)}
-								oninput={() => {
-									selectedUserId = '';
-									userPickerOpen = true;
-								}}
-								onblur={() => setTimeout(() => (userPickerOpen = false), 120)}
-							/>
-							{#if userPickerOpen && filteredUserMatches.length > 0}
-								<div class="entity-options">
-									{#each filteredUserMatches as member (member.user_id)}
-										<button
-											type="button"
-											class={`entity-option${selectedUserId === member.user_id ? ' active' : ''}`}
-											onmousedown={(event) => event.preventDefault()}
-											onclick={() => selectUser(member)}
-										>
-											<Avatar
-												name={member.display_name || member.email}
-												url={member.avatar_url}
-												size={22}
-											/>
-											<span class="entity-option-text">
-												<strong>{member.display_name || member.email}</strong>
-												<span class="muted small">{member.email}</span>
-											</span>
-										</button>
-									{/each}
-								</div>
-							{:else if userPickerOpen && assignableMembers.length === 0}
-								<div class="entity-options">
-									<p class="muted small entity-option-empty">No other members yet.</p>
-								</div>
-							{/if}
-						</div>
-						{#if selectedUser}
-							<span class="muted small entity-selected">
-								Selected: {selectedUser.display_name || selectedUser.email}
-							</span>
-						{/if}
-					</div>
-				{:else if entityKind === 'guest'}
-					<div class="rule-field">
-						<span class="field-label">Guest</span>
-						<span class="rule-entity-fixed">
-							{#if guestAccessEnabled}
-								Guest account
-							{:else}
-								Guest accounts disabled
-							{/if}
-						</span>
-					</div>
-				{:else}
-					<label class="rule-field">
-						Role
-						<select bind:value={selectedRole}>
-							{#each ruleRoleOptions as role}
-								<option value={role}>{roleLabel(role)}</option>
-							{/each}
-						</select>
-					</label>
-				{/if}
-
 				<label class="rule-field">
 					Effect
 					<select bind:value={newEffect}>
@@ -499,12 +411,12 @@
 					{ruleBusy ? 'Adding…' : 'Add rule'}
 				</button>
 			</div>
-			{#if entityKind === 'guest' && !guestAccessEnabled}
-				<p class="hint">
-					Guest accounts are disabled on this server. Enable guest accounts in the server
-					configuration to configure guest permissions.
-				</p>
+			{#if targetInput.trim() && targetParse.error}
+				<p class="error small">{targetParse.error}</p>
 			{/if}
+			<p class="hint">
+				Type a role as @admin, @operator or @viewer, a member email address, or @Guest.
+			</p>
 		{:else}
 			<p class="muted small">You need permission to manage members to edit rules.</p>
 		{/if}
@@ -516,7 +428,8 @@
 	<div class="card">
 		<h3>Permission rules</h3>
 		<p class="muted small">
-			Allow and deny rules are layered over role defaults. Later rules override earlier ones.
+			Single list of allow and deny rules for @Role, member emails, and @Guest. Later rules
+			override earlier ones.
 		</p>
 		{#if flatRules.length === 0}
 			<p class="muted small">No permission rules. The role defaults apply.</p>
@@ -544,41 +457,6 @@
 							>
 								Remove
 							</button>
-						{/if}
-					</div>
-				{/each}
-			</div>
-		{/if}
-	</div>
-
-	<div class="card">
-		<h3>Roles</h3>
-		<p class="muted small">
-			Role rules define the defaults for every user assigned to that role. Roles can be assigned
-			to users below.
-		</p>
-		{#if rolesError}
-			<p class="error">{rolesError}</p>
-		{/if}
-		{#if rolesLoading && roles.length === 0}
-			<p class="muted">Loading…</p>
-		{:else}
-			<div class="role-list">
-				{#each roles as role (role.role)}
-					<div class="role-card">
-						<div class="role-card-head">
-							<strong>{roleLabel(role.role)}</strong>
-							<span class="muted small">{role.permissions.length} permissions</span>
-						</div>
-						{#if role.role === 'owner'}
-							<p class="muted small">Project owners always have full access.</p>
-						{:else}
-							<PermissionRules
-								rules={role.rules}
-								canEdit={canManageMembers}
-								onsave={(rules) => saveRoleRules(role.role, rules)}
-								saveLabel="Save role rules"
-							/>
 						{/if}
 					</div>
 				{/each}
@@ -647,11 +525,5 @@
 				</div>
 			</div>
 		{/if}
-		{#if !guestAccessEnabled}
-			<p class="hint">
-				Guest accounts are disabled on this server. Enable guest accounts in the server
-				configuration to make guest access available.
-			</p>
-		{/if}
 	</div>
-{/if}
+	{/if}

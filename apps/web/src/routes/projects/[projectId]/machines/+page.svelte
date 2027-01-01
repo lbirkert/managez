@@ -23,7 +23,10 @@
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
+	const canReadAgents = $derived(hasPermission(project, 'agents.read'));
 	const canManageAgents = $derived(hasPermission(project, 'agents.manage'));
+	const canViewDetails = $derived(hasPermission(project, 'agents.details.read'));
+	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
 	const agents = $derived(
 		projectState.loadedProjectId === projectId ? projectState.agents : []
 	);
@@ -117,7 +120,12 @@
 	let addError = $state('');
 
 	$effect(() => {
-		if (projectId && projectState.loadedProjectId !== projectId && !projectState.loading) {
+		if (
+			projectId &&
+			canReadAgents &&
+			projectState.loadedProjectId !== projectId &&
+			!projectState.loading
+		) {
 			void loadAgents(projectId);
 		}
 	});
@@ -152,6 +160,12 @@
 		<p class="muted">Create a project first.</p>
 		<a class="btn" href="/projects/new">Create project</a>
 	</div>
+{:else if !canReadAgents}
+	<div class="card empty">
+		<h3>Permission required</h3>
+		<p class="muted">You need the Read machines permission to view machines.</p>
+		<a class="btn" href="/projects">Back to projects</a>
+	</div>
 {:else}
 	<section class="section-head">
 		<div>
@@ -183,22 +197,24 @@
 			<span class="stat-label">Machines online</span>
 			<strong>{machineStats.online} / {machineStats.total}</strong>
 		</div>
-		<div class="stat-card">
-			<span class="stat-label">CPU (cores online)</span>
-			<strong>
-				{machineStats.cpuCores > 0
-					? `${machineStats.cpuSum.toFixed(1)}% / ${machineStats.cpuCores} Cores`
-					: '—'}
-			</strong>
-		</div>
-		<div class="stat-card">
-			<span class="stat-label">Memory (online)</span>
-			<strong>{formatBytes(machineStats.memoryUsed)} / {formatBytes(machineStats.memoryTotal)}</strong>
-		</div>
-		<div class="stat-card">
-			<span class="stat-label">Disk (online)</span>
-			<strong>{formatBytes(machineStats.diskUsed)} / {formatBytes(machineStats.diskTotal)}</strong>
-		</div>
+		{#if canViewMetrics}
+			<div class="stat-card">
+				<span class="stat-label">CPU (cores online)</span>
+				<strong>
+					{machineStats.cpuCores > 0
+						? `${machineStats.cpuSum.toFixed(1)}% / ${machineStats.cpuCores} Cores`
+						: '—'}
+				</strong>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">Memory (online)</span>
+				<strong>{formatBytes(machineStats.memoryUsed)} / {formatBytes(machineStats.memoryTotal)}</strong>
+			</div>
+			<div class="stat-card">
+				<span class="stat-label">Disk (online)</span>
+				<strong>{formatBytes(machineStats.diskUsed)} / {formatBytes(machineStats.diskTotal)}</strong>
+			</div>
+		{/if}
 	</div>
 
 	{#if addError}
@@ -232,7 +248,7 @@
 											: 'offline'
 										: row.resource?.state}
 								</span>
-								{#if row.isAgent && !row.agent.hostname}
+								{#if row.isAgent && canViewDetails && !row.agent.hostname}
 									<span class="badge">install pending</span>
 								{/if}
 								{#if row.isAgent && row.agent.transient}
@@ -257,33 +273,38 @@
 							</span>
 						</div>
 						{#if row.isAgent}
-							{#if row.agent.hostname}
-								<p class="muted small">
-									{row.agent.hostname} · {row.agent.os}/{row.agent.arch}
-									{#if row.agent.agent_version}· v{row.agent.agent_version}{/if}
-								</p>
-								<p class="muted small">
-									Last seen {formatRelative(row.agent.last_seen_at)} · Uptime
-									{formatDuration(row.agent.uptime_seconds)}
-								</p>
-							{:else}
-								<p class="muted small">Agent not installed yet — open this machine to install it.</p>
+							{#if canViewDetails}
+								{#if row.agent.hostname}
+									<p class="muted small">
+										{row.agent.hostname} · {row.agent.os}/{row.agent.arch}
+										{#if row.agent.agent_version}· v{row.agent.agent_version}{/if}
+									</p>
+									<p class="muted small">
+										Last seen {formatRelative(row.agent.last_seen_at)} · Uptime
+										{formatDuration(row.agent.uptime_seconds)}
+									</p>
+								{:else}
+									<p class="muted small">Agent not installed yet — open this machine to install it.</p>
+								{/if}
 							{/if}
 						{:else if row.resource}
-							<p class="muted small">
-								{#if row.resource.image}{row.resource.image}{/if}
-								{#if row.resource.node}
-									{row.resource.image ? ' · ' : ''}{row.resource.node}
-								{/if}
-								{#if row.resource.uptime_seconds != null}
-									· Uptime {formatDuration(row.resource.uptime_seconds)}
-								{/if}
-							</p>
+							{#if canViewDetails}
+								<p class="muted small">
+									{#if row.resource.image}{row.resource.image}{/if}
+									{#if row.resource.node}
+										{row.resource.image ? ' · ' : ''}{row.resource.node}
+									{/if}
+									{#if row.resource.uptime_seconds != null}
+										· Uptime {formatDuration(row.resource.uptime_seconds)}
+									{/if}
+								</p>
+							{/if}
 							<p class="muted small">Host: {row.agent.name}</p>
 						{/if}
 					</div>
 
-					<div class="metrics agent-row-metrics">
+					{#if canViewMetrics}
+						<div class="metrics agent-row-metrics">
 						<div class="metric">
 							<div class="metric-label">
 								<span>CPU</span>
@@ -314,7 +335,8 @@
 								<span style={`width: ${usagePercent(row.diskUsed, row.diskTotal)}%`}></span>
 							</div>
 						</div>
-					</div>
+						</div>
+					{/if}
 				</a>
 			{/each}
 		</div>

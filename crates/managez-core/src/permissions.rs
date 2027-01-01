@@ -17,7 +17,10 @@ pub enum Permission {
     ProvidersWrite,
     AgentsRead,
     AgentsManage,
+    AgentsDetailsRead,
+    AgentsMetricsRead,
     ResourcesRead,
+    ResourcesLogsRead,
     ResourcesControl,
     ConsoleAccess,
     AuditRead,
@@ -32,7 +35,10 @@ impl Permission {
         Permission::ProvidersWrite,
         Permission::AgentsRead,
         Permission::AgentsManage,
+        Permission::AgentsDetailsRead,
+        Permission::AgentsMetricsRead,
         Permission::ResourcesRead,
+        Permission::ResourcesLogsRead,
         Permission::ResourcesControl,
         Permission::ConsoleAccess,
         Permission::AuditRead,
@@ -47,7 +53,10 @@ impl Permission {
             Permission::ProvidersWrite => "providers.write",
             Permission::AgentsRead => "agents.read",
             Permission::AgentsManage => "agents.manage",
+            Permission::AgentsDetailsRead => "agents.details.read",
+            Permission::AgentsMetricsRead => "agents.metrics.read",
             Permission::ResourcesRead => "resources.read",
+            Permission::ResourcesLogsRead => "resources.logs.read",
             Permission::ResourcesControl => "resources.control",
             Permission::ConsoleAccess => "console.access",
             Permission::AuditRead => "audit.read",
@@ -72,7 +81,10 @@ impl FromStr for Permission {
             "providers_write" => Ok(Permission::ProvidersWrite),
             "agents_read" => Ok(Permission::AgentsRead),
             "agents_manage" => Ok(Permission::AgentsManage),
+            "agents_details_read" => Ok(Permission::AgentsDetailsRead),
+            "agents_metrics_read" => Ok(Permission::AgentsMetricsRead),
             "resources_read" => Ok(Permission::ResourcesRead),
+            "resources_logs_read" => Ok(Permission::ResourcesLogsRead),
             "resources_control" => Ok(Permission::ResourcesControl),
             "console_access" => Ok(Permission::ConsoleAccess),
             "audit_read" => Ok(Permission::AuditRead),
@@ -119,7 +131,10 @@ impl Role {
                 Permission::ProvidersWrite,
                 Permission::AgentsRead,
                 Permission::AgentsManage,
+                Permission::AgentsDetailsRead,
+                Permission::AgentsMetricsRead,
                 Permission::ResourcesRead,
+                Permission::ResourcesLogsRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
                 Permission::AuditRead,
@@ -128,15 +143,20 @@ impl Role {
                 Permission::MembersRead,
                 Permission::ProvidersRead,
                 Permission::AgentsRead,
+                Permission::AgentsDetailsRead,
+                Permission::AgentsMetricsRead,
                 Permission::ResourcesRead,
+                Permission::ResourcesLogsRead,
                 Permission::ResourcesControl,
                 Permission::ConsoleAccess,
             ],
             Role::Viewer => &[
-                Permission::MembersRead,
                 Permission::ProvidersRead,
                 Permission::AgentsRead,
+                Permission::AgentsDetailsRead,
+                Permission::AgentsMetricsRead,
                 Permission::ResourcesRead,
+                Permission::ResourcesLogsRead,
             ],
         }
     }
@@ -239,6 +259,7 @@ mod tests {
 
     #[test]
     fn viewer_cannot_control_or_manage() {
+        assert!(!Role::Viewer.has(Permission::MembersRead));
         assert!(!Role::Viewer.has(Permission::ResourcesControl));
         assert!(!Role::Viewer.has(Permission::ProvidersWrite));
         assert!(!Role::Viewer.has(Permission::MembersManage));
