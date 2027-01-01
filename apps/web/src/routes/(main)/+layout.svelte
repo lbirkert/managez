@@ -1,5 +1,5 @@
 <script lang="ts">
-	import '../app.css';
+	import '../../app.css';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -25,8 +25,7 @@
 			path.startsWith('/reset-password/') ||
 			path.startsWith('/verify-email/')
 	);
-	const embedRoute = $derived(path.startsWith('/embed/'));
-	const bareRoute = $derived(publicRoute || embedRoute || path === '/');
+	const bareRoute = $derived(publicRoute || path === '/');
 	const routeProjectId = $derived.by(() => {
 		const match = path.match(/^\/projects\/([^/]+)/);
 		const id = match ? decodeURIComponent(match[1]) : '';
@@ -67,7 +66,7 @@
 	$effect(() => {
 		if (session.loading) return;
 		if (!session.me) {
-			if (!publicRoute && !embedRoute && path !== '/') {
+			if (!publicRoute && path !== '/') {
 				void goto('/login', { replaceState: true });
 			}
 			return;

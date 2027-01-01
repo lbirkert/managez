@@ -706,6 +706,7 @@ textarea:disabled {
 
 .modal-header {
 	display: flex;
+	flex: none;
 	align-items: center;
 	justify-content: space-between;
 	gap: 1rem;

@@ -1517,6 +1517,8 @@ body.resizing-sidebar {
 }
 
 .popup-body {
+	flex: 1 1 auto;
+	min-height: 0;
 	padding: 1rem;
 	overflow-y: auto;
 	background: var(--surface);
@@ -1528,6 +1530,7 @@ body.resizing-sidebar {
 	align-items: center;
 	justify-content: flex-end;
 	flex-wrap: wrap;
+	flex: none;
 	gap: 0.5rem;
 	padding: 0.75rem 1rem;
 	border-top: 1px solid var(--border);
