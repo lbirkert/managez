@@ -1225,6 +1225,10 @@ body.resizing-sidebar {
 	flex: none;
 }
 
+.auth-card > button.secondary {
+	width: 100%;
+}
+
 .auth-divider {
 	display: flex;
 	align-items: center;
