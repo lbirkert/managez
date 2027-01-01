@@ -64,7 +64,7 @@
 	let mailPassword = $state('');
 	let mailPasswordSet = $state(false);
 	let mailFromEmail = $state('');
-	let mailFromName = $state('lbirkert.com/managez');
+	let mailFromName = $state('managez');
 	let saveBusy = $state(false);
 	let saveError = $state('');
 	let saveMessage = $state('');
@@ -308,7 +308,7 @@
 			<div class="auth-brand">
 				<Logo size={38} />
 				<div>
-					<h1>lbirkert.com/managez</h1>
+					<h1>managez</h1>
 					<p class="auth-brand-sub">Server configuration</p>
 				</div>
 			</div>

@@ -106,9 +106,9 @@
 	style={`--sidebar-width: ${sidebarWidth}px`}
 >
 	<aside class="sidebar" aria-label="Project navigation">
-		<a class="sidebar-brand" href="/projects" title="lbirkert.com/managez">
+		<a class="sidebar-brand" href="/projects" title="managez">
 			<Logo size={28} />
-			<h1>lbirkert.com/managez</h1>
+			<h1>managez</h1>
 		</a>
 
 		{#if activeProjectId && project}

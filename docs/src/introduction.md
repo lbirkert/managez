@@ -1,8 +1,8 @@
-# lbirkert.com/managez
+# managez
 
-![lbirkert.com/managez logo](assets/logo.svg)
+![managez logo](assets/logo.svg)
 
-**lbirkert.com/managez** is a self-hosted control plane for managing machines, Docker
+**managez** is a self-hosted control plane for managing machines, Docker
 containers and Proxmox VE workloads from one browser dashboard. It is designed
 around a small outbound agent: hosts connect to the server, so no inbound
 firewall ports or NAT forwarding are required.
@@ -59,6 +59,6 @@ resource view.
 
 ## Status
 
-lbirkert.com/managez is under active development. The core agent, machine, Docker, Proxmox
+managez is under active development. The core agent, machine, Docker, Proxmox
 VE, console/VNC, authentication and deployment flows are implemented; the API
 may still change between releases.

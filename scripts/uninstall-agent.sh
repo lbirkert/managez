@@ -28,7 +28,7 @@ Options:
 
 Notes:
   - System installs must be uninstalled with sudo.
-  - This does not delete the machine entry on the lbirkert.com/managez server; remove it in the UI.
+  - This does not delete the machine entry on the managez server; remove it in the UI.
 EOF
 }
 
@@ -146,4 +146,4 @@ echo "managez-agent (${MODE} install) removed."
 echo "Launcher: $BIN_PATH"
 echo "Config: $CONFIG_PATH"
 echo "Cache: $CACHE_DIR"
-echo "Remove the machine entry in the lbirkert.com/managez UI if it is no longer needed."
+echo "Remove the machine entry in the managez UI if it is no longer needed."

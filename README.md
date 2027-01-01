@@ -1,6 +1,6 @@
-<img src="apps/web/static/logo.svg" width="64" height="64" alt="lbirkert.com/managez logo" align="right" />
+<img src="apps/web/static/logo.svg" width="64" height="64" alt="managez logo" align="right" />
 
-# lbirkert.com/managez
+# managez
 
 Self-hostable control plane for monitoring and managing **standalone machines**, **Docker** hosts/containers, and **Proxmox VE** from one place.
 
@@ -11,7 +11,7 @@ The first milestone is deliberately small:
 3. Console & VNC access
 4. Integrations — Proxmox VE, Docker, standalone machines
 
-The current focus is **agent-first host management**: an easy-to-install outbound agent that gives lbirkert.com/managez a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
+The current focus is **agent-first host management**: an easy-to-install outbound agent that gives managez a durable foothold on a machine. The same agent automatically detects whether its host is a Proxmox VE node or a Docker host and reports the VMs/containers beneath it, so virtualization hosts appear in the same machine list and sidebar as standalone boxes.
 
 ## Documentation
 
@@ -67,7 +67,7 @@ Implemented in the current scaffold:
 - Tunnels can be **on-demand**: the agent stays connected in standby and the server requests a tunnel when a user opens a console or action
 - One self-hosted server manages many clients with users, permissions, and auditing
 
-For lbirkert.com/managez, the agent is the transport for metrics, shell/serial console, VNC bridging, and eventually container management. SSH is reserved for bootstrapping — first install, or restarting the agent if it failed to start — rather than regular operations.
+For managez, the agent is the transport for metrics, shell/serial console, VNC bridging, and eventually container management. SSH is reserved for bootstrapping — first install, or restarting the agent if it failed to start — rather than regular operations.
 
 ## Architecture
 

@@ -1,6 +1,6 @@
 [book]
-title = "lbirkert.com/managez"
-authors = ["lbirkert.com/managez contributors"]
+title = "managez"
+authors = ["managez contributors"]
 language = "en"
 description = "Host management for standalone machines, Docker and Proxmox VE."
 src = "src"

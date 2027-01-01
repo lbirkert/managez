@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
-  title: lbirkert.com/managez API
+  title: managez API
   version: 0.1.0
   description: |
-    HTTP and WebSocket API for **lbirkert.com/managez**, a self-hosted host management
+    HTTP and WebSocket API for **managez**, a self-hosted host management
     platform for standalone machines, Docker and Proxmox VE.
 
     All REST endpoints are mounted under `/api`. Browser sessions use the

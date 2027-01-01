@@ -23,7 +23,7 @@ $ErrorActionPreference = "Stop"
 
 if ($Help) {
     @"
-Install or upgrade the lbirkert.com/managez server on Windows x86_64.
+Install or upgrade the managez server on Windows x86_64.
 
 Usage:
   install-server.ps1 [options]

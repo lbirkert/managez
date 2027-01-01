@@ -65,4 +65,4 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $configDir
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $installRoot
 
 Write-Host "managez-agent ($Mode install) removed."
-Write-Host 'Remove the machine entry in the lbirkert.com/managez UI if it is no longer needed.'
+Write-Host 'Remove the machine entry in the managez UI if it is no longer needed.'
