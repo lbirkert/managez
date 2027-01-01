@@ -310,7 +310,7 @@
 			</div>
 			<form onsubmit={submitOtp}>
 				<p class="muted small">
-					Generate a one-time code on the server with <code>mangez-server config-otp</code>.
+					Generate a one-time code on the server with <code>/opt/mangez/mangez-server config-otp</code>.
 					The code expires after 5 minutes without activity; each request resets the timer.
 				</p>
 				<label>

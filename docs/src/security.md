@@ -40,7 +40,7 @@ after entering the email.
 
 There is no central server-admin account. Server settings live at `/config` and
 are unlocked with a one-time code produced on the host by
-`mangez-server config-otp`. The code is stored hashed, expires after 5 minutes
+`/opt/mangez/mangez-server config-otp`. The code is stored hashed, expires after 5 minutes
 of inactivity, and every authenticated config request slides the expiry forward.
 The config cookie is `HttpOnly`, `SameSite=Strict`, `Path=/` and `Secure` when
 configured, with no client-side max-age so expiry is enforced by the server.

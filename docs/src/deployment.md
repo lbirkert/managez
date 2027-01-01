@@ -51,7 +51,7 @@ When `WEB_DIR` is set, unknown non-API routes fall back to `200.html` (or
 | `MANGEZ_BUILD_VERSION` | Override build version string |
 
 Migrations run automatically on server startup. The server also supports the
-CLI commands `mangez-server config-otp` (print a 5-minute config access code)
+CLI commands `/opt/mangez/mangez-server config-otp` (print a 5-minute config access code)
 and `mangez-server --help`.
 
 ## Releases and CI
@@ -98,7 +98,7 @@ and a narrow sudoers rule. To unlock the server configuration page at `/config`,
 run the `config-otp` subcommand on the server and open the printed URL:
 
 ```bash
-sudo /opt/mangez/mangez-server config-otp
+/opt/mangez/mangez-server config-otp
 ```
 
 The CLI automatically loads `/etc/mangez/server.env` when `DATABASE_URL` is

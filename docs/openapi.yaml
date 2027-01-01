@@ -1956,7 +1956,7 @@ paths:
               properties:
                 otp:
                   type: string
-                  description: Code printed by `mangez-server config-otp` on the server (valid 5 minutes without activity).
+                  description: Code printed by `/opt/mangez/mangez-server config-otp` on the server (valid 5 minutes without activity).
       responses:
         '200':
           description: Config session cookie `mangez_config_session` is set
