@@ -50,16 +50,16 @@ Nerd Font glyphs render. Other UI headings and labels use non-Nerd fonts.
 
 ## Files
 
-The same panel has a **Files** button next to VNC and Console. It opens a
-full-filesystem browser and editor for the host or, on a running Docker
-container page, for that container's filesystem. The editor is CodeMirror and
-reads/writes text files as base64-encoded payloads through the agent RPC
-channel.
+The same panel has a **Files** button next to VNC and Console. It opens an
+in-app VS Code-style workbench (Monaco editor, dark theme) rooted at `/` for
+the host or, on a running Docker container page, for that container's
+filesystem. It reads/writes text files as base64-encoded payloads through the
+agent RPC channel.
 
-Operations include browsing directories, viewing and saving files, creating
-new files or folders, deleting entries, copying paths, and using an in-panel
-clipboard to copy or move entries. Copying a path into itself and deleting the
-filesystem root are rejected.
+Operations include a lazy directory tree, tabs with Monaco editing and
+Ctrl/Cmd+S saving, creating new files or folders, renaming, deleting entries,
+and clipboard copy/cut/paste to copy or move entries. Copying a path into
+itself and deleting the filesystem root are rejected.
 
 Access is split between `files.read` (browse and view) and `files.write`
 (create, edit, copy, move, delete):

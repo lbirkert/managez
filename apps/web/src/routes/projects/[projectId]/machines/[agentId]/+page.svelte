@@ -5,7 +5,7 @@
 	import { Check, Copy, Pencil, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import AvatarControls from '#lib/AvatarControls.svelte';
-	import FileBrowser from '#lib/FileBrowser.svelte';
+	import VSCodeWorkbench from '#lib/VSCodeWorkbench.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -1098,7 +1098,7 @@
 						onclick={() => void openEditContainer()}
 					>
 						<Pencil size={13} strokeWidth={2} aria-hidden="true" />
-						Edit
+						Edit Container
 					</button>
 					<button
 						class="danger secondary"
@@ -1424,7 +1424,7 @@
 							resourceId={resource?.resource_id ?? ''}
 						/>
 					{:else}
-						<FileBrowser
+						<VSCodeWorkbench
 							{projectId}
 							agentId={agent.id}
 							resourceId={resource?.resource_id ?? ''}
@@ -1549,10 +1549,10 @@
 		</Popup>
 	{/if}
 
-	{#if !isResource && agent.provider_kind === 'docker' && resource && resource.kind === 'container' && canControl}
+	{#if isResource && agent.provider_kind === 'docker' && resource && resource.kind === 'container' && canControl}
 		<Popup
 			open={editContainerOpen}
-			title="Edit container"
+			title="Edit Container"
 			size="lg"
 			onclose={() => {
 				if (!editContainerSaving) editContainerOpen = false;
@@ -1586,7 +1586,7 @@
 						Command override (optional)
 						<input type="text" bind:value={editCommand} />
 					</label>
-					<p class="muted small">Saving recreates the container with the updated configuration. It stays stopped until you start it.</p>
+					<p class="muted small">Saving recreates the container with the updated configuration. A running container is restarted with the new configuration.</p>
 					{#if editContainerError}
 						<p class="error small">{editContainerError}</p>
 					{/if}

@@ -106,8 +106,8 @@ Host and resource pages share the same layout and behaviour:
   and speed, storage devices, provider info, machine ID and timestamps.
 - An embedded console panel at the bottom with **VNC**, **Console**, and
   **Files** buttons. The console scales with the viewport while preserving the
-  remote aspect ratio; Files opens a CodeMirror file browser for the host or a
-  running Docker container.
+  remote aspect ratio; Files opens an in-app VS Code-style Monaco workbench
+  rooted at `/` for the host or a running Docker container.
 - **Edit** on Docker container pages for bind mounts, ports, environment
   variables and command arguments.
 
