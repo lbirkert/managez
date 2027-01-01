@@ -1629,20 +1629,24 @@
 						<p class="error small">{editContainerError}</p>
 					{/if}
 				</form>
-				{#snippet footer()}
-					<button
-						type="button"
-						class="secondary"
-						disabled={editContainerSaving}
-						onclick={() => (editContainerOpen = false)}
-					>
-						Cancel
-					</button>
-					<button type="submit" form="edit-container-form" disabled={editContainerSaving}>
-						{editContainerSaving ? 'Saving…' : 'Save changes'}
-					</button>
-				{/snippet}
 			{/if}
+			{#snippet footer()}
+				<button
+					type="button"
+					class="secondary"
+					disabled={editContainerSaving}
+					onclick={() => (editContainerOpen = false)}
+				>
+					Cancel
+				</button>
+				<button
+					type="submit"
+					form="edit-container-form"
+					disabled={editContainerLoading || editContainerSaving}
+				>
+					{editContainerSaving ? 'Saving…' : 'Save changes'}
+				</button>
+			{/snippet}
 		</Popup>
 	{/if}
 
