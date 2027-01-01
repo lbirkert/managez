@@ -157,7 +157,7 @@
 		<div>
 			<h2>Machines</h2>
 			<p class="muted">
-				Agents connect outbound to managez.org. No inbound firewall rules are required.
+				Agents connect outbound to lbirkert.com/managez. No inbound firewall rules are required.
 			</p>
 		</div>
 		<div class="section-actions">

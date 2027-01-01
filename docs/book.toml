@@ -1,6 +1,6 @@
 [book]
-title = "managez.org"
-authors = ["managez.org contributors"]
+title = "lbirkert.com/managez"
+authors = ["lbirkert.com/managez contributors"]
 language = "en"
 description = "Host management for standalone machines, Docker and Proxmox VE."
 src = "src"
@@ -10,7 +10,7 @@ build-dir = "book"
 create-missing = false
 
 [output.html]
-site-url = "https://managez.org/"
+site-url = "https://lbirkert.com/managez/"
 git-repository-url = "https://github.com/lbirkert/managez"
 edit-url-template = "https://github.com/lbirkert/managez/edit/main/docs/{path}"
 default-theme = "rust"

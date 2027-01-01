@@ -1,6 +1,6 @@
 # Architecture
 
-managez.org has four components:
+lbirkert.com/managez has four components:
 
 | Component | Location | Responsibility |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ name only; the provider's reported name is preserved.
 
 ## Identifiers
 
-managez.org uses 64-bit snowflake IDs instead of UUIDs. IDs are stored as `BIGINT`
+lbirkert.com/managez uses 64-bit snowflake IDs instead of UUIDs. IDs are stored as `BIGINT`
 in PostgreSQL and serialized as decimal strings in JSON. The default epoch is
 2024-01-01 with 10 worker bits and 12 sequence bits; set `MANAGEZ_WORKER_ID`
 (0–1023) when running multiple server generators.

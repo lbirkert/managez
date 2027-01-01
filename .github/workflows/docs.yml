@@ -40,7 +40,6 @@ jobs:
           mkdir -p docs/book/api
           cp docs/api/index.html docs/book/api/index.html
           cp docs/openapi.yaml docs/book/api/openapi.yaml
-          cp docs/CNAME docs/book/CNAME
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

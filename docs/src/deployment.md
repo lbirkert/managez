@@ -133,5 +133,5 @@ artifact.
 
 Published URLs (assuming repository `lbirkert/managez`):
 
-- documentation: `https://managez.org/`
-- API reference: `https://managez.org/api/`
+- documentation: `https://lbirkert.com/managez/`
+- API reference: `https://lbirkert.com/managez/api/`

@@ -826,7 +826,7 @@
 		if (!agent || isResource) return;
 		const confirmed = await confirmAction({
 			title: 'Remove machine',
-			message: `Remove machine "${agent.name}" from managez.org?`,
+			message: `Remove machine "${agent.name}" from lbirkert.com/managez?`,
 			confirmLabel: 'Remove machine',
 			danger: true
 		});

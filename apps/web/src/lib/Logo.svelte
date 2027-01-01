@@ -9,7 +9,7 @@
 	viewBox="-40 -79 940 940"
 	fill="none"
 	role="img"
-	aria-label="managez.org"
+	aria-label="lbirkert.com/managez"
 >
 	<!-- white sticker outline behind the black artwork -->
 	<g fill="#ffffff" stroke="#ffffff" stroke-linejoin="round">
