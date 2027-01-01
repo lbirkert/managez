@@ -428,6 +428,10 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
             ticker.tick().await;
             let metrics = collector.collect().await;
             let virtualization_snapshots = heartbeat_virtualization.collect_all().await;
+            let (network_devices, network_services) = hostinfo::collect_network();
+            let mut network_host_info = host_info.clone();
+            network_host_info.network_devices = network_devices;
+            network_host_info.network_services = network_services;
             let message = AgentToServer::Heartbeat {
                 protocol_version: AGENT_PROTOCOL_VERSION,
                 agent_version: managez_core::BUILD_VERSION.to_owned(),
@@ -435,7 +439,7 @@ async fn run_connection(config: &AgentConfig, origin: &update::RunOrigin) -> Res
                 metrics,
                 virtualization: virtualization_snapshots.first().cloned(),
                 virtualizations: virtualization_snapshots,
-                host_info: Some(host_info.clone()),
+                host_info: Some(network_host_info),
             };
             if heartbeat_tx.send(message).is_err() {
                 break;

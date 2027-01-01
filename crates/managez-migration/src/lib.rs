@@ -17,6 +17,7 @@ mod m20261243_000001_agent_updating;
 mod m20261244_000001_permissions_guest_projects;
 mod m20261245_000001_project_role_rules;
 mod m20261246_000001_multi_virtualization;
+mod m20261247_000001_resource_network;
 
 pub struct Migrator;
 
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261244_000001_permissions_guest_projects::Migration),
             Box::new(m20261245_000001_project_role_rules::Migration),
             Box::new(m20261246_000001_multi_virtualization::Migration),
+            Box::new(m20261247_000001_resource_network::Migration),
         ]
     }
 }

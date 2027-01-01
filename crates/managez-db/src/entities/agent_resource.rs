@@ -22,6 +22,7 @@ pub struct Model {
     pub node: Option<String>,
     pub image: Option<String>,
     pub vmid: Option<i64>,
+    pub ports: Option<Json>,
     pub updated_at: DateTimeWithTimeZone,
 }
 

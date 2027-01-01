@@ -17,8 +17,9 @@ pub const BUILD_VERSION: &str = env!("MANAGEZ_BUILD_VERSION");
 pub use agent::{
     AGENT_PROTOCOL_VERSION, AgentAction, AgentMetrics, AgentToServer,
     DEFAULT_HEARTBEAT_INTERVAL_SECS, DockerContainerConfig, DockerImage, EnrollmentRequest,
-    EnrollmentResponse, FileEntry, HostInfo, ServerToAgent, StorageDevice, VirtualResource,
-    VirtualizationInfoField, VirtualizationProvider, VirtualizationSnapshot,
+    EnrollmentResponse, FileEntry, HostInfo, NetworkDevice, NetworkService, ResourcePort,
+    ServerToAgent, StorageDevice, VirtualResource, VirtualizationInfoField, VirtualizationProvider,
+    VirtualizationSnapshot,
 };
 pub use error::CoreError;
 pub use id::{Snowflake, next_id, short_suffix};

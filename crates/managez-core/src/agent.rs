@@ -61,6 +61,21 @@ impl AgentAction {
     }
 }
 
+/// A port published by a Docker container on its host.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResourcePort {
+    #[serde(default)]
+    pub host_ip: Option<String>,
+    pub host_port: u16,
+    pub container_port: u16,
+    #[serde(default = "default_tcp_protocol")]
+    pub protocol: String,
+}
+
+fn default_tcp_protocol() -> String {
+    "tcp".to_owned()
+}
+
 /// A child resource discovered by a virtualization host (container, VM, ...).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VirtualResource {
@@ -90,6 +105,9 @@ pub struct VirtualResource {
     pub image: Option<String>,
     #[serde(default)]
     pub vmid: Option<u32>,
+    /// Host port bindings published by a Docker container.
+    #[serde(default)]
+    pub ports: Vec<ResourcePort>,
 }
 
 /// A Docker image available on a virtualization host.
@@ -189,6 +207,33 @@ pub struct StorageDevice {
     pub file_system: Option<String>,
 }
 
+/// A network interface reported by the agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkDevice {
+    pub name: String,
+    #[serde(default)]
+    pub mac_address: Option<String>,
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    #[serde(default)]
+    pub mtu: Option<u64>,
+}
+
+/// A network service listening on the host or published by Docker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkService {
+    pub name: String,
+    /// `host` or `docker`.
+    #[serde(default)]
+    pub source: String,
+    pub protocol: String,
+    pub address: String,
+    pub port: u16,
+    /// Target port inside a Docker container, e.g. `80/tcp`.
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
 /// Static hardware and operating-system information collected by the agent.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostInfo {
@@ -214,6 +259,10 @@ pub struct HostInfo {
     pub memory_total_bytes: Option<u64>,
     #[serde(default)]
     pub storage_devices: Vec<StorageDevice>,
+    #[serde(default)]
+    pub network_devices: Vec<NetworkDevice>,
+    #[serde(default)]
+    pub network_services: Vec<NetworkService>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -527,6 +576,12 @@ mod tests {
                     node: None,
                     image: Some("nginx:latest".to_owned()),
                     vmid: None,
+                    ports: vec![ResourcePort {
+                        host_ip: Some("127.0.0.1".to_owned()),
+                        host_port: 8080,
+                        container_port: 80,
+                        protocol: "tcp".to_owned(),
+                    }],
                 }],
             }),
             virtualizations: vec![VirtualizationSnapshot {
@@ -556,6 +611,20 @@ mod tests {
                     size_bytes: Some(1024),
                     mount_point: Some("/".to_owned()),
                     file_system: Some("ext4".to_owned()),
+                }],
+                network_devices: vec![NetworkDevice {
+                    name: "eth0".to_owned(),
+                    mac_address: Some("aa:bb:cc:dd:ee:ff".to_owned()),
+                    addresses: vec!["192.168.1.10/24".to_owned()],
+                    mtu: Some(1500),
+                }],
+                network_services: vec![NetworkService {
+                    name: "nginx".to_owned(),
+                    source: "host".to_owned(),
+                    protocol: "tcp".to_owned(),
+                    address: "0.0.0.0".to_owned(),
+                    port: 443,
+                    target: None,
                 }],
             }),
         };

@@ -1969,6 +1969,7 @@ async fn resource_json(
         "node": if include_details { json!(resource.node) } else { Value::Null },
         "image": if include_details { json!(resource.image) } else { Value::Null },
         "vmid": if include_details { json!(resource.vmid) } else { Value::Null },
+        "ports": if include_details { json!(resource.ports) } else { Value::Null },
     }))
 }
 
@@ -2005,6 +2006,24 @@ fn host_info_json(info: &HostInfo) -> Value {
                 "size_bytes": device.size_bytes.map(clamp_i64),
                 "mount_point": clean(&device.mount_point, 200),
                 "file_system": clean(&device.file_system, 60),
+            })
+        }).collect::<Vec<_>>(),
+        "network_devices": info.network_devices.iter().take(32).map(|device| {
+            json!({
+                "name": truncate_field(&device.name, 120),
+                "mac_address": clean(&device.mac_address, 60),
+                "addresses": device.addresses.iter().take(8).map(|address| truncate_field(address, 100)).collect::<Vec<_>>(),
+                "mtu": device.mtu,
+            })
+        }).collect::<Vec<_>>(),
+        "network_services": info.network_services.iter().take(128).map(|service| {
+            json!({
+                "name": truncate_field(&service.name, 120),
+                "source": truncate_field(&service.source, 20),
+                "protocol": truncate_field(&service.protocol, 12),
+                "address": truncate_field(&service.address, 100),
+                "port": service.port,
+                "target": clean(&service.target, 80),
             })
         }).collect::<Vec<_>>(),
     })
@@ -2062,6 +2081,12 @@ fn normalized_provider(snapshot: &VirtualizationSnapshot) -> Option<Virtualizati
             .map(|version| truncate_field(version, 64)),
         info,
     })
+}
+
+fn agent_has_provider(agent: &agent::Model, provider: &str) -> bool {
+    stored_providers(agent)
+        .iter()
+        .any(|entry| entry.provider == provider)
 }
 
 fn stored_providers(agent: &agent::Model) -> Vec<VirtualizationProvider> {
@@ -2192,6 +2217,7 @@ async fn sync_virtualization(
                 .as_deref()
                 .map(|image| truncate_field(image, 200));
             let vmid = resource.vmid.map(|vmid| vmid as i64);
+            let ports = Some(json!(resource.ports));
 
             let stored = if let Some(existing) = existing_by_provider_id.remove(&resource_id) {
                 let mut active: agent_resource::ActiveModel = existing.into();
@@ -2210,6 +2236,7 @@ async fn sync_virtualization(
                 active.node = Set(node);
                 active.image = Set(image);
                 active.vmid = Set(vmid);
+                active.ports = Set(ports.clone());
                 active.updated_at = Set(now);
                 active.update(db).await?
             } else {
@@ -2231,6 +2258,7 @@ async fn sync_virtualization(
                     node: Set(node),
                     image: Set(image),
                     vmid: Set(vmid),
+                    ports: Set(ports),
                     updated_at: Set(now),
                 }
                 .insert(db)
@@ -2414,7 +2442,7 @@ pub async fn list_docker_images(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let (request_id, rx) = begin_docker_request(&state, agent_id).await?;
@@ -2523,7 +2551,7 @@ pub async fn create_docker_container(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let config = clean_container_config(managez_core::DockerContainerConfig {
@@ -2618,7 +2646,7 @@ pub async fn docker_container_logs(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let resource = agent_resource::Entity::find()
@@ -2677,7 +2705,7 @@ pub async fn remove_docker_container(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let resource = agent_resource::Entity::find()
@@ -2746,7 +2774,7 @@ pub async fn inspect_docker_container(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let resource = agent_resource::Entity::find()
@@ -2809,7 +2837,7 @@ pub async fn update_docker_container(
     )
     .await?;
     let agent = find_project_agent(&state, project_id, agent_id).await?;
-    if agent.provider_kind.as_deref() != Some("docker") {
+    if !agent_has_provider(&agent, "docker") {
         return Err(ApiError::Conflict("agent is not a Docker host".to_owned()));
     }
     let old_resource = agent_resource::Entity::find()
@@ -2886,6 +2914,7 @@ pub async fn update_docker_container(
                         node: Set(replacement.node),
                         image: Set(replacement.image),
                         vmid: Set(replacement.vmid),
+                        ports: Set(replacement.ports),
                         updated_at: Set(replacement.updated_at),
                     }
                     .insert(&state.db)

@@ -63,7 +63,15 @@ When `/etc/pve` and `pvesh` are present, the agent reports the provider as
 and LXC containers as virtual resources. Actions call the corresponding
 Proxmox status API. LXC containers get a terminal console, and both QEMU VMs
 and LXC containers get VNC through a temporary Proxmox `vncproxy` inside
-their machine page.
+their machine page. QEMU VMs intentionally have no host terminal or file
+access: the agent does not run a guest shell inside the VM, and file access
+would require the QEMU guest agent and explicit guest credentials. Add the
+Proxmox QEMU VM itself as a managed machine (install the managez agent inside
+it) if you need terminal or **Files** access to its filesystem.
+
+Host machine pages also report a **Network** card listing network devices and
+listening host services, plus services published by running Docker containers.
+Docker container pages show their own published port mappings.
 
 The legacy `providers` API endpoints remain for direct provider connections,
 but the primary Docker/Proxmox experience is agent-driven.

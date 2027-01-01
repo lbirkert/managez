@@ -215,6 +215,14 @@ export type VirtualResource = {
 	node?: string | null;
 	image?: string | null;
 	vmid?: number | null;
+	ports?: ResourcePort[] | null;
+};
+
+export type ResourcePort = {
+	host_ip?: string | null;
+	host_port: number;
+	container_port: number;
+	protocol: string;
 };
 
 export type VirtualizationInfoField = {
@@ -237,6 +245,22 @@ export type StorageDevice = {
 	file_system?: string | null;
 };
 
+export type NetworkDevice = {
+	name: string;
+	mac_address?: string | null;
+	addresses: string[];
+	mtu?: number | null;
+};
+
+export type NetworkService = {
+	name: string;
+	source: string;
+	protocol: string;
+	address: string;
+	port: number;
+	target?: string | null;
+};
+
 export type HostInfo = {
 	os_name?: string | null;
 	os_version?: string | null;
@@ -249,6 +273,8 @@ export type HostInfo = {
 	memory_speed_mhz?: number | null;
 	memory_total_bytes?: number | null;
 	storage_devices?: StorageDevice[];
+	network_devices?: NetworkDevice[];
+	network_services?: NetworkService[];
 };
 
 export type Agent = {

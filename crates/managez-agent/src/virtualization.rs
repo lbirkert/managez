@@ -16,8 +16,8 @@ use crate::terminal::TerminalCommand;
 use base64::Engine as _;
 use futures_util::StreamExt;
 use managez_core::{
-    DockerContainerConfig, DockerImage, FileEntry, ResourceAction, ResourceState, VirtualResource,
-    VirtualizationInfoField, VirtualizationSnapshot,
+    DockerContainerConfig, DockerImage, FileEntry, ResourceAction, ResourcePort, ResourceState,
+    VirtualResource, VirtualizationInfoField, VirtualizationSnapshot,
 };
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
@@ -837,6 +837,7 @@ impl DockerClient {
             node: None,
             image,
             vmid: None,
+            ports: Vec::new(),
         };
 
         if state == ResourceState::Running {
@@ -1860,7 +1861,54 @@ fn apply_docker_stats(resource: &mut VirtualResource, stats: &Value) {
     }
 }
 
+fn parse_docker_ports(inspect: &Value) -> Vec<ResourcePort> {
+    let bindings = inspect["NetworkSettings"]["Ports"]
+        .as_object()
+        .or_else(|| inspect["HostConfig"]["PortBindings"].as_object());
+    let Some(bindings) = bindings else {
+        return Vec::new();
+    };
+    let mut ports = Vec::new();
+    for (container_key, values) in bindings {
+        let (container_raw, protocol) = container_key
+            .split_once('/')
+            .unwrap_or((container_key.as_str(), "tcp"));
+        let Ok(container_port) = container_raw.parse::<u16>() else {
+            continue;
+        };
+        for binding in values.as_array().into_iter().flatten() {
+            let host_port = binding["HostPort"]
+                .as_str()
+                .and_then(|port| port.parse::<u16>().ok());
+            let Some(host_port) = host_port.filter(|port| *port > 0) else {
+                continue;
+            };
+            let host_ip = binding["HostIp"]
+                .as_str()
+                .map(str::trim)
+                .filter(|ip| !ip.is_empty())
+                .map(str::to_owned);
+            ports.push(ResourcePort {
+                host_ip,
+                host_port,
+                container_port,
+                protocol: protocol.to_owned(),
+            });
+        }
+    }
+    ports.sort_by(|a, b| {
+        a.host_port
+            .cmp(&b.host_port)
+            .then_with(|| a.container_port.cmp(&b.container_port))
+            .then_with(|| a.protocol.cmp(&b.protocol))
+            .then_with(|| a.host_ip.cmp(&b.host_ip))
+    });
+    ports.dedup();
+    ports
+}
+
 fn apply_docker_inspect(resource: &mut VirtualResource, inspect: &Value) {
+    resource.ports = parse_docker_ports(inspect);
     if let Some(size) = inspect["SizeRw"].as_u64() {
         resource.disk_used_bytes = Some(size);
     }
@@ -1947,6 +1995,7 @@ async fn collect_proxmox() -> Result<VirtualizationSnapshot, String> {
             node,
             image: None,
             vmid,
+            ports: Vec::new(),
         });
     }
     resources.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
@@ -2414,6 +2463,7 @@ mod tests {
             node: Some("pve".to_owned()),
             image: None,
             vmid: None,
+            ports: Vec::new(),
         };
         assert_eq!(
             parse_proxmox_resource(&resource).unwrap(),
@@ -2438,6 +2488,7 @@ mod tests {
             node: None,
             image: None,
             vmid: None,
+            ports: Vec::new(),
         };
         let stats = serde_json::json!({
             "cpu_stats": {
@@ -2598,6 +2649,27 @@ mod tests {
         manager.file_delete(None, &moved).await.unwrap();
         manager.file_delete(None, &root_str).await.unwrap();
         assert!(manager.file_delete(None, "/").await.is_err());
+    }
+
+    #[test]
+    fn parses_docker_port_bindings() {
+        let inspect = serde_json::json!({
+            "NetworkSettings": {
+                "Ports": {
+                    "8080/tcp": [{ "HostIp": "0.0.0.0", "HostPort": "18080" }],
+                    "53/udp": [{ "HostIp": "127.0.0.1", "HostPort": "5353" }],
+                    "9000/tcp": null
+                }
+            }
+        });
+        let ports = parse_docker_ports(&inspect);
+        assert_eq!(ports.len(), 2);
+        assert_eq!(ports[0].container_port, 53);
+        assert_eq!(ports[0].host_port, 5353);
+        assert_eq!(ports[0].protocol, "udp");
+        assert_eq!(ports[1].container_port, 8080);
+        assert_eq!(ports[1].host_port, 18080);
+        assert_eq!(ports[1].host_ip.as_deref(), Some("0.0.0.0"));
     }
 
     #[test]

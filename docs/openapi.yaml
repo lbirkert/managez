@@ -3321,6 +3321,46 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StorageDevice'
+        network_devices:
+          type: array
+          items:
+            $ref: '#/components/schemas/NetworkDevice'
+        network_services:
+          type: array
+          items:
+            $ref: '#/components/schemas/NetworkService'
+    NetworkDevice:
+      type: object
+      properties:
+        name:
+          type: string
+        mac_address:
+          type: string
+          nullable: true
+        addresses:
+          type: array
+          items:
+            type: string
+        mtu:
+          type: integer
+          nullable: true
+    NetworkService:
+      type: object
+      properties:
+        name:
+          type: string
+        source:
+          type: string
+          description: host or docker
+        protocol:
+          type: string
+        address:
+          type: string
+        port:
+          type: integer
+        target:
+          type: string
+          nullable: true
     VirtualResource:
       type: object
       required: [id, agent_id, resource_id, name, reported_name, avatar_url, kind, state]
@@ -3383,6 +3423,23 @@ components:
         vmid:
           type: integer
           nullable: true
+        ports:
+          type: array
+          description: Published host port bindings for Docker containers.
+          items:
+            $ref: '#/components/schemas/ResourcePort'
+    ResourcePort:
+      type: object
+      properties:
+        host_ip:
+          type: string
+          nullable: true
+        host_port:
+          type: integer
+        container_port:
+          type: integer
+        protocol:
+          type: string
     Agent:
       type: object
       required:

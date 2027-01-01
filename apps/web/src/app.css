@@ -393,14 +393,6 @@ body.resizing-sidebar {
 	opacity: 0.65;
 }
 
-.sidebar-machine.active .status-dot {
-	background: #1e7a44;
-}
-
-.sidebar-machine.active .status-dot:not(.active) {
-	background: #9c3838;
-}
-
 .sidebar-machine-name {
 	flex: 1;
 	min-width: 0;
@@ -477,6 +469,7 @@ body.resizing-sidebar {
 .sidebar-account {
 	display: flex;
 	align-items: center;
+	justify-content: flex-start;
 	gap: 0.55rem;
 	flex: 1;
 	min-width: 0;
@@ -2185,6 +2178,22 @@ body.resizing-sidebar {
 }
 
 /* Compact machine details and resource pages ------------------------------ */
+
+.network-card .network-section + .network-section {
+	margin-top: 0.75rem;
+	padding-top: 0.6rem;
+	border-top: 1px solid var(--border);
+}
+
+.network-card h4 {
+	margin: 0 0 0.35rem;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 0.65rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
 
 .property-list {
 	display: grid;

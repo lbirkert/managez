@@ -82,7 +82,10 @@
 		return `${currentCpu.toFixed(1)}%`;
 	});
 	const providers = $derived(agentProviders(agent));
-	const hasDockerProvider = $derived(agentHasProvider(agent, 'docker'));
+	const hasDockerProvider = $derived(
+		agentHasProvider(agent, 'docker') ||
+			Boolean(agent?.resources?.some((item) => item.kind === 'container'))
+	);
 	const hasProxmoxProvider = $derived(agentHasProvider(agent, 'proxmox'));
 	const providerSummary = $derived(
 		providers.length > 0
@@ -365,6 +368,36 @@
 	const storageDevices = $derived(
 		Array.isArray(hostInfo?.storage_devices) ? hostInfo.storage_devices : []
 	);
+	const networkDevices = $derived(
+		Array.isArray(hostInfo?.network_devices) ? hostInfo.network_devices : []
+	);
+	const networkServices = $derived.by(() => {
+		const hostServices = Array.isArray(hostInfo?.network_services)
+			? hostInfo.network_services
+			: [];
+		const containerServices =
+			!isResource && agent
+				? (agent.resources ?? [])
+						.filter((item) => item.kind === 'container' && item.state === 'running')
+						.flatMap((item) =>
+							(item.ports ?? []).map((port) => ({
+								name: item.name,
+								source: 'docker',
+								protocol: port.protocol,
+								address: port.host_ip || '0.0.0.0',
+								port: port.host_port,
+								target: `${item.name} → ${port.container_port}/${port.protocol}`
+							}))
+						)
+					: [];
+		return [...hostServices, ...containerServices].sort(
+			(a, b) =>
+				a.port - b.port ||
+				a.protocol.localeCompare(b.protocol) ||
+				a.address.localeCompare(b.address)
+		);
+	});
+	const resourcePorts = $derived(resource?.ports ?? []);
 	const resourceHeading = $derived(
 		hasDockerProvider && !hasProxmoxProvider ? 'Containers' : 'Virtual machines & containers'
 	);
@@ -442,6 +475,17 @@
 			if (device.mount_point) parts.push(device.mount_point);
 			if (device.file_system) parts.push(device.file_system);
 			lines.push({ label: 'Storage', value: parts.join(' · ') });
+		}
+		for (const provider of providers) {
+			const parts = [];
+			if (provider.provider_version) parts.push(`v${provider.provider_version}`);
+			for (const field of provider.info ?? []) {
+				parts.push(`${field.label}: ${field.value}`);
+			}
+			lines.push({
+				label: providerLabel(provider.provider),
+				value: parts.join(' · ') || 'detected'
+			});
 		}
 		return lines;
 	});
@@ -1145,6 +1189,20 @@
 		{:else}
 			{#if canControl}
 				<button
+					type="button"
+					class="secondary"
+					disabled={!agent.online || !hasDockerProvider}
+					title={!agent.online
+						? 'Agent is offline'
+						: hasDockerProvider
+							? 'Create a Docker container'
+							: 'Docker is not installed or not detected on this host'}
+					onclick={openRunContainer}
+				>
+					<Plus size={13} strokeWidth={2} aria-hidden="true" />
+					Create container
+				</button>
+				<button
 					class="secondary"
 					disabled={!agent.online || activeAction != null}
 					title={agent.online ? 'Reboot machine' : 'Agent is offline'}
@@ -1317,6 +1375,74 @@
 		</div>
 	{/if}
 
+	{#if canViewDetails && !isResource}
+		<div class="card network-card">
+			<div class="card-head">
+				<h3>Network</h3>
+			</div>
+			<div class="network-section">
+				<h4>Devices</h4>
+				{#if networkDevices.length > 0}
+					<dl class="property-list">
+						{#each networkDevices as device (device.name)}
+							<div class="property-row">
+								<dt>{device.name}</dt>
+								<dd>
+									{device.addresses.length > 0 ? device.addresses.join(', ') : 'no address'}{#if device.mac_address}
+										· {device.mac_address}{/if}{#if device.mtu}
+										· MTU {device.mtu}{/if}
+								</dd>
+							</div>
+						{/each}
+					</dl>
+				{:else}
+					<p class="muted small">No network devices reported.</p>
+				{/if}
+			</div>
+			<div class="network-section">
+				<h4>Services</h4>
+				{#if networkServices.length > 0}
+					<dl class="property-list">
+						{#each networkServices as service, index (`${service.name}-${service.protocol}-${service.address}-${service.port}-${index}`)}
+							<div class="property-row">
+								<dt>
+									{service.name}{#if service.source === 'docker'}
+										· Docker{/if}
+								</dt>
+								<dd>
+									{service.protocol}://{service.address}:{service.port}{#if service.target}
+										→ {service.target}{/if}
+								</dd>
+							</div>
+						{/each}
+					</dl>
+				{:else}
+					<p class="muted small">No listening services reported.</p>
+				{/if}
+			</div>
+		</div>
+	{/if}
+
+	{#if canViewDetails && isResource && resource && resource.kind === 'container'}
+		<div class="card network-card">
+			<div class="card-head">
+				<h3>Network</h3>
+			</div>
+			{#if resourcePorts.length > 0}
+				<dl class="property-list">
+					{#each resourcePorts as port, index (`${port.host_port}-${port.container_port}-${port.protocol}-${index}`)}
+						<div class="property-row">
+							<dt>{port.host_ip || '0.0.0.0'}:{port.host_port}/{port.protocol}</dt>
+							<dd>→ container port {port.container_port}/{port.protocol}</dd>
+						</div>
+					{/each}
+				</dl>
+			{:else}
+				<p class="muted small">No published ports.</p>
+			{/if}
+		</div>
+	{/if}
+
 	{#if canViewLogs && isResource && resource && hasDockerProvider && resource.kind === 'container'}
 		<div class="card container-logs-card">
 			<div class="card-head">
@@ -1338,58 +1464,6 @@
 				<p class="muted small">No log output.</p>
 			{:else}
 				<pre class="container-logs">{containerLogs}</pre>
-			{/if}
-		</div>
-	{/if}
-
-	{#if !isResource && providers.length > 0 && (canViewDetails || (hasDockerProvider && canControl))}
-		<div class="card virtualization-card">
-			<div class="card-head">
-				<div>
-					<h3>Virtualization</h3>
-					<p class="muted small">
-						{providers.map((provider) => providerLabel(provider.provider)).join(' · ')} detected by the agent
-					</p>
-				</div>
-				<div class="inline-actions">
-					{#if hasDockerProvider && canControl}
-						<button
-							type="button"
-							class="secondary small-btn"
-							disabled={!agent.online}
-							title={agent.online ? 'Create a Docker container' : 'Agent is offline'}
-							onclick={openRunContainer}
-						>
-							<Plus size={13} strokeWidth={2} aria-hidden="true" />
-							Create container
-						</button>
-					{/if}
-				</div>
-			</div>
-			{#each providers as provider (provider.provider)}
-				<div class="provider-section">
-					<div class="provider-section-head">
-						<strong>{providerLabel(provider.provider)}</strong>
-						{#if canViewDetails && provider.provider_version}
-							<span class="muted small">v{provider.provider_version}</span>
-						{/if}
-					</div>
-					{#if canViewDetails && provider.info && provider.info.length > 0}
-						<div class="meta-grid provider-info-grid">
-							{#each provider.info as field (field.label)}
-								<div>
-									<span class="meta-label">{field.label}</span>
-									<code>{field.value}</code>
-								</div>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			{/each}
-			{#if canReadResources && (!agent.resources || agent.resources.length === 0)}
-				<p class="muted small">
-					No {resourceHeading.toLowerCase()} reported by the detected hosts yet.
-				</p>
 			{/if}
 		</div>
 	{/if}
