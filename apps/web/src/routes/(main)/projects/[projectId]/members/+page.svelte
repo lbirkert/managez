@@ -2,6 +2,7 @@
 	import { Plus, UserMinus, X } from '@lucide/svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
+	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
@@ -72,6 +73,7 @@
 	let rolePickerMemberId = $state<string | null>(null);
 
 	let inviteKind = $state<'email' | 'link'>('email');
+	let inviteDialogOpen = $state(false);
 	let inviteEmail = $state('');
 	let inviteMaxUsages = $state('');
 	let inviteGuestJoins = $state(false);
@@ -117,6 +119,7 @@
 		loadedProjectId = projectId;
 		memberSearch = '';
 		rolePickerMemberId = null;
+		inviteDialogOpen = false;
 		createdInvite = null;
 		inviteRoleIds = [];
 		if (!canRead) {
@@ -252,6 +255,18 @@
 		inviteRoleIds = inviteRoleIds.includes(id)
 			? inviteRoleIds.filter((item) => item !== id)
 			: [...inviteRoleIds, id];
+	}
+
+	function openInviteDialog() {
+		inviteError = '';
+		inviteMessage = '';
+		createdInvite = null;
+		inviteDialogOpen = true;
+	}
+
+	function closeInviteDialog() {
+		if (inviteBusy) return;
+		inviteDialogOpen = false;
 	}
 
 	async function createInvitation(event: SubmitEvent) {
@@ -510,112 +525,19 @@
 	<section class="card invitations-card">
 		<div class="card-head">
 			<h3>Invitations</h3>
+			{#if canManage}
+				<div class="card-actions">
+					<button
+						type="button"
+						class="secondary small-btn"
+						onclick={openInviteDialog}
+					>
+						<Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+						Invite
+					</button>
+				</div>
+			{/if}
 		</div>
-
-		{#if canManage}
-			<form class="invite-form" onsubmit={createInvitation}>
-				<div class="invite-kind-toggle">
-					<button
-						type="button"
-						class="secondary small-btn"
-						class:active={inviteKind === 'email'}
-						onclick={() => {
-							inviteKind = 'email';
-							inviteError = '';
-						}}
-					>
-						Email invitation
-					</button>
-					<button
-						type="button"
-						class="secondary small-btn"
-						class:active={inviteKind === 'link'}
-						onclick={() => {
-							inviteKind = 'link';
-							inviteError = '';
-						}}
-					>
-						Invite link
-					</button>
-				</div>
-
-				{#if inviteKind === 'email'}
-					<label>
-						Email address
-						<input
-							type="email"
-							required
-							bind:value={inviteEmail}
-							placeholder="person@example.com"
-							autocomplete="off"
-						/>
-					</label>
-				{:else}
-					<div class="form-row">
-						<label>
-							Max usages
-							<input
-								type="number"
-								min="1"
-								step="1"
-								bind:value={inviteMaxUsages}
-								placeholder="Unlimited"
-							/>
-						</label>
-						<label class="checkbox-row invite-checkbox-row">
-							<input type="checkbox" bind:checked={inviteGuestJoins} />
-							<span>Allow guests to join</span>
-						</label>
-					</div>
-				{/if}
-
-				{#if inviteAssignableRoles.length > 0}
-					<fieldset class="invite-roles-fieldset">
-						<legend>Roles</legend>
-						<div class="role-checkbox-grid">
-							{#each inviteAssignableRoles as role (role.id)}
-								<label class="checkbox-row role-checkbox">
-									<input
-										type="checkbox"
-										checked={inviteRoleIds.includes(role.id)}
-										onchange={() => toggleInviteRole(role.id)}
-									/>
-									<span>@{role.name}</span>
-								</label>
-							{/each}
-						</div>
-					</fieldset>
-				{/if}
-
-				{#if inviteError}
-					<p class="error">{inviteError}</p>
-				{/if}
-				{#if inviteMessage}
-					<p class="ok">{inviteMessage}</p>
-				{/if}
-				{#if createdInvite?.url}
-					<div class="invite-link-result">
-						<input type="text" readonly value={createdInvite.url} aria-label="Invite link" />
-						<button
-							type="button"
-							class="secondary small-btn"
-							onclick={() => copyLink(createdInvite?.url ?? null)}
-						>
-							Copy
-						</button>
-					</div>
-				{/if}
-				<div class="form-actions">
-					<button type="submit" disabled={inviteBusy}>
-						{inviteBusy ? 'Creating…' : inviteKind === 'email' ? 'Send invitation' : 'Create link'}
-					</button>
-				</div>
-			</form>
-		{:else}
-			<p class="muted small">
-				You need the Manage permissions permission to create or revoke invitations.
-			</p>
-		{/if}
 
 		<div class="config-divider"></div>
 		<h4>Active invitations</h4>
@@ -672,4 +594,130 @@
 			</div>
 		{/if}
 	</section>
+
+	<Popup
+		open={inviteDialogOpen}
+		title="Create invitation"
+		size="md"
+		onclose={closeInviteDialog}
+	>
+		<form
+			id="invite-form"
+			class="popup-form invite-form"
+			onsubmit={(event) => {
+				event.preventDefault();
+				void createInvitation(event);
+			}}
+		>
+			<div class="invite-kind-toggle">
+				<button
+					type="button"
+					class="secondary small-btn"
+					class:active={inviteKind === 'email'}
+					onclick={() => {
+						inviteKind = 'email';
+						inviteError = '';
+					}}
+				>
+					Email invitation
+				</button>
+				<button
+					type="button"
+					class="secondary small-btn"
+					class:active={inviteKind === 'link'}
+					onclick={() => {
+						inviteKind = 'link';
+						inviteError = '';
+					}}
+				>
+					Invite link
+				</button>
+			</div>
+
+			{#if inviteKind === 'email'}
+				<label>
+					Email address
+					<input
+						type="email"
+						required
+						bind:value={inviteEmail}
+						placeholder="person@example.com"
+						autocomplete="off"
+					/>
+				</label>
+			{:else}
+				<div class="form-row">
+					<label>
+						Max usages
+						<input
+							type="number"
+							min="1"
+							step="1"
+							bind:value={inviteMaxUsages}
+							placeholder="Unlimited"
+						/>
+					</label>
+					<label class="checkbox-row invite-checkbox-row">
+						<input type="checkbox" bind:checked={inviteGuestJoins} />
+						<span>Allow guests to join</span>
+					</label>
+				</div>
+			{/if}
+
+			{#if inviteAssignableRoles.length > 0}
+				<fieldset class="invite-roles-fieldset">
+					<legend>Roles</legend>
+					<div class="role-checkbox-grid">
+						{#each inviteAssignableRoles as role (role.id)}
+							<label class="checkbox-row role-checkbox">
+								<input
+									type="checkbox"
+									checked={inviteRoleIds.includes(role.id)}
+									onchange={() => toggleInviteRole(role.id)}
+								/>
+								<span>@{role.name}</span>
+							</label>
+						{/each}
+					</div>
+				</fieldset>
+			{/if}
+
+			{#if inviteError}
+				<p class="error">{inviteError}</p>
+			{/if}
+			{#if inviteMessage}
+				<p class="ok">{inviteMessage}</p>
+			{/if}
+			{#if createdInvite?.url}
+				<div class="invite-link-result">
+					<input type="text" readonly value={createdInvite.url} aria-label="Invite link" />
+					<button
+						type="button"
+						class="secondary small-btn"
+						onclick={() => copyLink(createdInvite?.url ?? null)}
+					>
+						Copy
+					</button>
+				</div>
+			{/if}
+		</form>
+		{#snippet footer()}
+			<button
+				type="button"
+				class="secondary small-btn"
+				disabled={inviteBusy}
+				onclick={closeInviteDialog}
+			>
+				Close
+			</button>
+			<button
+				type="submit"
+				form="invite-form"
+				class="small-btn"
+				disabled={inviteBusy}
+			>
+				{inviteBusy ? 'Creating…' : inviteKind === 'email' ? 'Send invitation' : 'Create link'}
+			</button>
+		{/snippet}
+	</Popup>
 {/if}

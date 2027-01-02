@@ -852,8 +852,7 @@ body.resizing-sidebar {
 /* Enrollment and install blocks ------------------------------------------ */
 
 .enroll-form,
-.project-settings-form,
-.invite-form {
+.project-settings-form {
 	max-width: 640px;
 	margin-top: 1rem;
 }
