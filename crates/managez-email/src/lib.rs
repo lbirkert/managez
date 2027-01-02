@@ -216,7 +216,10 @@ fn assert_rendered(email: &RenderedEmail, expected_subject: &str) {
     assert_eq!(email.subject, expected_subject);
     assert!(email.html.starts_with("<!doctype html>"));
     assert!(email.html.contains("/logo-email.png"));
-    assert!(!email.html.contains("{{}"), "unresolved placeholder in HTML");
+    assert!(
+        !email.html.contains("{{}"),
+        "unresolved placeholder in HTML"
+    );
     assert!(!email.text.contains("{{"), "unresolved placeholder in text");
 }
 
