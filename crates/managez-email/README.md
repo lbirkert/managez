@@ -7,3 +7,5 @@ MJML email templates and rendering helpers used by the managez server. Templates
 - `templates/password_reset.mjml` — password reset request
 - `templates/project_invitation.mjml` — project invitation
 - `templates/test_email.mjml` — server configuration test message
+
+The HTML templates use the black-and-white managez theme and embed the logo from `apps/web/static/logo-email.png`, served by the server at `/logo-email.png`.

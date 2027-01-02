@@ -60,6 +60,7 @@ pub enum EmailRenderError {
 pub fn verify_email(input: VerifyEmail<'_>) -> Result<RenderedEmail, EmailRenderError> {
     let display_name = greeting_name(input.display_name);
     let action_url = action_url(input.base_url, "/verify-email", input.token);
+    let logo_url = email_logo_url(input.base_url);
     let subject = "Verify your managez email address".to_owned();
     let text = format!(
         "Hi {display_name},\n\nWelcome to managez! Confirm your email address to finish setting up your account.\n\nVerify your email:\n{action_url}\n\nThis link expires in 24 hours.\n\nIf you didn't create a managez account, you can safely ignore this email.\n"
@@ -69,6 +70,7 @@ pub fn verify_email(input: VerifyEmail<'_>) -> Result<RenderedEmail, EmailRender
         &[
             ("display_name", &escape_html(display_name)),
             ("action_url", &escape_html(&action_url)),
+            ("logo_url", &escape_html(&logo_url)),
         ],
         subject,
         text,
@@ -79,6 +81,7 @@ pub fn verify_email(input: VerifyEmail<'_>) -> Result<RenderedEmail, EmailRender
 pub fn password_reset(input: PasswordResetEmail<'_>) -> Result<RenderedEmail, EmailRenderError> {
     let display_name = greeting_name(input.display_name);
     let action_url = action_url(input.base_url, "/reset-password", input.token);
+    let logo_url = email_logo_url(input.base_url);
     let subject = "Reset your managez password".to_owned();
     let text = format!(
         "Hi {display_name},\n\nWe received a request to reset the password for your managez account. Open this link to choose a new password:\n{action_url}\n\nThis link expires in 60 minutes.\n\nIf you didn't request a password reset, you can ignore this email. Your password won't change until you follow the link above.\n"
@@ -88,6 +91,7 @@ pub fn password_reset(input: PasswordResetEmail<'_>) -> Result<RenderedEmail, Em
         &[
             ("display_name", &escape_html(display_name)),
             ("action_url", &escape_html(&action_url)),
+            ("logo_url", &escape_html(&logo_url)),
         ],
         subject,
         text,
@@ -99,6 +103,7 @@ pub fn project_invitation(
     input: ProjectInvitationEmail<'_>,
 ) -> Result<RenderedEmail, EmailRenderError> {
     let action_url = action_url(input.base_url, "/invite", input.token);
+    let logo_url = email_logo_url(input.base_url);
     let subject = format!("You've been invited to {}", input.project_name);
     let text = format!(
         "Hello,\n\n{} invited you to join the project \"{}\" on managez.\n\nAccept the invitation:\n{action_url}\n\nThis invitation expires in 7 days.\n\nIf you weren't expecting this invitation, you can safely ignore this email.\n",
@@ -110,6 +115,7 @@ pub fn project_invitation(
             ("project_name", &escape_html(input.project_name)),
             ("inviter_name", &escape_html(input.inviter_name)),
             ("action_url", &escape_html(&action_url)),
+            ("logo_url", &escape_html(&logo_url)),
         ],
         subject,
         text,
@@ -119,13 +125,17 @@ pub fn project_invitation(
 /// Builds a test message used by the server configuration page.
 pub fn test_email(base_url: &str) -> Result<RenderedEmail, EmailRenderError> {
     let base_url = base_url.trim_end_matches('/');
+    let logo_url = format!("{base_url}/logo-email.png");
     let subject = "managez test email".to_owned();
     let text = format!(
         "Hi,\n\nThis is a test message from your managez server. Mail is configured correctly.\n\nOpen managez:\n{base_url}\n\nThis message was sent from your managez server configuration page.\n"
     );
     render_template(
         TEST_EMAIL_TEMPLATE,
-        &[("base_url", &escape_html(base_url))],
+        &[
+            ("base_url", &escape_html(base_url)),
+            ("logo_url", &escape_html(&logo_url)),
+        ],
         subject,
         text,
     )
@@ -138,6 +148,10 @@ fn greeting_name(display_name: &str) -> &str {
 
 fn action_url(base_url: &str, path: &str, token: &str) -> String {
     format!("{}{}/{}", base_url.trim_end_matches('/'), path, token)
+}
+
+fn email_logo_url(base_url: &str) -> String {
+    format!("{}/logo-email.png", base_url.trim_end_matches('/'))
 }
 
 fn escape_html(value: &str) -> String {
@@ -201,7 +215,8 @@ fn render_template(
 fn assert_rendered(email: &RenderedEmail, expected_subject: &str) {
     assert_eq!(email.subject, expected_subject);
     assert!(email.html.starts_with("<!doctype html>"));
-    assert!(!email.html.contains("{{"), "unresolved placeholder in HTML");
+    assert!(email.html.contains("/logo-email.png"));
+    assert!(!email.html.contains("{{}"), "unresolved placeholder in HTML");
     assert!(!email.text.contains("{{"), "unresolved placeholder in text");
 }
 
