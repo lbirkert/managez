@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { ArrowLeft, Server, ShieldCheck } from '@lucide/svelte';
+	import { ArrowLeft, Server, ShieldCheck, Users } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
 	import Popup from '#lib/Popup.svelte';
@@ -135,9 +135,15 @@
 				</a>
 				{#if canReadPermissions}
 					<a
-						class={path === `${projectBase}/permissions` || path === `${projectBase}/members`
-							? 'sidebar-item active'
-							: 'sidebar-item'}
+						class={path === `${projectBase}/members` ? 'sidebar-item active' : 'sidebar-item'}
+						href={`${projectBase}/members`}
+						title="Members"
+					>
+						<Users class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+						<span class="sidebar-label">Members</span>
+					</a>
+					<a
+						class={path === `${projectBase}/permissions` ? 'sidebar-item active' : 'sidebar-item'}
 						href={`${projectBase}/permissions`}
 						title="Permissions"
 					>

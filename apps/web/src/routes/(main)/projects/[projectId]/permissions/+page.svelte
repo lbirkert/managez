@@ -1,15 +1,14 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
+	import PermissionRules from '#lib/PermissionRules.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		PERMISSION_OPTIONS,
 		api,
 		hasPermission,
 		loadMe,
-		permissionLabel,
 		responseError,
-		roleLabel,
 		session,
 		type PermissionRule
 	} from '#lib/state.svelte.js';
@@ -20,6 +19,7 @@
 		display_name: string;
 		avatar_url?: string;
 		role: string;
+		role_ids: string[];
 		is_guest: boolean;
 		permission_rules: PermissionRule[];
 		permissions: string[];
@@ -27,325 +27,256 @@
 	};
 
 	type RoleInfo = {
-		role: string;
+		id: string;
+		name: string;
+		position: number;
 		permissions: string[];
 		rules: PermissionRule[];
+		owner: boolean;
+		member: boolean;
 	};
 
-	type EntityTarget = {
-		kind: 'user' | 'guest' | 'role';
-		id: string;
-	};
-
-	type FlatRule = {
-		key: string;
-		target: EntityTarget;
-		entityKind: 'user' | 'guest' | 'role';
-		entityName: string;
-		entityDetail: string;
-		avatarUrl?: string;
-		index: number;
-		permission: string;
-		effect: 'allow' | 'deny';
-	};
+	type Selection = { kind: 'role'; id: string } | { kind: 'user'; id: string };
 
 	const projectId = $derived(page.params.projectId ?? '');
 	const project = $derived(
 		session.me?.projects.find((item) => item.project_id === projectId) ?? null
 	);
-	const canReadPermissions = $derived(hasPermission(project, 'members.read'));
-	const canManageMembers = $derived(
-		hasPermission(project, 'members.manage') &&
-			(project?.role === 'owner' || project?.role === 'admin')
-	);
-	const canManageProject = $derived(project?.role === 'owner');
+	const canRead = $derived(hasPermission(project, 'members.read'));
+	const canManage = $derived(hasPermission(project, 'members.manage'));
 
 	let members = $state<Member[]>([]);
-	let membersLoading = $state(false);
-	let membersError = $state('');
-
 	let roles = $state<RoleInfo[]>([]);
-	let rolesError = $state('');
+	let loading = $state(false);
+	let loadError = $state('');
+	let actionError = $state('');
+	let busy = $state(false);
 
-	let ruleError = $state('');
-	let ruleBusy = $state(false);
-
-	let targetInput = $state('');
-	let newPermission = $state(PERMISSION_OPTIONS[0].value);
-	let newEffect = $state<'allow' | 'deny'>('allow');
+	let selected = $state<Selection | null>(null);
+	let newRoleName = $state('');
+	let roleNameDraft = $state('');
 
 	let loadedProjectId = '';
 
-	const ownerCount = $derived(members.filter((member) => member.role === 'owner').length);
-	const regularMembers = $derived(members.filter((member) => !member.is_guest));
-	const guestMember = $derived(members.find((member) => member.is_guest) ?? null);
-	const roleOptions = $derived(
-		['owner', 'admin', 'operator', 'viewer'].filter(
-			(role) => role !== 'owner' || canManageProject
-		)
+	const customRoles = $derived(
+		roles.filter((role) => !role.owner && !role.member)
 	);
-	const ruleRoleOptions = ['admin', 'operator', 'viewer'];
-
-	const targetParse = $derived.by((): { target: EntityTarget | null; error: string | null } => {
-		const raw = targetInput.trim();
-		if (!raw) return { target: null, error: null };
-		if (raw.startsWith('@')) {
-			const name = raw.slice(1).trim().toLowerCase();
-			if (!name) return { target: null, error: 'Enter a role or @Guest after @.' };
-			if (name === 'guest') return { target: { kind: 'guest', id: 'guest' }, error: null };
-			if (name === 'owner') {
-				return { target: null, error: 'Project owners always have full access.' };
+	const sortedMembers = $derived(
+		[...members].sort((a, b) => {
+			if (a.display_name !== b.display_name) {
+				return (a.display_name || a.email).localeCompare(b.display_name || b.email);
 			}
-			if (!ruleRoleOptions.includes(name)) {
-				return { target: null, error: 'Role must be @admin, @operator, @viewer, or @Guest.' };
-			}
-			return { target: { kind: 'role', id: name }, error: null };
-		}
-		const email = raw.toLowerCase();
-		if (guestMember && guestMember.email.toLowerCase() === email) {
-			return { target: { kind: 'guest', id: 'guest' }, error: null };
-		}
-		const member = regularMembers.find((item) => item.email.toLowerCase() === email);
-		if (!member) return { target: null, error: 'No project member has that email address.' };
-		if (member.role === 'owner') {
-			return { target: null, error: 'Project owners always have full access.' };
-		}
-		return { target: { kind: 'user', id: member.user_id }, error: null };
-	});
-
-	const canAddRule = $derived(canManageMembers && !ruleBusy && targetParse.target !== null);
-
-	const flatRules = $derived.by((): FlatRule[] => {
-		const list: FlatRule[] = [];
-		for (const member of regularMembers) {
-			if (member.role === 'owner') continue;
-			member.permission_rules.forEach((rule, index) => {
-				list.push({
-					key: `user:${member.user_id}:${index}`,
-					target: { kind: 'user', id: member.user_id },
-					entityKind: 'user',
-					entityName: member.display_name || member.email,
-					entityDetail: member.email,
-					avatarUrl: member.avatar_url,
-					index,
-					permission: rule.permission,
-					effect: rule.effect
-				});
-			});
-		}
-		if (guestMember) {
-			guestMember.permission_rules.forEach((rule, index) => {
-				list.push({
-					key: `guest:${index}`,
-					target: { kind: 'guest', id: 'guest' },
-					entityKind: 'guest',
-					entityName: '@Guest',
-					entityDetail: 'Default role',
-					index,
-					permission: rule.permission,
-					effect: rule.effect
-				});
-			});
-		}
-		for (const role of roles) {
-			if (role.role === 'owner') continue;
-			role.rules.forEach((rule, index) => {
-				list.push({
-					key: `role:${role.role}:${index}`,
-					target: { kind: 'role', id: role.role },
-					entityKind: 'role',
-					entityName: `@${role.role}`,
-					entityDetail: 'Role',
-					index,
-					permission: rule.permission,
-					effect: rule.effect
-				});
-			});
-		}
-		return list;
-	});
+			return a.email.localeCompare(b.email);
+		})
+	);
+	const selectedRole = $derived(
+		selected?.kind === 'role' ? roles.find((role) => role.id === selected?.id) ?? null : null
+	);
+	const selectedMember = $derived(
+		selected?.kind === 'user' ? members.find((m) => m.user_id === selected?.id) ?? null : null
+	);
+	const allAllowRules = $derived(
+		PERMISSION_OPTIONS.map((option) => ({
+			permission: option.value,
+			effect: 'allow' as const
+		}))
+	);
 
 	$effect(() => {
 		if (!session.me || !projectId) return;
 		if (loadedProjectId === projectId) return;
 		loadedProjectId = projectId;
-		if (!canReadPermissions) {
+		selected = null;
+		if (!canRead) {
 			members = [];
 			roles = [];
 			return;
 		}
-		void Promise.all([loadMembers(projectId), loadRoles(projectId)]);
+		void loadAll();
 	});
 
+	$effect(() => {
+		if (selected?.kind === 'role') {
+			roleNameDraft = selectedRole?.name ?? '';
+		}
+	});
 
-	async function loadMembers(targetProjectId = projectId, silent = false) {
-		if (!targetProjectId || !canReadPermissions) return;
-		if (!silent) membersLoading = true;
-		membersError = '';
+	function chooseFallback() {
+		if (selected && (selectedRole || selectedMember)) return;
+		const memberRole = roles.find((role) => role.member);
+		const custom = customRoles[0];
+		if (custom) selected = { kind: 'role', id: custom.id };
+		else if (memberRole) selected = { kind: 'role', id: memberRole.id };
+		else if (roles[0]) selected = { kind: 'role', id: roles[0].id };
+	}
+
+	async function loadAll(silent = false) {
+		if (!projectId || !canRead) return;
+		if (!silent) loading = true;
+		loadError = '';
 		try {
-			const res = await api(`/api/projects/${targetProjectId}/members`);
-			if (!res.ok) {
-				membersError = await responseError(res, 'Failed to load permissions');
+			const [membersRes, rolesRes] = await Promise.all([
+				api(`/api/projects/${projectId}/members`),
+				api(`/api/projects/${projectId}/roles`)
+			]);
+			if (!membersRes.ok) {
+				loadError = await responseError(membersRes, 'Failed to load members');
 				return;
 			}
-			const payload = (await res.json()) as { members: Member[] };
-			members = payload.members;
+			if (!rolesRes.ok) {
+				loadError = await responseError(rolesRes, 'Failed to load roles');
+				return;
+			}
+			const membersPayload = (await membersRes.json()) as { members: Member[] };
+			const rolesPayload = (await rolesRes.json()) as { roles: RoleInfo[] };
+			members = membersPayload.members;
+			roles = rolesPayload.roles;
+			chooseFallback();
+			if (selected?.kind === 'role') {
+				roleNameDraft = roles.find((role) => role.id === selected?.id)?.name ?? '';
+			}
 		} catch {
-			membersError = 'API unreachable';
+			loadError = 'API unreachable';
 		} finally {
-			if (!silent) membersLoading = false;
+			if (!silent) loading = false;
 		}
 	}
 
-	async function loadRoles(targetProjectId = projectId, silent = false) {
-		if (!targetProjectId || !canReadPermissions) return;
-		rolesError = '';
+	async function createRole() {
+		const name = newRoleName.trim();
+		if (!name || busy || !projectId) return;
+		busy = true;
+		actionError = '';
 		try {
-			const res = await api(`/api/projects/${targetProjectId}/roles`);
+			const res = await api(`/api/projects/${projectId}/roles`, {
+				method: 'POST',
+				body: JSON.stringify({ name })
+			});
 			if (!res.ok) {
-				rolesError = await responseError(res, 'Failed to load roles');
+				actionError = await responseError(res, 'Could not create role');
+				return;
+			}
+			const payload = (await res.json()) as { role: RoleInfo };
+			newRoleName = '';
+			selected = { kind: 'role', id: payload.role.id };
+			await loadAll(true);
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function renameRole(role: RoleInfo) {
+		const name = roleNameDraft.trim();
+		if (!name || name === role.name || busy || !projectId) return;
+		busy = true;
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/roles/${role.id}`, {
+				method: 'PATCH',
+				body: JSON.stringify({ name })
+			});
+			if (!res.ok) {
+				actionError = await responseError(res, 'Could not rename role');
+				return;
+			}
+			await Promise.all([loadAll(true), loadMe(true)]);
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function deleteRole(role: RoleInfo) {
+		if (!projectId || busy) return;
+		const confirmed = await confirmAction({
+			title: 'Delete role',
+			message: `Delete @${role.name}? Members with this role will lose its permissions.`,
+			confirmLabel: 'Delete role',
+			danger: true
+		});
+		if (!confirmed) return;
+		busy = true;
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/roles/${role.id}`, {
+				method: 'DELETE'
+			});
+			if (!res.ok && res.status !== 204) {
+				actionError = await responseError(res, 'Could not delete role');
+				return;
+			}
+			selected = null;
+			await Promise.all([loadAll(true), loadMe(true)]);
+		} catch {
+			actionError = 'API unreachable';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function moveRole(role: RoleInfo, direction: -1 | 1) {
+		if (!projectId || busy) return;
+		const order = customRoles.map((item) => item.id);
+		const index = order.indexOf(role.id);
+		const nextIndex = index + direction;
+		if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
+		[order[index], order[nextIndex]] = [order[nextIndex], order[index]];
+		busy = true;
+		actionError = '';
+		try {
+			const res = await api(`/api/projects/${projectId}/roles/order`, {
+				method: 'PATCH',
+				body: JSON.stringify({ role_ids: order })
+			});
+			if (!res.ok) {
+				actionError = await responseError(res, 'Could not reorder roles');
 				return;
 			}
 			const payload = (await res.json()) as { roles: RoleInfo[] };
 			roles = payload.roles;
+			await loadMe(true);
 		} catch {
-			rolesError = 'API unreachable';
+			actionError = 'API unreachable';
+		} finally {
+			busy = false;
 		}
 	}
 
-	function rulesFor(target: EntityTarget): PermissionRule[] {
-		if (target.kind === 'user') {
-			return members.find((member) => member.user_id === target.id)?.permission_rules ?? [];
-		}
-		if (target.kind === 'guest') {
-			return guestMember?.permission_rules ?? [];
-		}
-		return roles.find((role) => role.role === target.id)?.rules ?? [];
-	}
-
-	async function saveRulesFor(target: EntityTarget, rules: PermissionRule[]) {
+	async function saveRoleRules(role: RoleInfo, rules: PermissionRule[]) {
 		if (!projectId) return 'Project unavailable';
-		let path = '';
-		let method = 'PATCH';
-		if (target.kind === 'user') {
-			path = `/api/projects/${projectId}/members/${target.id}/permissions`;
-		} else if (target.kind === 'guest') {
-			path = `/api/projects/${projectId}/guest`;
-			method = 'POST';
-		} else {
-			path = `/api/projects/${projectId}/roles/${target.id}`;
-		}
 		try {
-			const res = await api(path, {
-				method,
+			const res = await api(`/api/projects/${projectId}/roles/${role.id}`, {
+				method: 'PATCH',
 				body: JSON.stringify({ rules })
 			});
-			if (!res.ok) {
-				return await responseError(res, 'Could not save permission rules');
-			}
-			await Promise.all([loadMembers(projectId, true), loadRoles(projectId, true), loadMe(true)]);
+			if (!res.ok) return await responseError(res, 'Could not save role permissions');
+			await Promise.all([loadAll(true), loadMe(true)]);
 			return null;
 		} catch {
 			return 'API unreachable';
 		}
 	}
 
-	async function addRule() {
-		if (!canManageMembers || ruleBusy) return;
-		const parsed = targetParse;
-		if (!parsed.target) {
-			ruleError = parsed.error ?? 'Enter @Role, an email address, or @Guest.';
-			return;
-		}
-		const target = parsed.target;
-		ruleBusy = true;
-		ruleError = '';
+	async function saveMemberRules(member: Member, rules: PermissionRule[]) {
+		if (!projectId) return 'Project unavailable';
 		try {
-			const failure = await saveRulesFor(target, [
-				...rulesFor(target),
-				{ permission: newPermission, effect: newEffect }
-			]);
-			if (failure) {
-				ruleError = failure;
-				return;
-			}
-			targetInput = '';
-		} finally {
-			ruleBusy = false;
-		}
-	}
-
-	async function removeRule(target: EntityTarget, index: number) {
-		if (!canManageMembers || ruleBusy) return;
-		ruleBusy = true;
-		ruleError = '';
-		try {
-			const failure = await saveRulesFor(
-				target,
-				rulesFor(target).filter((_, current) => current !== index)
-			);
-			if (failure) {
-				ruleError = failure;
-				return;
-			}
-		} finally {
-			ruleBusy = false;
-		}
-	}
-
-	function canManageRow(member: Member) {
-		if (!canManageMembers) return false;
-		if (member.role === 'owner' && !canManageProject) return false;
-		if (member.role === 'owner' && ownerCount <= 1) return false;
-		return true;
-	}
-
-	function handleMemberRoleChange(member: Member, event: Event) {
-		void updateMemberRole(member, (event.currentTarget as HTMLSelectElement).value);
-	}
-
-	async function updateMemberRole(member: Member, role: string) {
-		if (!projectId || role === member.role) return;
-		membersError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/members/${member.user_id}`, {
+			const res = await api(`/api/projects/${projectId}/members/${member.user_id}/permissions`, {
 				method: 'PATCH',
-				body: JSON.stringify({ role })
+				body: JSON.stringify({ rules })
 			});
-			if (!res.ok) {
-				membersError = await responseError(res, 'Could not update member');
-				await loadMembers(projectId, true);
-				await loadMe(true);
-				return;
-			}
-			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
+			if (!res.ok) return await responseError(res, 'Could not save member permissions');
+			await Promise.all([loadAll(true), loadMe(true)]);
+			return null;
 		} catch {
-			membersError = 'API unreachable';
+			return 'API unreachable';
 		}
 	}
 
-	async function removeMember(member: Member) {
-		if (!projectId) return;
-		const confirmed = await confirmAction({
-			title: 'Remove member',
-			message: `Remove ${member.display_name} (${member.email}) from this project?`,
-			confirmLabel: 'Remove',
-			danger: true
-		});
-		if (!confirmed) return;
-		membersError = '';
-		try {
-			const res = await api(`/api/projects/${projectId}/members/${member.user_id}`, {
-				method: 'DELETE'
-			});
-			if (!res.ok && res.status !== 204) {
-				membersError = await responseError(res, 'Could not remove member');
-				return;
-			}
-			await Promise.all([loadMembers(projectId, true), loadMe(true)]);
-		} catch {
-			membersError = 'API unreachable';
-		}
+	async function readonlySave() {
+		return null;
 	}
 </script>
 
@@ -355,10 +286,10 @@
 		<p class="muted">Browse your projects first.</p>
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
-{:else if !canReadPermissions}
+{:else if !canRead}
 	<div class="card empty">
 		<h3>Permission required</h3>
-		<p class="muted">You need the Read permissions permission to view permission rules.</p>
+		<p class="muted">You need the Read permissions permission to view roles and permissions.</p>
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
@@ -366,164 +297,205 @@
 		<div>
 			<h2>Permissions</h2>
 			<p class="muted">
-				Single permission rule list for roles, members and the guest account in
-				{project.project_name}.
+				Choose a role or member, then set each permission to Deny, Allow or None. Higher
+				roles override lower roles.
 			</p>
 		</div>
 	</section>
 
-	{#if membersError}
-		<p class="error">{membersError}</p>
+	{#if loadError}
+		<p class="error">{loadError}</p>
 	{/if}
-	{#if rolesError}
-		<p class="error">{rolesError}</p>
+	{#if actionError}
+		<p class="error">{actionError}</p>
 	{/if}
 
-	<div class="card">
-		<h3>Add permission rule</h3>
-		{#if canManageMembers}
-			<div class="rule-builder">
-				<label class="rule-field rule-field-entity">
-					Entity
-					<input
-						type="text"
-						placeholder="@admin, @operator, @viewer, @Guest or email@example.com"
-						bind:value={targetInput}
-						oninput={() => (ruleError = '')}
-					/>
-				</label>
-				<label class="rule-field">
-					Effect
-					<select bind:value={newEffect}>
-						<option value="allow">Allow</option>
-						<option value="deny">Deny</option>
-					</select>
-				</label>
-				<label class="rule-field rule-field-permission">
-					Permission
-					<select bind:value={newPermission}>
-						{#each PERMISSION_OPTIONS as option (option.value)}
-							<option value={option.value}>{option.label}</option>
-						{/each}
-					</select>
-				</label>
-				<button type="button" onclick={addRule} disabled={!canAddRule}>
-					{ruleBusy ? 'Adding…' : 'Add rule'}
-				</button>
+	<div class="permissions-layout">
+		<aside class="card permissions-sidebar">
+			<div class="permissions-sidebar-head">
+				<h3>Roles</h3>
+				{#if canManage}
+					<form class="role-create-form" onsubmit={(event) => { event.preventDefault(); void createRole(); }}>
+						<input
+							type="text"
+							placeholder="new-role"
+							bind:value={newRoleName}
+							aria-label="New role name"
+						/>
+						<button type="submit" class="secondary small-btn" disabled={busy || !newRoleName.trim()}>
+							Add
+						</button>
+					</form>
+				{/if}
 			</div>
-			{#if targetInput.trim() && targetParse.error}
-				<p class="error small">{targetParse.error}</p>
-			{/if}
-			<p class="hint">
-				Type a role as @admin, @operator or @viewer, a member email address, or @Guest.
-			</p>
-		{:else}
-			<p class="muted small">You need permission to manage members to edit rules.</p>
-		{/if}
-		{#if ruleError}
-			<p class="error small">{ruleError}</p>
-		{/if}
-	</div>
 
-	<div class="card">
-		<h3>Permission rules</h3>
-		<p class="muted small">
-			Single list of allow and deny rules for @Role, member emails, and @Guest. Later rules
-			override earlier ones.
-		</p>
-		{#if flatRules.length === 0}
-			<p class="muted small">No permission rules. The role defaults apply.</p>
-		{:else}
-			<div class="rule-list">
-				{#each flatRules as rule (rule.key)}
-					<div class="rule-row flat-rule-row">
-						<span class="rule-entity">
-							{#if rule.entityKind === 'user'}
-								<Avatar name={rule.entityName} url={rule.avatarUrl} size={24} />
-							{/if}
-							<span class="rule-entity-text">
-								<strong>{rule.entityName}</strong>
-								<span class="muted small">{rule.entityDetail}</span>
-							</span>
-						</span>
-						<span class={`badge rule-effect ${rule.effect}`}>{rule.effect}</span>
-						<span class="rule-label">{permissionLabel(rule.permission)}</span>
-						{#if canManageMembers}
+			{#if loading && roles.length === 0}
+				<p class="muted small">Loading…</p>
+			{:else}
+				<div class="entity-list">
+					{#each roles as role (role.id)}
+						<div class="entity-list-item role-entity-item">
 							<button
 								type="button"
-								class="secondary small-btn rule-remove"
-								onclick={() => removeRule(rule.target, rule.index)}
-								disabled={ruleBusy}
+								class={`entity-list-button${selected?.kind === 'role' && selected.id === role.id ? ' active' : ''}`}
+								onclick={() => (selected = { kind: 'role', id: role.id })}
 							>
-								Remove
-							</button>
-						{/if}
-					</div>
-				{/each}
-			</div>
-		{/if}
-	</div>
-
-	<div class="card">
-		<h3>Members</h3>
-		{#if membersLoading && regularMembers.length === 0}
-			<p class="muted">Loading…</p>
-		{:else if regularMembers.length === 0}
-			<p class="muted small">No members found.</p>
-		{:else}
-			<div class="permission-members">
-				{#each regularMembers as member (member.user_id)}
-					<div class="permission-member">
-						<div class="list-row">
-							<div class="member-main">
-								<Avatar
-									name={member.display_name || member.email}
-									url={member.avatar_url}
-									size={30}
-								/>
-								<div class="member-text">
-									<strong>{member.display_name}</strong>
-									<span class="muted small">{member.email}</span>
-								</div>
-							</div>
-							<div class="member-actions">
-								{#if canManageRow(member)}
-									<select
-										value={member.role}
-										aria-label={`Role for ${member.email}`}
-										onchange={(event) => handleMemberRoleChange(member, event)}
-									>
-										{#each roleOptions as role}
-											<option value={role}>{roleLabel(role)}</option>
-										{/each}
-									</select>
-									<button class="danger small-btn" onclick={() => removeMember(member)}>
-										Remove
-									</button>
-								{:else}
-									<span class="badge">{roleLabel(member.role)}</span>
+								<span class="role-at">@</span>
+								<span class="entity-list-name">{role.name}</span>
+								{#if role.owner}
+									<span class="badge">fixed</span>
+								{:else if role.member}
+									<span class="badge">default</span>
 								{/if}
-							</div>
+							</button>
+							{#if canManage && !role.owner && !role.member}
+								<div class="role-order-actions">
+									<button
+										type="button"
+										class="secondary tiny-btn"
+										title="Move role up"
+										disabled={busy || customRoles[0]?.id === role.id}
+										onclick={() => moveRole(role, -1)}
+									>
+										↑
+									</button>
+									<button
+										type="button"
+										class="secondary tiny-btn"
+										title="Move role down"
+										disabled={busy || customRoles[customRoles.length - 1]?.id === role.id}
+										onclick={() => moveRole(role, 1)}
+									>
+										↓
+									</button>
+								</div>
+							{/if}
 						</div>
-					</div>
-				{/each}
-			</div>
-		{/if}
-		{#if guestMember}
-			<div class="permission-member guest-member-row">
-				<div class="list-row">
-					<div class="member-main">
-						<Avatar name="Guest account" size={30} />
-						<div class="member-text">
-							<strong>Guest account</strong>
-							<span class="muted small">
-								Effective: {guestMember.permissions.map(permissionLabel).join(', ') || 'none'}
-							</span>
-						</div>
-					</div>
-					<span class="badge">Guest</span>
+					{/each}
 				</div>
-			</div>
-		{/if}
+
+				<div class="permissions-sidebar-head members-head">
+					<h3>Members</h3>
+				</div>
+				<div class="entity-list">
+					{#each sortedMembers as member (member.user_id)}
+						<button
+							type="button"
+							class={`entity-list-button entity-member-button${selected?.kind === 'user' && selected.id === member.user_id ? ' active' : ''}`}
+							onclick={() => (selected = { kind: 'user', id: member.user_id })}
+						>
+							<Avatar
+								name={member.display_name || member.email}
+								url={member.avatar_url}
+								size={22}
+							/>
+							<span class="entity-list-member-text">
+								<span class="entity-list-name">{member.display_name || member.email}</span>
+								<span class="muted tiny-text">
+									{member.is_guest ? 'Guest' : member.email}
+								</span>
+							</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</aside>
+
+		<section class="card permissions-main">
+			{#if selectedRole}
+				<div class="permissions-main-head">
+					<div>
+						<h3>@{selectedRole.name}</h3>
+						<p class="muted small">
+							{#if selectedRole.owner}
+								Project owners always have every permission. This role cannot be modified.
+							{:else if selectedRole.member}
+								Default role for every member. These permissions apply before assigned roles.
+							{:else}
+								Custom role. Position {selectedRole.position} in the precedence order.
+							{/if}
+						</p>
+					</div>
+					{#if canManage && !selectedRole.owner && !selectedRole.member}
+						<div class="role-edit-actions">
+							<input
+								type="text"
+								aria-label="Role name"
+								bind:value={roleNameDraft}
+								onkeydown={(event) => {
+									if (event.key === 'Enter') {
+										event.preventDefault();
+										void renameRole(selectedRole);
+									}
+								}}
+							/>
+							<button
+								type="button"
+								class="secondary small-btn"
+								disabled={busy || !roleNameDraft.trim() || roleNameDraft.trim() === selectedRole.name}
+								onclick={() => renameRole(selectedRole)}
+							>
+								Rename
+							</button>
+							<button
+								type="button"
+								class="danger small-btn"
+								disabled={busy}
+								onclick={() => deleteRole(selectedRole)}
+							>
+								Delete
+							</button>
+						</div>
+					{/if}
+				</div>
+
+				<PermissionRules
+					rules={selectedRole.owner ? allAllowRules : selectedRole.rules}
+					canEdit={canManage && !selectedRole.owner}
+					onsave={(rules) => saveRoleRules(selectedRole, rules)}
+				/>
+			{:else if selectedMember}
+				{@const isOwnerMember = selectedMember.role === 'owner'}
+				<div class="permissions-main-head">
+					<div class="member-heading">
+						<Avatar
+							name={selectedMember.display_name || selectedMember.email}
+							url={selectedMember.avatar_url}
+							size={32}
+						/>
+						<div>
+							<h3>{selectedMember.display_name || selectedMember.email}</h3>
+							<p class="muted small">
+								{selectedMember.is_guest ? 'Guest account' : selectedMember.email}
+								{#if !isOwnerMember}
+									· Role: @{selectedMember.role}
+								{/if}
+							</p>
+						</div>
+					</div>
+					{#if isOwnerMember}
+						<p class="muted small">Project owners always have every permission.</p>
+					{:else if !canManage}
+						<p class="muted small">
+							You need the Manage permissions permission to edit member overrides.
+						</p>
+					{:else}
+						<p class="muted small">
+							Member overrides are applied after all role permissions.
+						</p>
+					{/if}
+				</div>
+
+				<PermissionRules
+					rules={isOwnerMember ? allAllowRules : selectedMember.permission_rules}
+					canEdit={canManage && !isOwnerMember}
+					onsave={(rules) => saveMemberRules(selectedMember, rules)}
+				/>
+			{:else}
+				<div class="empty compact-empty">
+					<p class="muted">Select a role or member to view and edit permissions.</p>
+				</div>
+			{/if}
+		</section>
 	</div>
-	{/if}
+{/if}

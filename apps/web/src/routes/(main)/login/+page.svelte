@@ -21,6 +21,7 @@
 	let resendBusy = $state(false);
 	let guestEnabled = $state(false);
 	let guestBusy = $state(false);
+	let guestName = $state('');
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
@@ -43,12 +44,21 @@
 		}
 	});
 
-	async function continueAsGuest() {
+	async function continueAsGuest(event: SubmitEvent) {
+		event.preventDefault();
 		if (guestBusy) return;
+		const displayName = guestName.trim();
+		if (!displayName) {
+			error = 'Enter a display name to continue as guest';
+			return;
+		}
 		guestBusy = true;
 		error = '';
 		try {
-			const res = await api('/api/auth/guest', { method: 'POST' });
+			const res = await api('/api/auth/guest', {
+				method: 'POST',
+				body: JSON.stringify({ display_name: displayName })
+			});
 			if (!res.ok) {
 				error = await responseError(res, 'Guest access is unavailable');
 				return;
@@ -323,9 +333,24 @@
 		</form>
 		{#if guestEnabled}
 			<div class="auth-divider"><span>or</span></div>
-			<button class="secondary" type="button" onclick={continueAsGuest} disabled={guestBusy || busy}>
-				{guestBusy ? 'Entering…' : 'Continue as guest'}
-			</button>
+			<form onsubmit={continueAsGuest}>
+				<p class="muted small">
+					Continue as a temporary guest. Enter a display name so others can recognize you.
+				</p>
+				<label>
+					Display name
+					<input
+						type="text"
+						required
+						maxlength="64"
+						bind:value={guestName}
+						autocomplete="nickname"
+					/>
+				</label>
+				<button type="submit" class="secondary" disabled={guestBusy || busy}>
+					{guestBusy ? 'Entering…' : 'Continue as guest'}
+				</button>
+			</form>
 		{/if}
 	{/if}
 </AuthShell>

@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import Logo from '#lib/Logo.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
-	import { api, formatDateTime, responseError } from '#lib/state.svelte.js';
+	import { PERMISSION_OPTIONS, api, formatDateTime, responseError } from '#lib/state.svelte.js';
 
 	type MailSettings = {
 		enabled: boolean;
@@ -20,6 +20,7 @@
 		allow_registration: boolean;
 		require_email_verification: boolean;
 		guest_access_enabled: boolean;
+		guest_permissions: string[];
 		app_url: string;
 		mail: MailSettings;
 	};
@@ -55,6 +56,7 @@
 	let allowRegistration = $state(true);
 	let requireVerification = $state(false);
 	let guestAccessEnabled = $state(false);
+	let guestPermissions = $state<string[]>([]);
 	let appUrl = $state('');
 	let mailEnabled = $state(false);
 	let mailHost = $state('');
@@ -166,6 +168,7 @@
 		allowRegistration = next.allow_registration;
 		requireVerification = next.require_email_verification;
 		guestAccessEnabled = Boolean(next.guest_access_enabled);
+		guestPermissions = next.guest_permissions ?? [];
 		appUrl = next.app_url;
 		mailEnabled = next.mail.enabled;
 		mailHost = next.mail.host;
@@ -190,6 +193,7 @@
 					allow_registration: allowRegistration,
 					require_email_verification: requireVerification,
 					guest_access_enabled: guestAccessEnabled,
+					guest_permissions: guestPermissions,
 					app_url: appUrl,
 					mail: {
 						enabled: mailEnabled,
@@ -365,8 +369,31 @@
 					</label>
 					<label class="checkbox-row">
 						<input type="checkbox" bind:checked={guestAccessEnabled} />
-						<span>Allow guest accounts (read-only access configured per project)</span>
+						<span>Allow guest accounts (temporary accounts with a display name)</span>
 					</label>
+					<fieldset class="guest-permissions-fieldset">
+						<legend>Guest permissions</legend>
+						<p class="muted small">
+							Maximum permissions a guest can hold. Project roles and invitations can grant
+							less, never more.
+						</p>
+						<div class="role-checkbox-grid">
+							{#each PERMISSION_OPTIONS as option (option.value)}
+								<label class="checkbox-row role-checkbox">
+									<input
+										type="checkbox"
+										checked={guestPermissions.includes(option.value)}
+										onchange={() => {
+											guestPermissions = guestPermissions.includes(option.value)
+												? guestPermissions.filter((item) => item !== option.value)
+												: [...guestPermissions, option.value];
+										}}
+									/>
+									<span>{option.label}</span>
+								</label>
+							{/each}
+						</div>
+					</fieldset>
 					<label>
 						Public app URL
 						<input

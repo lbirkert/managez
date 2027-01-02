@@ -1,26 +1,19 @@
-use std::collections::HashMap;
 mod dismiss;
-mod guest;
 mod invitations;
 mod members;
 mod roles;
 pub use dismiss::*;
-pub use guest::*;
 pub use invitations::*;
 pub use members::*;
 pub use roles::*;
 
-use crate::security::auth::{
-    generate_opaque_token, hash_opaque_token, is_valid_email, normalize_email,
-};
+use crate::security::auth::{is_valid_email, normalize_email};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use chrono::{Duration, Utc};
-use managez_core::{
-    Permission, PermissionRule, Role, effective_permissions, next_id, short_suffix,
-};
-use managez_db::{membership, project, project_dismissal, project_invitation, user};
+use chrono::Utc;
+use managez_core::{Permission, PermissionRule, next_id, short_suffix};
+use managez_db::{membership, project, project_dismissal, project_invitation, project_role, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
@@ -29,37 +22,15 @@ use serde_json::{Value, json};
 
 use crate::auth::AuthSession;
 use crate::authz::{
-    audit, membership_permissions, membership_role as role_from_membership, membership_rules,
-    project_role_rules, require_permission,
+    MEMBER_ROLE_NAME, OWNER_ROLE_NAME, audit, default_member_rules, is_owner_assignment,
+    load_membership_roles, membership_permissions, membership_rules, require_permission,
+    rules_to_value, top_role,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::routes::util::{
     slugify, validate_project_name, versioned_avatar_url, versioned_project_icon_url,
 };
 use crate::state::AppState;
-
-fn parse_role(role: &str) -> ApiResult<Role> {
-    role.trim().parse::<Role>().map_err(|_| {
-        ApiError::Validation("role must be one of owner, admin, operator, viewer".to_owned())
-    })
-}
-
-async fn is_guest_user(state: &AppState, user_id: i64) -> ApiResult<bool> {
-    Ok(user::Entity::find_by_id(user_id)
-        .one(&state.db)
-        .await?
-        .map(|user| user.is_guest)
-        .unwrap_or(false))
-}
-
-fn membership_role(membership: &membership::Model) -> ApiResult<Role> {
-    role_from_membership(membership)
-}
-
-fn permission_strings(rules: &[PermissionRule]) -> ApiResult<()> {
-    let _ = effective_permissions(Role::Viewer, rules);
-    Ok(())
-}
 
 async fn permission_names(
     db: &sea_orm::DatabaseConnection,
@@ -70,6 +41,19 @@ async fn permission_names(
         .into_iter()
         .map(|permission| permission.as_str().to_owned())
         .collect())
+}
+
+async fn membership_role_name(
+    db: &sea_orm::DatabaseConnection,
+    membership: &membership::Model,
+) -> ApiResult<(String, bool)> {
+    let (fresh, roles) = load_membership_roles(db, membership).await?;
+    let role_ids = crate::authz::membership_role_ids(&fresh)?;
+    let owner = is_owner_assignment(&roles, &role_ids);
+    let name = top_role(&roles, &role_ids)
+        .map(|role| role.name.clone())
+        .unwrap_or_else(|| MEMBER_ROLE_NAME.to_owned());
+    Ok((name, owner))
 }
 
 #[derive(Debug, Serialize)]
@@ -114,14 +98,15 @@ pub async fn list_projects(
                     }
                     _ => None,
                 });
+            let (role, owner) = membership_role_name(&state.db, &membership).await?;
             projects.push(ProjectSummary {
                 id: project.id,
                 name: project.name,
                 slug: project.slug,
                 icon_url: versioned_project_icon_url(&state.db, project.id).await?,
                 permissions: permission_names(&state.db, &membership).await?,
-                shared: membership.role != "owner",
-                role: membership.role,
+                shared: !owner,
+                role,
                 dismissed,
             });
         }
@@ -177,11 +162,37 @@ pub async fn create_project(
     .insert(&txn)
     .await?;
 
+    let owner_role_id = next_id();
+    let member_role_id = next_id();
+    project_role::ActiveModel {
+        id: Set(owner_role_id),
+        project_id: Set(project_id),
+        name: Set(OWNER_ROLE_NAME.to_owned()),
+        position: Set(0),
+        permissions: Set(Some(rules_to_value(&[]))),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&txn)
+    .await?;
+    project_role::ActiveModel {
+        id: Set(member_role_id),
+        project_id: Set(project_id),
+        name: Set(MEMBER_ROLE_NAME.to_owned()),
+        position: Set(1),
+        permissions: Set(Some(rules_to_value(&default_member_rules()))),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(&txn)
+    .await?;
+
     membership::ActiveModel {
         id: Set(next_id()),
         project_id: Set(project_id),
         user_id: Set(auth_session.user.id),
-        role: Set(Role::Owner.as_str().to_owned()),
+        role: Set(OWNER_ROLE_NAME.to_owned()),
+        roles: Set(Some(serde_json::json!([owner_role_id.to_string()]))),
         permission_rules: Set(None),
         created_at: Set(now),
     }
@@ -208,7 +219,7 @@ pub async fn create_project(
                 "name": name,
                 "slug": slug,
                 "icon_url": versioned_project_icon_url(&state.db, project_id).await?,
-                "role": Role::Owner.as_str(),
+                "role": OWNER_ROLE_NAME,
                 "permissions": Permission::ALL.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
                 "shared": false,
                 "dismissed": null,

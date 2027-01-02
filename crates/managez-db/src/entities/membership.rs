@@ -10,6 +10,7 @@ pub struct Model {
     pub user_id: i64,
     pub role: String,
     pub permission_rules: Option<Json>,
+    pub roles: Option<Json>,
     pub created_at: DateTimeWithTimeZone,
 }
 

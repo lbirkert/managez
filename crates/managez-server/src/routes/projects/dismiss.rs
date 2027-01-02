@@ -29,7 +29,9 @@ pub async fn dismiss_project(
             "mode must be once or always".to_owned(),
         ));
     }
-    if member.role == Role::Owner.as_str() {
+    let (fresh, roles) = crate::authz::load_membership_roles(&state.db, &member).await?;
+    let role_ids = crate::authz::membership_role_ids(&fresh)?;
+    if crate::authz::is_owner_assignment(&roles, &role_ids) {
         return Err(ApiError::Validation(
             "owned projects cannot be dismissed".to_owned(),
         ));
@@ -97,7 +99,9 @@ pub async fn remove_member(
         Permission::MembersManage,
     )
     .await?;
-    let actor_role = membership_role(&actor_membership)?;
+    let (_, roles) = crate::authz::load_membership_roles(&state.db, &actor_membership).await?;
+    let actor_ids = crate::authz::membership_role_ids(&actor_membership)?;
+    let actor_is_owner = crate::authz::is_owner_assignment(&roles, &actor_ids);
 
     let target = membership::Entity::find()
         .filter(membership::Column::ProjectId.eq(project_id))
@@ -105,12 +109,12 @@ pub async fn remove_member(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let target_role = membership_role(&target)?;
-
-    if !actor_role.can_manage_member(target_role) {
+    let target_ids = crate::authz::membership_role_ids(&target)?;
+    let target_is_owner = crate::authz::is_owner_assignment(&roles, &target_ids);
+    if target_is_owner && !actor_is_owner {
         return Err(ApiError::Forbidden);
     }
-    if target_role == Role::Owner && owner_count(&state.db, project_id).await? <= 1 {
+    if target_is_owner && super::members::owner_count(&state.db, project_id).await? <= 1 {
         return Err(ApiError::Validation(
             "a project must keep at least one owner".to_owned(),
         ));
@@ -126,7 +130,7 @@ pub async fn remove_member(
         Some(auth_session.user.id),
         "member.remove",
         Some(user_id.to_string()),
-        json!({ "role": target_role.as_str() }),
+        json!({ "role_ids": target_ids }),
     )
     .await;
 

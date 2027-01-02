@@ -1,4 +1,5 @@
 use chrono::Utc;
+use managez_core::Permission;
 use managez_db::entities::server_config;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{ActiveValue::Set, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
@@ -42,6 +43,8 @@ pub struct ServerSettings {
     pub allow_registration: bool,
     pub require_email_verification: bool,
     pub guest_access_enabled: bool,
+    #[serde(default = "default_guest_permissions")]
+    pub guest_permissions: Vec<Permission>,
     pub app_url: String,
     pub mail: MailSettings,
 }
@@ -52,6 +55,7 @@ impl Default for ServerSettings {
             allow_registration: true,
             require_email_verification: false,
             guest_access_enabled: false,
+            guest_permissions: default_guest_permissions(),
             app_url: String::new(),
             mail: MailSettings::default(),
         }
@@ -64,6 +68,7 @@ pub struct PublicSettings {
     pub allow_registration: bool,
     pub require_email_verification: bool,
     pub guest_access_enabled: bool,
+    pub guest_permissions: Vec<Permission>,
     pub app_url: String,
     pub mail: PublicMailSettings,
 }
@@ -86,6 +91,8 @@ pub struct SettingsUpdate {
     pub require_email_verification: bool,
     #[serde(default)]
     pub guest_access_enabled: bool,
+    #[serde(default = "default_guest_permissions")]
+    pub guest_permissions: Vec<Permission>,
     #[serde(default)]
     pub app_url: String,
     pub mail: MailSettingsUpdate,
@@ -114,12 +121,29 @@ fn default_security() -> String {
     "starttls".to_owned()
 }
 
+pub fn default_guest_permissions() -> Vec<Permission> {
+    use Permission::*;
+    [
+        MembersRead,
+        ProvidersRead,
+        AgentsRead,
+        AgentsDetailsRead,
+        AgentsMetricsRead,
+        ResourcesRead,
+        ResourcesLogsRead,
+        FilesRead,
+    ]
+    .into_iter()
+    .collect()
+}
+
 impl ServerSettings {
     pub fn public(&self) -> PublicSettings {
         PublicSettings {
             allow_registration: self.allow_registration,
             require_email_verification: self.require_email_verification,
             guest_access_enabled: self.guest_access_enabled,
+            guest_permissions: self.guest_permissions.clone(),
             app_url: self.app_url.clone(),
             mail: PublicMailSettings {
                 enabled: self.mail.enabled,
@@ -167,6 +191,7 @@ impl ServerSettings {
         self.allow_registration = update.allow_registration;
         self.require_email_verification = update.require_email_verification;
         self.guest_access_enabled = update.guest_access_enabled;
+        self.guest_permissions = update.guest_permissions;
         self.app_url = update.app_url.trim().trim_end_matches('/').to_owned();
         self.mail = MailSettings {
             enabled: update.mail.enabled,

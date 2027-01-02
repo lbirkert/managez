@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
 use managez_core::next_id;
-use managez_db::{membership, project, project_invitation, user};
+use managez_db::{membership, project, project_invitation, project_role, user};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set, TransactionTrait,
 };
@@ -15,7 +15,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::auth::AuthSession;
-use crate::authz::audit;
+use crate::authz::{
+    MEMBER_ROLE_NAME, audit, ensure_project_roles, member_role, role_ids_from_value, top_role,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth::with_session_cookie;
 use crate::routes::auth_email::send_verification_mail;
@@ -23,6 +25,13 @@ use crate::routes::util::{client_meta, validate_display_name, versioned_project_
 use crate::session::{build_session_cookie, create_session};
 use crate::settings::load_settings;
 use crate::state::AppState;
+
+fn invitation_exhausted(invitation: &project_invitation::Model) -> bool {
+    invitation
+        .max_usages
+        .map(|max| invitation.uses >= max)
+        .unwrap_or(false)
+}
 
 async fn load_valid_invitation(
     db: &impl ConnectionTrait,
@@ -34,10 +43,54 @@ async fn load_valid_invitation(
         .await?
         .ok_or(ApiError::NotFound)?;
 
-    if invitation.accepted_at.is_some() || invitation.expires_at <= Utc::now().fixed_offset() {
+    if invitation.accepted_at.is_some()
+        || invitation.expires_at <= Utc::now().fixed_offset()
+        || invitation_exhausted(&invitation)
+    {
         return Err(ApiError::NotFound);
     }
     Ok(invitation)
+}
+
+async fn resolve_invitation_roles(
+    state: &AppState,
+    invitation: &project_invitation::Model,
+) -> ApiResult<(Vec<String>, String, Vec<project_role::Model>)> {
+    let roles = ensure_project_roles(&state.db, invitation.project_id).await?;
+    let member = member_role(&roles)?.clone();
+    let mut ids = role_ids_from_value(&invitation.roles)?;
+    ids.retain(|id| {
+        roles
+            .iter()
+            .any(|role| role.id.to_string() == *id && role.id != member.id)
+    });
+    let top_name = top_role(&roles, &ids)
+        .map(|role| role.name.clone())
+        .unwrap_or_else(|| MEMBER_ROLE_NAME.to_owned());
+    Ok((ids, top_name, roles))
+}
+
+async fn record_invitation_use(
+    txn: &impl ConnectionTrait,
+    invitation: project_invitation::Model,
+    user_id: i64,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> ApiResult<i64> {
+    let invitation_id = invitation.id;
+    let next_uses = invitation.uses + 1;
+    let exhausted = invitation
+        .max_usages
+        .map(|max| next_uses >= max)
+        .unwrap_or(false);
+    let kind_is_link = invitation.kind == "link";
+    let mut active: project_invitation::ActiveModel = invitation.into();
+    active.uses = Set(next_uses);
+    if !kind_is_link || exhausted {
+        active.accepted_at = Set(if kind_is_link { None } else { Some(now) });
+        active.accepted_by = Set(if kind_is_link { None } else { Some(user_id) });
+    }
+    active.update(txn).await?;
+    Ok(invitation_id)
 }
 
 pub async fn preview_invitation(
@@ -49,6 +102,20 @@ pub async fn preview_invitation(
         .one(&state.db)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let (role_ids, top_name, roles) = resolve_invitation_roles(&state, &invitation).await?;
+    let role_details: Vec<Value> = roles
+        .iter()
+        .filter(|role| role_ids.contains(&role.id.to_string()))
+        .map(|role| json!({ "id": role.id.to_string(), "name": role.name }))
+        .collect();
+    let is_link = invitation.kind == "link";
+    let roles_with_member = if role_details.is_empty() {
+        json!([{ "id": null, "name": MEMBER_ROLE_NAME }])
+    } else {
+        let mut list = vec![json!({ "id": null, "name": MEMBER_ROLE_NAME })];
+        list.extend(role_details);
+        json!(list)
+    };
 
     Ok(Json(json!({
         "invitation": {
@@ -56,8 +123,11 @@ pub async fn preview_invitation(
             "project_name": project.name,
             "project_slug": project.slug,
             "icon_url": versioned_project_icon_url(&state.db, project.id).await?,
-            "email": invitation.email,
-            "role": invitation.role,
+            "kind": if is_link { "link" } else { "email" },
+            "email": if is_link { Value::Null } else { json!(invitation.email) },
+            "role": top_name,
+            "roles": roles_with_member,
+            "guest_joins_allowed": invitation.guest_joins_allowed,
             "expires_at": invitation.expires_at,
         }
     })))
@@ -71,9 +141,15 @@ pub async fn accept_invitation(
     let now = Utc::now().fixed_offset();
     let txn = state.db.begin().await?;
     let invitation = load_valid_invitation(&txn, &token).await?;
+    let is_link = invitation.kind == "link";
 
-    if normalize_email(&auth_session.user.email) != invitation.email {
+    if !is_link && normalize_email(&auth_session.user.email) != invitation.email {
         return Err(ApiError::Forbidden);
+    }
+    if is_link && auth_session.user.is_guest && !invitation.guest_joins_allowed {
+        return Err(ApiError::ForbiddenDetail(
+            "this invitation does not allow guests to join".to_owned(),
+        ));
     }
 
     let existing = membership::Entity::find()
@@ -91,24 +167,21 @@ pub async fn accept_invitation(
         .one(&txn)
         .await?
         .ok_or(ApiError::NotFound)?;
+    let (role_ids, top_name, _) = resolve_invitation_roles(&state, &invitation).await?;
 
     membership::ActiveModel {
         id: Set(next_id()),
         project_id: Set(invitation.project_id),
         user_id: Set(auth_session.user.id),
-        role: Set(invitation.role.clone()),
+        role: Set(top_name.clone()),
+        roles: Set(Some(serde_json::json!(role_ids))),
         permission_rules: Set(None),
         created_at: Set(now),
     }
     .insert(&txn)
     .await?;
 
-    let invitation_id = invitation.id;
-    let role_str = invitation.role.clone();
-    let mut active: project_invitation::ActiveModel = invitation.into();
-    active.accepted_at = Set(Some(now));
-    active.accepted_by = Set(Some(auth_session.user.id));
-    active.update(&txn).await?;
+    let invitation_id = record_invitation_use(&txn, invitation, auth_session.user.id, now).await?;
 
     audit(
         &txn,
@@ -116,7 +189,7 @@ pub async fn accept_invitation(
         Some(auth_session.user.id),
         "invitation.accept",
         Some(invitation_id.to_string()),
-        json!({ "role": role_str }),
+        json!({ "role": top_name, "role_ids": role_ids }),
     )
     .await;
 
@@ -127,13 +200,15 @@ pub async fn accept_invitation(
             "id": project.id.to_string(),
             "name": project.name,
             "slug": project.slug,
-            "role": role_str,
+            "role": top_name,
         }
     })))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RegisterWithInvitationRequest {
+    #[serde(default)]
+    pub email: Option<String>,
     pub display_name: String,
     pub password: String,
 }
@@ -152,11 +227,21 @@ pub async fn register_with_invitation(
     Json(payload): Json<RegisterWithInvitationRequest>,
 ) -> ApiResult<Response> {
     let invitation = load_valid_invitation(&state.db, &token).await?;
-    let email = normalize_email(&invitation.email);
+    let is_link = invitation.kind == "link";
+    let email = if is_link {
+        let raw = payload.email.as_deref().unwrap_or("");
+        let email = normalize_email(raw);
+        if !is_valid_email(&email) {
+            return Err(ApiError::Validation("invalid email address".to_owned()));
+        }
+        email
+    } else {
+        normalize_email(&invitation.email)
+    };
     if !is_valid_email(&email) {
         return Err(ApiError::Validation("invalid invitation email".to_owned()));
     }
-    if email == super::auth::GUEST_EMAIL {
+    if email.ends_with(super::auth::GUEST_EMAIL_DOMAIN) {
         return Err(ApiError::Validation(
             "this email address is reserved for guest access".to_owned(),
         ));
@@ -179,12 +264,12 @@ pub async fn register_with_invitation(
     let needs_verification = settings.require_email_verification && settings.mail.enabled;
     let now = Utc::now().fixed_offset();
     let user_id = next_id();
-    let role_str = invitation.role.clone();
+    let (role_ids, top_name, _) = resolve_invitation_roles(&state, &invitation).await?;
 
     let txn = state.db.begin().await?;
     // Re-read inside the transaction to avoid two concurrent accepts.
     let invitation = load_valid_invitation(&txn, &token).await?;
-    if invitation.email != email || invitation.role != role_str {
+    if !is_link && (invitation.email != email || invitation.role != top_name) {
         return Err(ApiError::Conflict(
             "invitation changed while registering; try again".to_owned(),
         ));
@@ -217,18 +302,15 @@ pub async fn register_with_invitation(
         id: Set(next_id()),
         project_id: Set(project.id),
         user_id: Set(user_id),
-        role: Set(role_str.clone()),
+        role: Set(top_name.clone()),
+        roles: Set(Some(serde_json::json!(role_ids))),
         permission_rules: Set(None),
         created_at: Set(now),
     }
     .insert(&txn)
     .await?;
 
-    let invitation_id = invitation.id;
-    let mut active: project_invitation::ActiveModel = invitation.into();
-    active.accepted_at = Set(Some(now));
-    active.accepted_by = Set(Some(user_id));
-    active.update(&txn).await?;
+    let invitation_id = record_invitation_use(&txn, invitation, user_id, now).await?;
 
     let session_token = if needs_verification {
         None
@@ -252,7 +334,7 @@ pub async fn register_with_invitation(
         Some(user_id),
         "invitation.accept",
         Some(invitation_id.to_string()),
-        json!({ "role": role_str }),
+        json!({ "role": top_name, "role_ids": role_ids }),
     )
     .await;
 
@@ -270,7 +352,7 @@ pub async fn register_with_invitation(
             "id": project.id.to_string(),
             "name": project.name,
             "slug": project.slug,
-            "role": role_str,
+            "role": top_name,
         }
     });
 

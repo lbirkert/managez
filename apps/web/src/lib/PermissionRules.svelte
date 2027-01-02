@@ -1,7 +1,6 @@
 <script lang="ts">
 	import {
 		PERMISSION_OPTIONS,
-		permissionLabel,
 		type PermissionRule
 	} from '#lib/state.svelte.js';
 
@@ -12,44 +11,38 @@
 		saveLabel?: string;
 	};
 
-	let { rules, canEdit, onsave, saveLabel = 'Save rules' }: Props = $props();
+	let { rules, canEdit, onsave, saveLabel = 'Save permissions' }: Props = $props();
 
-	let draft = $state<PermissionRule[]>([]);
-	let newPermission = $state(PERMISSION_OPTIONS[0].value);
-	let newEffect = $state<'allow' | 'deny'>('allow');
+	type TriState = 'none' | 'allow' | 'deny';
+
+	let draft = $state<Record<string, TriState>>({});
 	let busy = $state(false);
 	let error = $state('');
 	let saved = $state('');
 
+	function buildDraft(source: PermissionRule[]): Record<string, TriState> {
+		const next: Record<string, TriState> = {};
+		for (const option of PERMISSION_OPTIONS) next[option.value] = 'none';
+		for (const rule of source) {
+			if (rule.permission in next) next[rule.permission] = rule.effect;
+		}
+		return next;
+	}
+
 	$effect(() => {
-		draft = rules.map((rule) => ({ ...rule }));
+		draft = buildDraft(rules);
 		saved = '';
 	});
 
-	function addRule() {
+	function setEffect(permission: string, effect: TriState) {
+		draft = { ...draft, [permission]: effect };
 		saved = '';
 		error = '';
-		draft = [...draft, { permission: newPermission, effect: newEffect }];
 	}
 
-	function removeRule(index: number) {
-		saved = '';
-		error = '';
-		draft = draft.filter((_, current) => current !== index);
-	}
-
-	function changeRulePermission(index: number, permission: string) {
-		saved = '';
-		draft = draft.map((rule, current) =>
-			current === index ? { ...rule, permission } : rule
-		);
-	}
-
-	function changeRuleEffect(index: number, effect: 'allow' | 'deny') {
-		saved = '';
-		draft = draft.map((rule, current) =>
-			current === index ? { ...rule, effect } : rule
-		);
+	function dirty() {
+		const source = buildDraft(rules);
+		return PERMISSION_OPTIONS.some((option) => source[option.value] !== draft[option.value]);
 	}
 
 	async function save() {
@@ -58,12 +51,19 @@
 		error = '';
 		saved = '';
 		try {
-			const failure = await onsave(draft.map((rule) => ({ ...rule })));
+			const next: PermissionRule[] = [];
+			for (const option of PERMISSION_OPTIONS) {
+				const effect = draft[option.value] ?? 'none';
+				if (effect !== 'none') {
+					next.push({ permission: option.value, effect });
+				}
+			}
+			const failure = await onsave(next);
 			if (failure) {
 				error = failure;
 				return;
 			}
-			saved = 'Rules saved.';
+			saved = 'Permissions saved.';
 		} finally {
 			busy = false;
 		}
@@ -71,58 +71,58 @@
 </script>
 
 <div class="permission-rules">
-	{#if draft.length === 0}
-		<p class="muted small">No permission rules. The role defaults apply.</p>
-	{:else}
-		<div class="rule-list">
-			{#each draft as rule, index (index)}
-				<div class="rule-row">
-					{#if canEdit}
-						<select
-							value={rule.permission}
-							aria-label="Rule permission"
-							onchange={(event) => changeRulePermission(index, event.currentTarget.value)}
-						>
-							{#each PERMISSION_OPTIONS as option (option.value)}
-								<option value={option.value}>{option.label}</option>
-							{/each}
-						</select>
-						<select
-							value={rule.effect}
-							aria-label="Rule effect"
-							onchange={(event) =>
-								changeRuleEffect(index, event.currentTarget.value as 'allow' | 'deny')}
-						>
-							<option value="allow">Allow</option>
-							<option value="deny">Deny</option>
-						</select>
-						<button type="button" class="secondary small-btn" onclick={() => removeRule(index)}>
-							Remove
-						</button>
-					{:else}
-						<span class="rule-label">{permissionLabel(rule.permission)}</span>
-						<span class={`badge rule-effect ${rule.effect}`}>{rule.effect}</span>
-					{/if}
+	<div class="permission-grid" class:readonly={!canEdit}>
+		{#each PERMISSION_OPTIONS as option (option.value)}
+			{@const effect = draft[option.value] ?? 'none'}
+			<div class="permission-grid-row">
+				<div class="permission-grid-label">
+					<strong>{option.label}</strong>
+					<span class="muted small">{option.description}</span>
 				</div>
-			{/each}
-		</div>
-	{/if}
+				{#if canEdit}
+					<div class="tri-state" role="group" aria-label={`${option.label} permission`}>
+						<button
+							type="button"
+							class={`tri-option deny${effect === 'deny' ? ' active' : ''}`}
+							aria-pressed={effect === 'deny'}
+							onclick={() => setEffect(option.value, effect === 'deny' ? 'none' : 'deny')}
+						>
+							Deny
+						</button>
+						<button
+							type="button"
+							class={`tri-option allow${effect === 'allow' ? ' active' : ''}`}
+							aria-pressed={effect === 'allow'}
+							onclick={() => setEffect(option.value, effect === 'allow' ? 'none' : 'allow')}
+						>
+							Allow
+						</button>
+						<button
+							type="button"
+							class={`tri-option none${effect === 'none' ? ' active' : ''}`}
+							aria-pressed={effect === 'none'}
+							onclick={() => setEffect(option.value, 'none')}
+						>
+							None
+						</button>
+					</div>
+				{:else}
+					<span class={`badge rule-effect ${effect === 'none' ? 'none' : effect}`}>
+						{effect === 'none' ? 'Inherited' : effect === 'allow' ? 'Allow' : 'Deny'}
+					</span>
+				{/if}
+			</div>
+		{/each}
+	</div>
 
 	{#if canEdit}
-		<div class="rule-add">
-			<select bind:value={newPermission} aria-label="New rule permission">
-				{#each PERMISSION_OPTIONS as option (option.value)}
-					<option value={option.value}>{option.label}</option>
-				{/each}
-			</select>
-			<select bind:value={newEffect} aria-label="New rule effect">
-				<option value="allow">Allow</option>
-				<option value="deny">Deny</option>
-			</select>
-			<button type="button" class="secondary small-btn" onclick={addRule}>Add rule</button>
-			<button type="button" class="small-btn" onclick={save} disabled={busy}>
+		<div class="permission-rules-actions">
+			<button type="button" onclick={save} disabled={busy || !dirty()}>
 				{busy ? 'Saving…' : saveLabel}
 			</button>
+			<span class="muted small">
+				None inherits from lower-precedence rules. Higher roles override lower roles.
+			</span>
 		</div>
 		{#if error}
 			<p class="error small">{error}</p>

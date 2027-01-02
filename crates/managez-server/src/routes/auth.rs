@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::auth::AuthSession;
-use crate::authz::{audit, membership_permissions};
+use crate::authz::{
+    MEMBER_ROLE_NAME, audit, is_owner_assignment, load_membership_roles, membership_permissions,
+    membership_role_ids, top_role,
+};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth_email::{ensure_email_verified, send_verification_mail};
 use crate::routes::util::{
@@ -33,7 +36,12 @@ pub struct RegisterRequest {
     pub display_name: String,
 }
 
-pub const GUEST_EMAIL: &str = "guest@managez.local";
+pub const GUEST_EMAIL_DOMAIN: &str = "@guests.managez.local";
+
+#[derive(Debug, Deserialize)]
+pub struct GuestLoginRequest {
+    pub display_name: String,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
@@ -111,26 +119,27 @@ pub(crate) fn reject_guest(auth_session: &AuthSession) -> ApiResult<()> {
     Ok(())
 }
 
-/// Find or create the shared read-only guest account used by guest sign-in.
-pub(crate) async fn ensure_guest_user(state: &AppState) -> ApiResult<user::Model> {
-    if let Some(existing) = user::Entity::find()
-        .filter(user::Column::Email.eq(GUEST_EMAIL))
-        .one(&state.db)
-        .await?
-    {
-        if !existing.is_guest {
-            return Err(ApiError::Conflict(
-                "the reserved guest account email is already in use".to_owned(),
-            ));
-        }
-        return Ok(existing);
+/// Create a temporary guest account and sign it in when guest access is enabled.
+pub async fn guest_login(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<GuestLoginRequest>,
+) -> ApiResult<Response> {
+    let settings = load_settings(&state.db).await?;
+    if !settings.guest_access_enabled {
+        return Err(ApiError::ForbiddenDetail(
+            "guest access is disabled on this server".to_owned(),
+        ));
     }
+    let display_name = validate_display_name(&payload.display_name)?;
     let now = Utc::now().fixed_offset();
-    let created = user::ActiveModel {
-        id: Set(next_id()),
-        email: Set(GUEST_EMAIL.to_owned()),
+    let guest_id = next_id();
+    let email = format!("guest-{guest_id}{GUEST_EMAIL_DOMAIN}");
+    let guest = user::ActiveModel {
+        id: Set(guest_id),
+        email: Set(email),
         password_hash: Set(None),
-        display_name: Set("Guest".to_owned()),
+        display_name: Set(display_name),
         is_active: Set(true),
         is_guest: Set(true),
         email_verified_at: Set(Some(now)),
@@ -144,18 +153,6 @@ pub(crate) async fn ensure_guest_user(state: &AppState) -> ApiResult<user::Model
     }
     .insert(&state.db)
     .await?;
-    Ok(created)
-}
-
-/// Sign in as the shared guest account when guest access is enabled.
-pub async fn guest_login(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
-    let settings = load_settings(&state.db).await?;
-    if !settings.guest_access_enabled {
-        return Err(ApiError::ForbiddenDetail(
-            "guest access is disabled on this server".to_owned(),
-        ));
-    }
-    let guest = ensure_guest_user(&state).await?;
     let (ip, user_agent) = client_meta(&headers);
     let token = create_session(
         &state.db,
@@ -204,7 +201,7 @@ pub async fn register(
     if !is_valid_email(&email) {
         return Err(ApiError::Validation("invalid email address".to_owned()));
     }
-    if email == GUEST_EMAIL {
+    if email.ends_with(GUEST_EMAIL_DOMAIN) {
         return Err(ApiError::Validation(
             "this email address is reserved for guest access".to_owned(),
         ));
@@ -403,6 +400,7 @@ struct ProjectMembershipResponse {
     project_slug: String,
     icon_url: String,
     role: String,
+    role_ids: Vec<String>,
     permissions: Vec<String>,
     shared: bool,
 }
@@ -427,13 +425,19 @@ pub async fn me(
                 .into_iter()
                 .map(|permission| permission.as_str().to_owned())
                 .collect();
-            let shared = membership.role != "owner";
+            let (fresh, roles) = load_membership_roles(&state.db, &membership).await?;
+            let role_ids = membership_role_ids(&fresh)?;
+            let shared = !is_owner_assignment(&roles, &role_ids);
+            let role = top_role(&roles, &role_ids)
+                .map(|r| r.name.clone())
+                .unwrap_or_else(|| MEMBER_ROLE_NAME.to_owned());
             items.push(ProjectMembershipResponse {
                 project_id: project.id,
                 project_name: project.name,
                 project_slug: project.slug,
                 icon_url: versioned_project_icon_url(&state.db, project.id).await?,
-                role: membership.role,
+                role,
+                role_ids,
                 permissions,
                 shared,
             });

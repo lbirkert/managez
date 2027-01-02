@@ -14,6 +14,7 @@ export type ProjectMembership = {
 	project_slug: string;
 	icon_url?: string;
 	role: string;
+	role_ids?: string[];
 	permissions?: string[];
 	shared?: boolean;
 };
@@ -143,37 +144,12 @@ export function permissionLabel(permission: string) {
 }
 
 export function hasPermission(
-	project: Pick<ProjectMembership, 'role' | 'permissions'> | null | undefined,
+	project: Pick<ProjectMembership, 'role' | 'role_ids' | 'permissions'> | null | undefined,
 	permission: string
 ) {
 	if (!project) return false;
 	if (project.permissions) return project.permissions.includes(permission);
-	if (project.role === 'owner') return true;
-	if (project.role === 'admin') return !['project.manage'].includes(permission);
-	if (project.role === 'operator') {
-		return [
-			'members.read',
-			'providers.read',
-			'agents.read',
-			'agents.details.read',
-			'agents.metrics.read',
-			'resources.read',
-			'resources.logs.read',
-			'resources.control',
-			'console.access',
-			'files.read',
-			'files.write'
-		].includes(permission);
-	}
-	return [
-		'providers.read',
-		'agents.read',
-		'agents.details.read',
-		'agents.metrics.read',
-		'resources.read',
-		'resources.logs.read',
-		'files.read'
-	].includes(permission);
+	return project.role === 'owner';
 }
 
 export type User = {

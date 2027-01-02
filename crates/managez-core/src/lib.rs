@@ -23,7 +23,9 @@ pub use agent::{
 };
 pub use error::CoreError;
 pub use id::{Snowflake, next_id, short_suffix};
-pub use permissions::{Permission, PermissionRule, Role, RuleEffect, effective_permissions};
+pub use permissions::{
+    Permission, PermissionRule, RuleEffect, effective_permissions, resolve_permissions,
+};
 pub use provider::{
     ConsoleKind, ConsoleSession, Provider, ProviderCapabilities, ProviderError, ProviderKind,
     Resource, ResourceAction, ResourceMetrics, ResourceState,

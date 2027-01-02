@@ -97,3 +97,14 @@ pub fn password_reset_body(base_url: &str, token: &str) -> String {
         "A password reset was requested for your managez account.\n\nOpen this link to choose a new password:\n{base_url}/reset-password/{token}\n\nThe link expires in 60 minutes. If you did not request this, you can ignore this message.\n"
     )
 }
+
+pub fn invitation_body(
+    base_url: &str,
+    token: &str,
+    project_name: &str,
+    inviter_name: &str,
+) -> String {
+    format!(
+        "{inviter_name} invited you to join the project \"{project_name}\" on managez.\n\nOpen this link to accept the invitation:\n{base_url}/invite/{token}\n\nThe link expires in 7 days.\n"
+    )
+}

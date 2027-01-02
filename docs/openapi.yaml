@@ -108,9 +108,20 @@ paths:
   /auth/guest:
     post:
       tags: [Authentication]
-      summary: Sign in with the read-only guest account
-      description: Only available when guest access is enabled in server settings.
+      summary: Sign in as a temporary guest account
+      description: Only available when guest access is enabled in server settings. Creates a temporary guest user and sets a session cookie.
       security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name:
+                  type: string
+                  maxLength: 64
       responses:
         '200':
           description: Signed in as guest; session cookie is set
@@ -124,6 +135,8 @@ paths:
                 $ref: '#/components/schemas/LoginResult'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /settings/public:
     get:
       tags: [Authentication]
@@ -870,6 +883,10 @@ paths:
               type: object
               required: [display_name, password]
               properties:
+                email:
+                  type: string
+                  format: email
+                  description: Required for link invitations; email invitations use the invited address.
                 display_name:
                   type: string
                 password:
@@ -878,7 +895,7 @@ paths:
                   maxLength: 256
       responses:
         '201':
-          description: Account created and invitation accepted; session cookie set
+          description: Account created and invitation accepted; session cookie set unless email verification is required
           headers:
             Set-Cookie:
               schema:
@@ -887,12 +904,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [user, project]
+                required: [user, project, verification_required]
                 properties:
+                  verification_required:
+                    type: boolean
                   user:
                     $ref: '#/components/schemas/User'
                   project:
                     $ref: '#/components/schemas/InvitedProject'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '422':
@@ -1012,20 +1033,23 @@ paths:
       - $ref: '#/components/parameters/UserId'
     patch:
       tags: [Members]
-      summary: Change a member's role
+      summary: Assign a member's roles
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [role]
+              required: [role_ids]
               properties:
-                role:
-                  $ref: '#/components/schemas/Role'
+                role_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SnowflakeId'
+                  description: Custom and/or owner role ids. @member is implicit.
       responses:
         '200':
-          description: Member updated
+          description: Member roles updated
           content:
             application/json:
               schema:
@@ -1034,16 +1058,30 @@ paths:
                 properties:
                   member:
                     type: object
-                    required: [user_id, role]
+                    required: [user_id, role, role_ids, permission_rules, permissions]
                     properties:
                       user_id:
                         $ref: '#/components/schemas/SnowflakeId'
                       role:
                         $ref: '#/components/schemas/Role'
+                      role_ids:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/SnowflakeId'
+                      permission_rules:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/PermissionRule'
+                      permissions:
+                        type: array
+                        items:
+                          type: string
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
     delete:
       tags: [Members]
       summary: Remove a member from the project
@@ -1121,33 +1159,23 @@ paths:
                       $ref: '#/components/schemas/RoleInfo'
         '403':
           $ref: '#/components/responses/Forbidden'
-  /projects/{project_id}/roles/{role}:
-    parameters:
-      - $ref: '#/components/parameters/ProjectId'
-      - name: role
-        in: path
-        required: true
-        schema:
-          type: string
-          enum: [admin, operator, viewer]
-    patch:
+    post:
       tags: [Members]
-      summary: Update the default permission rules for a project role
+      summary: Create a custom role
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [rules]
+              required: [name]
               properties:
-                rules:
-                  type: array
-                  items:
-                    $ref: '#/components/schemas/PermissionRule'
+                name:
+                  type: string
+                  maxLength: 32
       responses:
-        '200':
-          description: Role permission rules updated
+        '201':
+          description: Role created
           content:
             application/json:
               schema:
@@ -1158,57 +1186,100 @@ paths:
                     $ref: '#/components/schemas/RoleInfo'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/ValidationError'
-  /projects/{project_id}/guest:
+  /projects/{project_id}/roles/order:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
-    post:
+    patch:
       tags: [Members]
-      summary: Enable guest access for this project and set its permission rules
+      summary: Reorder custom roles (changes conflict-resolution precedence)
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [rules]
+              required: [role_ids]
               properties:
+                role_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SnowflakeId'
+                  description: Every custom role id, highest precedence first.
+      responses:
+        '200':
+          description: Roles reordered
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles]
+                properties:
+                  roles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoleInfo'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /projects/{project_id}/roles/{role_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - name: role_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/SnowflakeId'
+    patch:
+      tags: [Members]
+      summary: Update a role's name or permission rules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  maxLength: 32
                 rules:
                   type: array
                   items:
                     $ref: '#/components/schemas/PermissionRule'
       responses:
         '200':
-          description: Guest access enabled
+          description: Role updated
           content:
             application/json:
               schema:
                 type: object
-                required: [enabled, member]
+                required: [role]
                 properties:
-                  enabled:
-                    type: boolean
-                  member:
-                    $ref: '#/components/schemas/Member'
+                  role:
+                    $ref: '#/components/schemas/RoleInfo'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
     delete:
       tags: [Members]
-      summary: Disable guest access for this project
+      summary: Delete a custom role
       responses:
-        '200':
-          description: Guest access disabled
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [enabled]
-                properties:
-                  enabled:
-                    type: boolean
+        '204':
+          description: Role deleted and removed from members
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
   /projects/{project_id}/dismiss:
     parameters:
       - $ref: '#/components/parameters/ProjectId'
@@ -1277,20 +1348,35 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       tags: [Invitations]
-      summary: Create an invitation
+      summary: Create an email invitation or reusable invite link
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [email]
               properties:
+                kind:
+                  type: string
+                  enum: [email, link]
+                  default: email
                 email:
                   type: string
                   format: email
-                role:
-                  $ref: '#/components/schemas/Role'
+                  description: Required for email invitations.
+                role_ids:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/SnowflakeId'
+                max_usages:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  description: Link invitations only; omitted means unlimited.
+                guest_joins_allowed:
+                  type: boolean
+                  default: false
+                  description: Link invitations only.
                 expires_in_hours:
                   type: integer
                   minimum: 1
@@ -1298,17 +1384,21 @@ paths:
                   default: 168
       responses:
         '201':
-          description: Invitation created; token is returned once
+          description: Invitation created; token and URL are returned
           content:
             application/json:
               schema:
                 type: object
-                required: [invitation, token]
+                required: [invitation, token, url, mail_sent]
                 properties:
                   invitation:
                     $ref: '#/components/schemas/Invitation'
                   token:
                     type: string
+                  url:
+                    type: string
+                  mail_sent:
+                    type: boolean
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -2839,7 +2929,8 @@ components:
               type: string
     Role:
       type: string
-      enum: [owner, admin, operator, viewer]
+      description: Top role name, or `member` for members without an explicit custom/owner role.
+      example: member
     User:
       type: object
       required: [id, email, display_name, avatar_url, two_factor_enabled, email_verified, is_guest, created_at]
@@ -2948,6 +3039,10 @@ components:
           type: boolean
         guest_access_enabled:
           type: boolean
+        guest_permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Permission'
         app_url:
           type: string
         mail:
@@ -2980,6 +3075,10 @@ components:
           type: boolean
         guest_access_enabled:
           type: boolean
+        guest_permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Permission'
         app_url:
           type: string
         mail:
@@ -3064,13 +3163,36 @@ components:
             type: string
         shared:
           type: boolean
+    Permission:
+      type: string
+      enum:
+        - project_manage
+        - members_read
+        - members_manage
+        - providers_read
+        - providers_write
+        - agents_read
+        - agents_manage
+        - agents_details_read
+        - agents_metrics_read
+        - resources_read
+        - resources_logs_read
+        - resources_control
+        - console_access
+        - files_read
+        - files_write
+        - audit_read
     RoleInfo:
       type: object
-      required: [role, permissions, rules]
+      required: [id, name, position, permissions, rules, owner, member]
       properties:
-        role:
+        id:
+          $ref: '#/components/schemas/SnowflakeId'
+        name:
           type: string
-          enum: [owner, admin, operator, viewer]
+        position:
+          type: integer
+          description: Lower values have higher conflict-resolution precedence.
         permissions:
           type: array
           items:
@@ -3079,9 +3201,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PermissionRule'
+        owner:
+          type: boolean
+        member:
+          type: boolean
     Member:
       type: object
-      required: [user_id, email, display_name, avatar_url, role, is_guest, permission_rules, permissions, created_at]
+      required: [user_id, email, display_name, avatar_url, role, role_ids, is_guest, permission_rules, permissions, created_at]
       properties:
         user_id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -3093,6 +3219,10 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        role_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/SnowflakeId'
         is_guest:
           type: boolean
         permission_rules:
@@ -3108,14 +3238,35 @@ components:
           format: date-time
     Invitation:
       type: object
-      required: [id, email, role, expires_at, created_at, expired]
+      required: [id, kind, email, role, role_ids, max_usages, uses, guest_joins_allowed, token, url, expires_at, created_at, expired, exhausted]
       properties:
         id:
           $ref: '#/components/schemas/SnowflakeId'
+        kind:
+          type: string
+          enum: [email, link]
         email:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+        role_ids:
+          type: array
+          items:
+            $ref: '#/components/schemas/SnowflakeId'
+        max_usages:
+          type: integer
+          nullable: true
+        uses:
+          type: integer
+        guest_joins_allowed:
+          type: boolean
+        token:
+          type: string
+          nullable: true
+          description: Plain token returned to members with `members.read`.
+        url:
+          type: string
+          nullable: true
         expires_at:
           type: string
           format: date-time
@@ -3124,9 +3275,11 @@ components:
           format: date-time
         expired:
           type: boolean
+        exhausted:
+          type: boolean
     InvitationPreview:
       type: object
-      required: [project_id, project_name, project_slug, icon_url, email, role, expires_at]
+      required: [project_id, project_name, project_slug, icon_url, kind, email, role, roles, guest_joins_allowed, expires_at]
       properties:
         project_id:
           $ref: '#/components/schemas/SnowflakeId'
@@ -3136,10 +3289,27 @@ components:
           type: string
         icon_url:
           type: string
+        kind:
+          type: string
+          enum: [email, link]
         email:
           type: string
+          nullable: true
         role:
           $ref: '#/components/schemas/Role'
+        roles:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id:
+                type: string
+                nullable: true
+              name:
+                type: string
+        guest_joins_allowed:
+          type: boolean
         expires_at:
           type: string
           format: date-time

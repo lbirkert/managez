@@ -117,20 +117,23 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/projects/{project_id}/members/{user_id}",
-            patch(projects::update_member).delete(projects::remove_member),
+            patch(projects::update_member_roles).delete(projects::remove_member),
         )
         .route(
             "/projects/{project_id}/members/{user_id}/permissions",
             patch(projects::update_member_permissions),
         )
         .route(
-            "/projects/{project_id}/guest",
-            post(projects::enable_guest_access).delete(projects::disable_guest_access),
+            "/projects/{project_id}/roles",
+            get(projects::list_roles).post(projects::create_role),
         )
-        .route("/projects/{project_id}/roles", get(projects::list_roles))
         .route(
-            "/projects/{project_id}/roles/{role}",
-            patch(projects::update_role_permissions),
+            "/projects/{project_id}/roles/order",
+            patch(projects::reorder_roles),
+        )
+        .route(
+            "/projects/{project_id}/roles/{role_id}",
+            patch(projects::update_role).delete(projects::delete_role),
         )
         .route(
             "/projects/{project_id}/dismiss",
