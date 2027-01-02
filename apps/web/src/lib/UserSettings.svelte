@@ -2,7 +2,6 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import Avatar from '#lib/Avatar.svelte';
-	import AvatarControls from '#lib/AvatarControls.svelte';
 	import {
 		api,
 		formatDateTime,
@@ -411,17 +410,17 @@
 	{:else}
 		<div class="account-grid">
 			<div class="card">
-				<h3>Profile</h3>
-			<div class="avatar-settings">
-				<span class="meta-label">Avatar</span>
-				<AvatarControls
-					kind="user"
-					ownerId={session.me.user.id}
-					name={session.me.user.display_name || session.me.user.email}
-					url={session.me.user.avatar_url}
-					onchange={(url) => setUserAvatar(url)}
-				/>
-			</div>
+				<div class="profile-heading">
+					<Avatar
+						kind="user"
+						ownerId={session.me.user.id}
+						name={session.me.user.display_name || session.me.user.email}
+						url={session.me.user.avatar_url}
+						size={40}
+						onchange={(url) => setUserAvatar(url)}
+					/>
+					<h3>Profile</h3>
+				</div>
 			<form onsubmit={saveProfile}>
 				<label>
 					Email

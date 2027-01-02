@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use crate::auth::AuthSession;
 use crate::authz::{
-    MEMBER_ROLE_NAME, audit, ensure_project_roles, member_role, role_ids_from_value, top_role,
+    MEMBER_ROLE_NAME, OWNER_ROLE_NAME, audit, ensure_project_roles, member_role,
+    role_ids_from_value, top_role,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::routes::auth::with_session_cookie;
@@ -60,9 +61,9 @@ async fn resolve_invitation_roles(
     let member = member_role(&roles)?.clone();
     let mut ids = role_ids_from_value(&invitation.roles)?;
     ids.retain(|id| {
-        roles
-            .iter()
-            .any(|role| role.id.to_string() == *id && role.id != member.id)
+        roles.iter().any(|role| {
+            role.id.to_string() == *id && role.id != member.id && role.name != OWNER_ROLE_NAME
+        })
     });
     let top_name = top_role(&roles, &ids)
         .map(|role| role.name.clone())

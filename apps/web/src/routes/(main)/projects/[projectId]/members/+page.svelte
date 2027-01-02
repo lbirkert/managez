@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Plus, UserMinus, X } from '@lucide/svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -8,7 +9,6 @@
 		hasPermission,
 		loadMe,
 		responseError,
-		roleLabel,
 		session
 	} from '#lib/state.svelte.js';
 
@@ -58,7 +58,6 @@
 	);
 	const canRead = $derived(hasPermission(project, 'members.read'));
 	const canManage = $derived(hasPermission(project, 'members.manage'));
-	const actorIsOwner = $derived(project?.role === 'owner');
 
 	let members = $state<Member[]>([]);
 	let roles = $state<RoleInfo[]>([]);
@@ -69,8 +68,8 @@
 	let actionMessage = $state('');
 	let busy = $state(false);
 
-	let editingMemberId = $state<string | null>(null);
-	let memberRoleDraft = $state<string[]>([]);
+	let memberSearch = $state('');
+	let rolePickerMemberId = $state<string | null>(null);
 
 	let inviteKind = $state<'email' | 'link'>('email');
 	let inviteEmail = $state('');
@@ -85,27 +84,39 @@
 	let loadedProjectId = '';
 
 	const customRoles = $derived(roles.filter((r) => !r.member && !r.owner));
-	const ownerRole = $derived(roles.find((r) => r.owner) ?? null);
-	const memberRole = $derived(roles.find((r) => r.member) ?? null);
-	const assignableRoles = $derived(roles.filter((r) => !r.member));
-	const inviteAssignableRoles = $derived(
-		roles.filter((r) => !r.member && (!r.owner || actorIsOwner))
-	);
+	const inviteAssignableRoles = $derived(roles.filter((r) => !r.member && !r.owner));
 	const sortedMembers = $derived(
 		[...members].sort((a, b) => {
-			const aOwner = a.role === 'owner' ? 0 : 1;
-			const bOwner = b.role === 'owner' ? 0 : 1;
+			const aOwner = isOwnerMember(a) ? 0 : 1;
+			const bOwner = isOwnerMember(b) ? 0 : 1;
 			if (aOwner !== bOwner) return aOwner - bOwner;
 			return (a.display_name || a.email).localeCompare(b.display_name || b.email);
 		})
 	);
+	const visibleMembers = $derived.by(() => {
+		const query = memberSearch.trim().replace(/^@/, '').toLowerCase();
+		if (!query) return sortedMembers;
+		return sortedMembers.filter((member) => {
+			if (
+				member.email.toLowerCase().includes(query) ||
+				(member.display_name || '').toLowerCase().includes(query)
+			) {
+				return true;
+			}
+			if (isOwnerMember(member) && 'owner'.includes(query)) return true;
+			return memberCustomRoles(member).some((role) =>
+				role.name.toLowerCase().includes(query)
+			);
+		});
+	});
 	const roleById = $derived(new Map(roles.map((role) => [role.id, role])));
 
 	$effect(() => {
 		if (!session.me || !projectId) return;
 		if (loadedProjectId === projectId) return;
 		loadedProjectId = projectId;
-		editingMemberId = null;
+		memberSearch = '';
+		rolePickerMemberId = null;
 		createdInvite = null;
 		inviteRoleIds = [];
 		if (!canRead) {
@@ -116,6 +127,22 @@
 		}
 		void loadAll();
 	});
+
+	function isOwnerMember(member: Member) {
+		const ownerRole = roles.find((role) => role.owner);
+		return member.role === 'owner' || (!!ownerRole && member.role_ids.includes(ownerRole.id));
+	}
+
+	function memberCustomRoles(member: Member) {
+		return member.role_ids
+			.map((id) => roleById.get(id))
+			.filter((role): role is RoleInfo => !!role && !role.owner && !role.member);
+	}
+
+	function availableRoles(member: Member) {
+		const assigned = new Set(memberCustomRoles(member).map((role) => role.id));
+		return customRoles.filter((role) => !assigned.has(role.id));
+	}
 
 	async function loadAll(silent = false) {
 		if (!projectId || !canRead) return;
@@ -149,28 +176,7 @@
 		}
 	}
 
-	function startEditRoles(member: Member) {
-		editingMemberId = member.user_id;
-		memberRoleDraft = member.role_ids.filter(
-			(id) => id !== memberRole?.id && roleById.has(id)
-		);
-		actionError = '';
-		actionMessage = '';
-	}
-
-	function toggleInArray(list: string[], id: string): string[] {
-		return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
-	}
-
-	function toggleMemberRole(id: string) {
-		memberRoleDraft = toggleInArray(memberRoleDraft, id);
-	}
-
-	function toggleInviteRole(id: string) {
-		inviteRoleIds = toggleInArray(inviteRoleIds, id);
-	}
-
-	async function saveMemberRoles(member: Member) {
+	async function updateMemberRoles(member: Member, roleIds: string[]) {
 		if (!projectId || busy) return;
 		busy = true;
 		actionError = '';
@@ -178,20 +184,39 @@
 		try {
 			const res = await api(`/api/projects/${projectId}/members/${member.user_id}`, {
 				method: 'PATCH',
-				body: JSON.stringify({ role_ids: memberRoleDraft })
+				body: JSON.stringify({ role_ids: roleIds })
 			});
 			if (!res.ok) {
 				actionError = await responseError(res, 'Could not update member roles');
 				return;
 			}
-			editingMemberId = null;
-			actionMessage = 'Member roles updated.';
+			rolePickerMemberId = null;
 			await Promise.all([loadAll(true), loadMe(true)]);
 		} catch {
 			actionError = 'API unreachable';
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function removeMemberRole(member: Member, roleId: string) {
+		const ids = memberCustomRoles(member)
+			.map((role) => role.id)
+			.filter((id) => id !== roleId);
+		await updateMemberRoles(member, ids);
+	}
+
+	async function assignMemberRole(member: Member, roleId: string) {
+		const ids = memberCustomRoles(member).map((role) => role.id);
+		if (!ids.includes(roleId)) ids.push(roleId);
+		await updateMemberRoles(member, ids);
+	}
+
+	function toggleRolePicker(member: Member) {
+		if (busy) return;
+		rolePickerMemberId = rolePickerMemberId === member.user_id ? null : member.user_id;
+		actionError = '';
+		actionMessage = '';
 	}
 
 	async function removeMember(member: Member) {
@@ -221,6 +246,12 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	function toggleInviteRole(id: string) {
+		inviteRoleIds = inviteRoleIds.includes(id)
+			? inviteRoleIds.filter((item) => item !== id)
+			: [...inviteRoleIds, id];
 	}
 
 	async function createInvitation(event: SubmitEvent) {
@@ -263,6 +294,7 @@
 			const payload = (await res.json()) as {
 				invitation: Invitation;
 				url?: string | null;
+				token?: string | null;
 				mail_sent?: boolean;
 			};
 			createdInvite = payload.invitation;
@@ -328,6 +360,14 @@
 			actionError = 'Could not copy the invite link.';
 		}
 	}
+
+	function invitationRoleNames(invitation: Invitation) {
+		const names = invitation.role_ids
+			.map((roleId) => roleById.get(roleId))
+			.filter((role): role is RoleInfo => !!role && !role.member && !role.owner)
+			.map((role) => `@${role.name}`);
+		return names.length ? names : ['@member'];
+	}
 </script>
 
 {#if !project}
@@ -343,11 +383,17 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
-	<section class="section-head">
+	<section class="section-head members-head">
 		<div>
 			<h2>Members</h2>
-			<p class="muted">Manage project members, their roles, and invitations.</p>
 		</div>
+		<input
+			class="search-input"
+			type="search"
+			placeholder="Search members"
+			aria-label="Search members"
+			bind:value={memberSearch}
+		/>
 	</section>
 
 	{#if loadError}
@@ -360,311 +406,269 @@
 		<p class="ok">{actionMessage}</p>
 	{/if}
 
-	<div class="members-layout">
-		<section class="card members-card">
-			<div class="card-head">
-				<div>
-					<h3>Project members</h3>
-					<p class="muted small">{members.length} member(s)</p>
-				</div>
-			</div>
-
-			{#if loading && members.length === 0}
-				<p class="muted small">Loading…</p>
-			{:else if members.length === 0}
-				<p class="muted small">No members in this project.</p>
-			{:else}
-				<div class="member-list">
-					{#each sortedMembers as member (member.user_id)}
-						{@const isOwner = member.role === 'owner' || member.role_ids.includes(ownerRole?.id ?? '')}
-						<div class="member-row">
-							<div class="member-row-main">
+	<section class="card members-card">
+		{#if loading && members.length === 0}
+			<p class="muted small">Loading…</p>
+		{:else if members.length === 0}
+			<p class="muted small">No members in this project.</p>
+		{:else if visibleMembers.length === 0}
+			<p class="muted small">No members match your search.</p>
+		{:else}
+			<div class="member-list">
+				{#each visibleMembers as member (member.user_id)}
+					{@const ownerMember = isOwnerMember(member)}
+					{@const assignedRoles = memberCustomRoles(member)}
+					{@const available = availableRoles(member)}
+					<div class="member-row">
+						<div class="member-row-main">
+							<div class="member-row-identity">
 								<Avatar
 									name={member.display_name || member.email}
 									url={member.avatar_url}
 									size={34}
 								/>
 								<div class="member-row-text">
-									<div class="member-row-name">
-										<strong>{member.display_name || member.email}</strong>
-										{#if member.is_guest}
-											<span class="badge">guest</span>
-										{/if}
-										{#if member.user_id === session.me?.user.id}
-											<span class="badge badge-online">you</span>
-										{/if}
-									</div>
+									<strong>{member.display_name || member.email}</strong>
 									<span class="muted small">
-										{member.is_guest ? 'Temporary guest account' : member.email}
+										{member.is_guest ? 'Guest account' : member.email}
 									</span>
-									<div class="member-role-badges">
-										{#if isOwner}
-											<span class="badge role-badge owner">@owner</span>
-										{/if}
-										{#each member.role_ids as roleId (roleId)}
-											{@const role = roleById.get(roleId)}
-											{#if role && !role.owner && !role.member}
-												<span class="badge role-badge">@{role.name}</span>
-											{/if}
-										{/each}
-										{#if !isOwner && member.role_ids.every((id) => !roleById.get(id) || roleById.get(id)?.member || roleById.get(id)?.name === 'owner')}
-											<span class="muted small">@member</span>
-										{/if}
-									</div>
 								</div>
-								{#if canManage}
-									<div class="member-row-actions">
-										{#if editingMemberId !== member.user_id}
+							</div>
+							<div class="member-roles">
+								{#if ownerMember}
+									<span class="role-chip owner">@owner</span>
+								{/if}
+								{#each assignedRoles as role (role.id)}
+									<span class="role-chip">
+										<span>@{role.name}</span>
+										{#if canManage}
 											<button
 												type="button"
-												class="secondary small-btn"
+												class="role-chip-remove"
+												aria-label={`Remove @${role.name}`}
+												title={`Remove @${role.name}`}
 												disabled={busy}
-												onclick={() => startEditRoles(member)}
+												onclick={() => removeMemberRole(member, role.id)}
 											>
-												Edit roles
+												<X size={12} strokeWidth={2.5} aria-hidden="true" />
 											</button>
 										{/if}
-										{#if !isOwner && member.user_id !== session.me?.user.id}
-											<button
-												type="button"
-												class="danger small-btn"
-												disabled={busy}
-												onclick={() => removeMember(member)}
-											>
-												Remove
-											</button>
+									</span>
+								{/each}
+								{#if canManage}
+									<div class="role-picker-wrap">
+										<button
+											type="button"
+											class="role-add-btn"
+											title="Add role"
+											aria-label={`Add role for ${member.display_name || member.email}`}
+											aria-expanded={rolePickerMemberId === member.user_id}
+											disabled={busy}
+											onclick={() => toggleRolePicker(member)}
+										>
+											<Plus size={14} strokeWidth={2.5} aria-hidden="true" />
+										</button>
+										{#if rolePickerMemberId === member.user_id}
+											<div class="role-picker">
+												{#if available.length === 0}
+													<span class="muted small">No roles available</span>
+												{:else}
+													{#each available as role (role.id)}
+														<button
+															type="button"
+															class="role-picker-option"
+															disabled={busy}
+															onclick={() => assignMemberRole(member, role.id)}
+														>
+															@{role.name}
+														</button>
+													{/each}
+												{/if}
+											</div>
 										{/if}
 									</div>
 								{/if}
 							</div>
-
-							{#if editingMemberId === member.user_id}
-								<div class="member-role-editor">
-									<p class="muted small">
-										@member is always applied. Select additional roles; higher roles override lower
-										roles.
-									</p>
-									<div class="role-checkbox-grid">
-										{#each assignableRoles as role (role.id)}
-											<label class="checkbox-row role-checkbox">
-												<input
-													type="checkbox"
-													checked={memberRoleDraft.includes(role.id)}
-													disabled={role.owner && !actorIsOwner}
-													onchange={() => toggleMemberRole(role.id)}
-												/>
-												<span>
-													@{role.name}
-													{#if role.owner}
-														<span class="muted small">(full access)</span>
-													{/if}
-												</span>
-											</label>
-										{/each}
-									</div>
-									<div class="inline-actions">
-										<button
-											type="button"
-											class="small-btn"
-											disabled={busy}
-											onclick={() => saveMemberRoles(member)}
-										>
-											{busy ? 'Saving…' : 'Save roles'}
-										</button>
-										<button
-											type="button"
-											class="secondary small-btn"
-											disabled={busy}
-											onclick={() => (editingMemberId = null)}
-										>
-											Cancel
-										</button>
-									</div>
-								</div>
+							{#if canManage && !ownerMember && member.user_id !== session.me?.user.id}
+								<button
+									type="button"
+									class="icon-button danger-icon member-remove-btn"
+									title="Remove member"
+									aria-label={`Remove ${member.display_name || member.email}`}
+									disabled={busy}
+									onclick={() => removeMember(member)}
+								>
+									<UserMinus size={16} aria-hidden="true" />
+								</button>
 							{/if}
 						</div>
-					{/each}
-				</div>
-			{/if}
-		</section>
-
-		<section class="card invitations-card">
-			<div class="card-head">
-				<div>
-					<h3>Invitations</h3>
-					<p class="muted small">Invite a user by email or create a reusable link.</p>
-				</div>
-			</div>
-
-			{#if canManage}
-				<form class="invite-form" onsubmit={createInvitation}>
-					<div class="invite-kind-toggle">
-						<button
-							type="button"
-							class={inviteKind === 'email' ? 'small-btn active' : 'secondary small-btn'}
-							onclick={() => {
-								inviteKind = 'email';
-								inviteError = '';
-							}}
-						>
-							Email invitation
-						</button>
-						<button
-							type="button"
-							class={inviteKind === 'link' ? 'small-btn active' : 'secondary small-btn'}
-							onclick={() => {
-								inviteKind = 'link';
-								inviteError = '';
-							}}
-						>
-							Invite link
-						</button>
 					</div>
+				{/each}
+			</div>
+		{/if}
+	</section>
 
-					{#if inviteKind === 'email'}
+	<section class="card invitations-card">
+		<div class="card-head">
+			<h3>Invitations</h3>
+		</div>
+
+		{#if canManage}
+			<form class="invite-form" onsubmit={createInvitation}>
+				<div class="invite-kind-toggle">
+					<button
+						type="button"
+						class={inviteKind === 'email' ? 'small-btn active' : 'secondary small-btn'}
+						onclick={() => {
+							inviteKind = 'email';
+							inviteError = '';
+						}}
+					>
+						Email invitation
+					</button>
+					<button
+						type="button"
+						class={inviteKind === 'link' ? 'small-btn active' : 'secondary small-btn'}
+						onclick={() => {
+							inviteKind = 'link';
+							inviteError = '';
+						}}
+					>
+						Invite link
+					</button>
+				</div>
+
+				{#if inviteKind === 'email'}
+					<label>
+						Email address
+						<input
+							type="email"
+							required
+							bind:value={inviteEmail}
+							placeholder="person@example.com"
+							autocomplete="off"
+						/>
+					</label>
+				{:else}
+					<div class="form-row">
 						<label>
-							Email address
+							Max usages
 							<input
-								type="email"
-								required
-								bind:value={inviteEmail}
-								placeholder="person@example.com"
-								autocomplete="off"
+								type="number"
+								min="1"
+								step="1"
+								bind:value={inviteMaxUsages}
+								placeholder="Unlimited"
 							/>
 						</label>
-					{:else}
-						<div class="form-row">
-							<label>
-								Max usages
-								<input
-									type="number"
-									min="1"
-									step="1"
-									bind:value={inviteMaxUsages}
-									placeholder="Unlimited"
-								/>
-							</label>
-							<label class="checkbox-row invite-checkbox-row">
-								<input type="checkbox" bind:checked={inviteGuestJoins} />
-								<span>Allow guests to join</span>
-							</label>
-						</div>
-					{/if}
+						<label class="checkbox-row invite-checkbox-row">
+							<input type="checkbox" bind:checked={inviteGuestJoins} />
+							<span>Allow guests to join</span>
+						</label>
+					</div>
+				{/if}
 
+				{#if inviteAssignableRoles.length > 0}
 					<fieldset class="invite-roles-fieldset">
 						<legend>Roles</legend>
-						{#if inviteAssignableRoles.length === 0}
-							<p class="muted small">No custom roles yet. The invite will grant @member.</p>
-						{:else}
-							<div class="role-checkbox-grid">
-								{#each inviteAssignableRoles as role (role.id)}
-									<label class="checkbox-row role-checkbox">
-										<input
-											type="checkbox"
-											checked={inviteRoleIds.includes(role.id)}
-											onchange={() => toggleInviteRole(role.id)}
-										/>
-										<span>@{role.name}</span>
-									</label>
-								{/each}
-							</div>
-						{/if}
-					</fieldset>
-
-					{#if inviteError}
-						<p class="error">{inviteError}</p>
-					{/if}
-					{#if inviteMessage}
-						<p class="ok">{inviteMessage}</p>
-					{/if}
-					{#if createdInvite?.url}
-						<div class="invite-link-result">
-							<input type="text" readonly value={createdInvite.url} aria-label="Invite link" />
-							<button
-								type="button"
-								class="secondary small-btn"
-								onclick={() => copyLink(createdInvite?.url ?? null)}
-							>
-								Copy
-							</button>
+						<div class="role-checkbox-grid">
+							{#each inviteAssignableRoles as role (role.id)}
+								<label class="checkbox-row role-checkbox">
+									<input
+										type="checkbox"
+										checked={inviteRoleIds.includes(role.id)}
+										onchange={() => toggleInviteRole(role.id)}
+									/>
+									<span>@{role.name}</span>
+								</label>
+							{/each}
 						</div>
-					{/if}
-					<div class="form-actions">
-						<button type="submit" disabled={inviteBusy}>
-							{inviteBusy ? 'Creating…' : inviteKind === 'email' ? 'Send invitation' : 'Create link'}
+					</fieldset>
+				{/if}
+
+				{#if inviteError}
+					<p class="error">{inviteError}</p>
+				{/if}
+				{#if inviteMessage}
+					<p class="ok">{inviteMessage}</p>
+				{/if}
+				{#if createdInvite?.url}
+					<div class="invite-link-result">
+						<input type="text" readonly value={createdInvite.url} aria-label="Invite link" />
+						<button
+							type="button"
+							class="secondary small-btn"
+							onclick={() => copyLink(createdInvite?.url ?? null)}
+						>
+							Copy
 						</button>
 					</div>
-				</form>
-			{:else}
-				<p class="muted small">
-					You need the Manage permissions permission to create or revoke invitations.
-				</p>
-			{/if}
-
-			<div class="config-divider"></div>
-			<h4>Active invitations</h4>
-			{#if invitations.length === 0}
-				<p class="muted small">No active invitations.</p>
-			{:else}
-				<div class="invitation-list">
-					{#each invitations as invitation (invitation.id)}
-						<div class="invitation-row">
-							<div class="invitation-row-main">
-								<div class="invitation-row-title">
-									<span class="badge">{invitation.kind === 'email' ? 'email' : 'link'}</span>
-									<strong>
-										{invitation.kind === 'email' ? invitation.email : `Invite link #${invitation.id}`}
-									</strong>
-								</div>
-								<p class="muted small">
-									Roles:
-									{#if invitation.role_ids.length === 0}
-										@member
-									{:else}
-										@member
-										{#each invitation.role_ids as roleId (roleId)}
-											{@const role = roleById.get(roleId)}
-											{#if role} · @{role.name}{/if}
-										{/each}
-									{/if}
-									· expires {formatDateTime(invitation.expires_at)}
-								</p>
-								{#if invitation.kind === 'link'}
-									<p class="muted small">
-										Used {invitation.uses}{#if invitation.max_usages !== null}
-											/{invitation.max_usages}{/if} · {invitation.guest_joins_allowed
-											? 'guests allowed'
-											: 'guests not allowed'}
-									</p>
-								{:else}
-									<p class="muted small">Top role: {roleLabel(invitation.role)}</p>
-								{/if}
-							</div>
-							<div class="member-row-actions">
-								{#if invitation.url}
-									<button
-										type="button"
-										class="secondary small-btn"
-										onclick={() => copyLink(invitation.url)}
-									>
-										Copy link
-									</button>
-								{/if}
-								{#if canManage}
-									<button
-										type="button"
-										class="danger small-btn"
-										disabled={busy}
-										onclick={() => revokeInvitation(invitation)}
-									>
-										Revoke
-									</button>
-								{/if}
-							</div>
-						</div>
-					{/each}
+				{/if}
+				<div class="form-actions">
+					<button type="submit" disabled={inviteBusy}>
+						{inviteBusy ? 'Creating…' : inviteKind === 'email' ? 'Send invitation' : 'Create link'}
+					</button>
 				</div>
-			{/if}
-		</section>
-	</div>
+			</form>
+		{:else}
+			<p class="muted small">
+				You need the Manage permissions permission to create or revoke invitations.
+			</p>
+		{/if}
+
+		<div class="config-divider"></div>
+		<h4>Active invitations</h4>
+		{#if invitations.length === 0}
+			<p class="muted small">No active invitations.</p>
+		{:else}
+			<div class="invitation-list">
+				{#each invitations as invitation (invitation.id)}
+					<div class="invitation-row">
+						<div class="invitation-row-main">
+							<div class="invitation-row-title">
+								<span class="badge">{invitation.kind === 'email' ? 'email' : 'link'}</span>
+								<strong>
+									{invitation.kind === 'email' ? invitation.email : `Invite link #${invitation.id}`}
+								</strong>
+							</div>
+							<p class="muted small">
+								Roles: {invitationRoleNames(invitation).join(' · ')} · expires {formatDateTime(
+									invitation.expires_at
+								)}
+							</p>
+							{#if invitation.kind === 'link'}
+								<p class="muted small">
+									Used {invitation.uses}{#if invitation.max_usages !== null}
+										/{invitation.max_usages}{/if} · {invitation.guest_joins_allowed
+										? 'guests allowed'
+										: 'guests not allowed'}
+								</p>
+							{/if}
+						</div>
+						<div class="member-row-actions">
+							{#if invitation.url}
+								<button
+									type="button"
+									class="secondary small-btn"
+									onclick={() => copyLink(invitation.url)}
+								>
+									Copy link
+								</button>
+							{/if}
+							{#if canManage}
+								<button
+									type="button"
+									class="danger small-btn"
+									disabled={busy}
+									onclick={() => revokeInvitation(invitation)}
+								>
+									Revoke
+								</button>
+							{/if}
+						</div>
+					</div>
+				{/each}
+			</div>
+		{/if}
+	</section>
 {/if}

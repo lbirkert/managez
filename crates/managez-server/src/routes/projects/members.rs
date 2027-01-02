@@ -104,8 +104,6 @@ pub async fn update_member_roles(
     )
     .await?;
     let (_, roles) = crate::authz::load_membership_roles(&state.db, &actor_membership).await?;
-    let actor_role_ids = crate::authz::membership_role_ids(&actor_membership)?;
-    let actor_is_owner = crate::authz::is_owner_assignment(&roles, &actor_role_ids);
 
     let target = membership::Entity::find()
         .filter(membership::Column::ProjectId.eq(project_id))
@@ -141,31 +139,23 @@ pub async fn update_member_roles(
         if role.id == member_role.id {
             continue;
         }
-        if role.id == owner_role.id && !actor_is_owner {
-            return Err(ApiError::Forbidden);
+        if role.id == owner_role.id {
+            if !target_was_owner {
+                return Err(ApiError::Validation(
+                    "owner role cannot be assigned".to_owned(),
+                ));
+            }
+            continue;
         }
         if !new_ids.contains(&role.id.to_string()) {
             new_ids.push(role.id.to_string());
         }
     }
 
-    let new_is_owner = new_ids.iter().any(|id| id == &owner_role.id.to_string());
-    if target_was_owner && !new_is_owner {
-        let still_has_owner = membership::Entity::find()
-            .filter(membership::Column::ProjectId.eq(project_id))
-            .all(&state.db)
-            .await?
-            .into_iter()
-            .filter(|m| m.id != target.id)
-            .any(|m| {
-                crate::authz::membership_role_ids(&m)
-                    .map(|ids| crate::authz::is_owner_assignment(&roles, &ids))
-                    .unwrap_or(false)
-            });
-        if !still_has_owner {
-            return Err(ApiError::Validation(
-                "a project must keep at least one owner".to_owned(),
-            ));
+    if target_was_owner {
+        let owner_id = owner_role.id.to_string();
+        if !new_ids.contains(&owner_id) {
+            new_ids.insert(0, owner_id);
         }
     }
 

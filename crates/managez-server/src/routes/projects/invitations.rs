@@ -51,7 +51,6 @@ fn invitation_url(
 async fn validate_invitation_roles(
     state: &AppState,
     project_id: i64,
-    actor_is_owner: bool,
     role_ids: &[String],
 ) -> ApiResult<(Vec<String>, String)> {
     let roles = crate::authz::ensure_project_roles(&state.db, project_id).await?;
@@ -79,8 +78,10 @@ async fn validate_invitation_roles(
         if role.id == member.id {
             continue;
         }
-        if role.id == owner.id && !actor_is_owner {
-            return Err(ApiError::Forbidden);
+        if role.id == owner.id {
+            return Err(ApiError::Validation(
+                "owner role cannot be assigned".to_owned(),
+            ));
         }
         if !selected.contains(&role.id.to_string()) {
             selected.push(role.id.to_string());
@@ -149,16 +150,13 @@ pub async fn create_invitation(
     Path(project_id): Path<i64>,
     Json(payload): Json<CreateInvitationRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let actor_membership = require_permission(
+    require_permission(
         &state.db,
         project_id,
         auth_session.user.id,
         Permission::MembersManage,
     )
     .await?;
-    let (_, roles) = crate::authz::load_membership_roles(&state.db, &actor_membership).await?;
-    let actor_role_ids = crate::authz::membership_role_ids(&actor_membership)?;
-    let actor_is_owner = crate::authz::is_owner_assignment(&roles, &actor_role_ids);
 
     let kind = match payload.kind.trim().to_lowercase().as_str() {
         "email" => "email".to_owned(),
@@ -231,7 +229,7 @@ pub async fn create_invitation(
     };
 
     let (role_ids, top_name) =
-        validate_invitation_roles(&state, project_id, actor_is_owner, &payload.role_ids).await?;
+        validate_invitation_roles(&state, project_id, &payload.role_ids).await?;
     let max_usages = if kind == "email" {
         Some(1)
     } else {

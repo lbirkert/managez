@@ -4,7 +4,6 @@
 	import { page } from '$app/state';
 	import { Check, Copy, Pencil, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
-	import AvatarControls from '#lib/AvatarControls.svelte';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -56,6 +55,11 @@
 
 	const machineName = $derived(resource ? resource.name : agent?.name ?? '');
 	const machineAvatar = $derived(resource ? resource.avatar_url : agent?.avatar_url);
+
+	function updateMachineAvatar(url: string) {
+		if (resource) setResourceAvatar(resource.id, url);
+		else if (agent) setAgentAvatar(agent.id, url);
+	}
 	const machineOnline = $derived(
 		resource ? Boolean(agent?.online) && resource.state === 'running' : Boolean(agent?.online)
 	);
@@ -1075,7 +1079,15 @@
 {:else}
 	<section class="section-head">
 		<div class="machine-title">
-			<Avatar name={machineName} url={machineAvatar} size={38} />
+			<Avatar
+				name={machineName}
+				url={machineAvatar}
+				size={26}
+				kind={resource ? 'resource' : 'agent'}
+				ownerId={resource ? resource.id : agent.id}
+				onchange={updateMachineAvatar}
+				disabled={!canManageAgents}
+			/>
 			<div class="machine-ident">
 				<div class="machine-name-line">
 					{#if canManageAgents}
@@ -1324,29 +1336,6 @@
 					? `${formatBytes(latestSample.disk_used_bytes)} / ${formatBytes(latestSample.disk_total_bytes)}`
 					: ''}
 			/>
-		</div>
-	{/if}
-
-	{#if canManageAgents}
-		<div class="card">
-			<h3>Machine avatar</h3>
-			{#if resource}
-				<AvatarControls
-					kind="resource"
-					ownerId={resource.id}
-					name={machineName}
-					url={resource.avatar_url}
-					onchange={(url) => setResourceAvatar(resource.id, url)}
-				/>
-			{:else}
-				<AvatarControls
-					kind="agent"
-					ownerId={agent.id}
-					name={agent.name}
-					url={agent.avatar_url}
-					onchange={(url) => setAgentAvatar(agent.id, url)}
-				/>
-			{/if}
 		</div>
 	{/if}
 

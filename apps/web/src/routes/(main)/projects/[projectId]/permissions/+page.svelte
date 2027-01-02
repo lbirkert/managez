@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Pencil, Trash2 } from '@lucide/svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
 	import PermissionRules from '#lib/PermissionRules.svelte';
@@ -37,6 +38,12 @@
 	};
 
 	type Selection = { kind: 'role'; id: string } | { kind: 'user'; id: string };
+	type EntityOption = {
+		kind: 'role' | 'user';
+		id: string;
+		label: string;
+		sublabel?: string;
+	};
 
 	const projectId = $derived(page.params.projectId ?? '');
 	const project = $derived(
@@ -54,13 +61,23 @@
 
 	let selected = $state<Selection | null>(null);
 	let newRoleName = $state('');
-	let roleNameDraft = $state('');
+	let roleSearch = $state('');
+	let entityQuery = $state('');
+	let selectorFocused = $state(false);
+	let selectorInput: HTMLInputElement | undefined;
+	let dragRoleId = $state<string | null>(null);
+	let dragOverRoleId = $state<string | null>(null);
 
 	let loadedProjectId = '';
 
 	const customRoles = $derived(
 		roles.filter((role) => !role.owner && !role.member)
 	);
+	const visibleRoles = $derived.by(() => {
+		const query = roleSearch.trim().replace(/^@/, '').toLowerCase();
+		if (!query) return roles;
+		return roles.filter((role) => role.name.toLowerCase().includes(query));
+	});
 	const sortedMembers = $derived(
 		[...members].sort((a, b) => {
 			if (a.display_name !== b.display_name) {
@@ -75,6 +92,34 @@
 	const selectedMember = $derived(
 		selected?.kind === 'user' ? members.find((m) => m.user_id === selected?.id) ?? null : null
 	);
+	const selectedLabel = $derived(
+		selectedRole ? `@${selectedRole.name}` : selectedMember ? selectedMember.email : ''
+	);
+	const entityOptions = $derived.by(() => {
+		const query = entityQuery.trim().replace(/^@/, '').toLowerCase();
+		const roleOptions: EntityOption[] = roles
+			.filter((role) => !query || role.name.toLowerCase().includes(query))
+			.map((role) => ({
+				kind: 'role' as const,
+				id: role.id,
+				label: `@${role.name}`,
+				sublabel: role.owner ? 'Owner' : role.member ? 'Member' : undefined
+			}));
+		const memberOptions: EntityOption[] = sortedMembers
+			.filter(
+				(member) =>
+					!query ||
+					member.email.toLowerCase().includes(query) ||
+					(member.display_name || '').toLowerCase().includes(query)
+			)
+			.map((member) => ({
+				kind: 'user' as const,
+				id: member.user_id,
+				label: member.email,
+				sublabel: member.display_name || undefined
+			}));
+		return [...roleOptions, ...memberOptions];
+	});
 	const allAllowRules = $derived(
 		PERMISSION_OPTIONS.map((option) => ({
 			permission: option.value,
@@ -87,6 +132,8 @@
 		if (loadedProjectId === projectId) return;
 		loadedProjectId = projectId;
 		selected = null;
+		roleSearch = '';
+		entityQuery = '';
 		if (!canRead) {
 			members = [];
 			roles = [];
@@ -96,9 +143,8 @@
 	});
 
 	$effect(() => {
-		if (selected?.kind === 'role') {
-			roleNameDraft = selectedRole?.name ?? '';
-		}
+		const label = selectedLabel;
+		if (!selectorFocused) entityQuery = label;
 	});
 
 	function chooseFallback() {
@@ -132,13 +178,46 @@
 			members = membersPayload.members;
 			roles = rolesPayload.roles;
 			chooseFallback();
-			if (selected?.kind === 'role') {
-				roleNameDraft = roles.find((role) => role.id === selected?.id)?.name ?? '';
-			}
 		} catch {
 			loadError = 'API unreachable';
 		} finally {
 			if (!silent) loading = false;
+		}
+	}
+
+	function handleSelectorFocus() {
+		selectorFocused = true;
+		entityQuery = '';
+	}
+
+	function handleSelectorBlur() {
+		selectorFocused = false;
+		entityQuery = selectedLabel;
+	}
+
+	function selectEntity(option: EntityOption) {
+		selected = { kind: option.kind, id: option.id };
+		selectorFocused = false;
+		entityQuery = option.label;
+		actionError = '';
+	}
+
+	function selectRole(role: RoleInfo) {
+		selected = { kind: 'role', id: role.id };
+		selectorFocused = false;
+		entityQuery = `@${role.name}`;
+		actionError = '';
+	}
+
+	function handleSelectorKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			selectorFocused = false;
+			entityQuery = selectedLabel;
+			selectorInput?.blur();
+		} else if (event.key === 'Enter' && selectorFocused && entityOptions[0]) {
+			event.preventDefault();
+			selectEntity(entityOptions[0]);
 		}
 	}
 
@@ -159,6 +238,8 @@
 			const payload = (await res.json()) as { role: RoleInfo };
 			newRoleName = '';
 			selected = { kind: 'role', id: payload.role.id };
+			selectorFocused = false;
+			entityQuery = `@${payload.role.name}`;
 			await loadAll(true);
 		} catch {
 			actionError = 'API unreachable';
@@ -167,8 +248,7 @@
 		}
 	}
 
-	async function renameRole(role: RoleInfo) {
-		const name = roleNameDraft.trim();
+	async function renameRole(role: RoleInfo, name: string) {
 		if (!name || name === role.name || busy || !projectId) return;
 		busy = true;
 		actionError = '';
@@ -187,6 +267,13 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function askRenameRole(role: RoleInfo) {
+		if (busy) return;
+		const value = window.prompt('Rename role', role.name);
+		if (value === null) return;
+		await renameRole(role, value.trim());
 	}
 
 	async function deleteRole(role: RoleInfo) {
@@ -208,7 +295,7 @@
 				actionError = await responseError(res, 'Could not delete role');
 				return;
 			}
-			selected = null;
+			if (selected?.kind === 'role' && selected.id === role.id) selected = null;
 			await Promise.all([loadAll(true), loadMe(true)]);
 		} catch {
 			actionError = 'API unreachable';
@@ -217,13 +304,8 @@
 		}
 	}
 
-	async function moveRole(role: RoleInfo, direction: -1 | 1) {
+	async function reorderRoles(order: string[]) {
 		if (!projectId || busy) return;
-		const order = customRoles.map((item) => item.id);
-		const index = order.indexOf(role.id);
-		const nextIndex = index + direction;
-		if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
-		[order[index], order[nextIndex]] = [order[nextIndex], order[index]];
 		busy = true;
 		actionError = '';
 		try {
@@ -243,6 +325,46 @@
 		} finally {
 			busy = false;
 		}
+	}
+
+	function startRoleDrag(role: RoleInfo, event: DragEvent) {
+		if (!canManage || role.owner || role.member || busy) {
+			event.preventDefault();
+			return;
+		}
+		dragRoleId = role.id;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = 'move';
+			event.dataTransfer.setData('text/plain', role.id);
+		}
+	}
+
+	function overRoleDrop(role: RoleInfo, event: DragEvent) {
+		if (!dragRoleId || role.owner || role.member || dragRoleId === role.id) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+		dragOverRoleId = role.id;
+	}
+
+	function dropOnRole(role: RoleInfo, event: DragEvent) {
+		event.preventDefault();
+		const sourceId = dragRoleId ?? event.dataTransfer?.getData('text/plain') ?? null;
+		dragOverRoleId = null;
+		dragRoleId = null;
+		if (!sourceId || sourceId === role.id) return;
+		const order = customRoles.map((item) => item.id);
+		const sourceIndex = order.indexOf(sourceId);
+		const targetIndex = order.indexOf(role.id);
+		if (sourceIndex < 0 || targetIndex < 0) return;
+		order.splice(sourceIndex, 1);
+		const adjustedTarget = order.indexOf(role.id);
+		order.splice(sourceIndex < targetIndex ? adjustedTarget + 1 : adjustedTarget, 0, sourceId);
+		void reorderRoles(order);
+	}
+
+	function endRoleDrag() {
+		dragRoleId = null;
+		dragOverRoleId = null;
 	}
 
 	async function saveRoleRules(role: RoleInfo, rules: PermissionRule[]) {
@@ -274,10 +396,6 @@
 			return 'API unreachable';
 		}
 	}
-
-	async function readonlySave() {
-		return null;
-	}
 </script>
 
 {#if !project}
@@ -293,13 +411,49 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
-	<section class="section-head">
+	<section class="section-head permissions-head">
 		<div>
 			<h2>Permissions</h2>
-			<p class="muted">
-				Choose a role or member, then set each permission to Deny, Allow or None. Higher
-				roles override lower roles.
-			</p>
+		</div>
+		<div class="entity-selector">
+			<input
+				bind:this={selectorInput}
+				class="entity-selector-input"
+				type="text"
+				bind:value={entityQuery}
+				placeholder="Search role or member…"
+				aria-label="Select role or member"
+				autocomplete="off"
+				role="combobox"
+				aria-expanded={selectorFocused}
+				onfocus={handleSelectorFocus}
+				onblur={handleSelectorBlur}
+				onkeydown={handleSelectorKeydown}
+			/>
+			{#if selectorFocused}
+				<div class="entity-selector-menu" role="listbox">
+					{#if entityOptions.length === 0}
+						<p class="muted small selector-empty">No matches</p>
+					{:else}
+						{#each entityOptions as option (`${option.kind}:${option.id}`)}
+							<button
+								type="button"
+								class="entity-selector-option"
+								class:active={selected?.kind === option.kind && selected.id === option.id}
+								role="option"
+								aria-selected={selected?.kind === option.kind && selected.id === option.id}
+								onmousedown={(event) => event.preventDefault()}
+								onclick={() => selectEntity(option)}
+							>
+								<span class="entity-selector-label">{option.label}</span>
+								{#if option.sublabel}
+									<span class="muted small">{option.sublabel}</span>
+								{/if}
+							</button>
+						{/each}
+					{/if}
+				</div>
+			{/if}
 		</div>
 	</section>
 
@@ -310,192 +464,127 @@
 		<p class="error">{actionError}</p>
 	{/if}
 
-	<div class="permissions-layout">
-		<aside class="card permissions-sidebar">
-			<div class="permissions-sidebar-head">
-				<h3>Roles</h3>
-				{#if canManage}
-					<form class="role-create-form" onsubmit={(event) => { event.preventDefault(); void createRole(); }}>
-						<input
-							type="text"
-							placeholder="new-role"
-							bind:value={newRoleName}
-							aria-label="New role name"
-						/>
-						<button type="submit" class="secondary small-btn" disabled={busy || !newRoleName.trim()}>
-							Add
+	<section class="card roles-card">
+		<div class="roles-toolbar">
+			<h3>Roles</h3>
+			<input
+				class="search-input"
+				type="search"
+				placeholder="Search roles"
+				aria-label="Search roles"
+				bind:value={roleSearch}
+			/>
+			{#if canManage}
+				<form
+					class="role-create-form"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void createRole();
+					}}
+				>
+					<input
+						type="text"
+						placeholder="New role"
+						bind:value={newRoleName}
+						aria-label="New role name"
+					/>
+					<button type="submit" class="secondary small-btn" disabled={busy || !newRoleName.trim()}>
+						Add
+					</button>
+				</form>
+			{/if}
+		</div>
+
+		{#if loading && roles.length === 0}
+			<p class="muted small">Loading…</p>
+		{:else if visibleRoles.length === 0}
+			<p class="muted small">No roles match your search.</p>
+		{:else}
+			<div class="role-list" role="list">
+				{#each visibleRoles as role (role.id)}
+					{@const isCustom = !role.owner && !role.member}
+					<div
+						class="role-list-row"
+						class:draggable={canManage && isCustom}
+						class:dragging={dragRoleId === role.id}
+						class:drag-over={dragOverRoleId === role.id}
+						class:selected={selected?.kind === 'role' && selected.id === role.id}
+						draggable={canManage && isCustom}
+						role="listitem"
+						ondragstart={(event) => startRoleDrag(role, event)}
+						ondragover={(event) => overRoleDrop(role, event)}
+						ondrop={(event) => dropOnRole(role, event)}
+						ondragend={endRoleDrag}
+					>
+						<button type="button" class="role-list-select" onclick={() => selectRole(role)}>
+							<span class="role-at">@</span>
+							<span class="role-list-name">{role.name}</span>
 						</button>
-					</form>
-				{/if}
+						{#if canManage && isCustom}
+							<div class="role-list-actions">
+								<button
+									type="button"
+									class="icon-button"
+									title="Edit role"
+									aria-label={`Edit ${role.name}`}
+									disabled={busy}
+									onclick={() => askRenameRole(role)}
+								>
+									<Pencil size={14} strokeWidth={2} aria-hidden="true" />
+								</button>
+								<button
+									type="button"
+									class="icon-button danger-icon"
+									title="Remove role"
+									aria-label={`Remove ${role.name}`}
+									disabled={busy}
+									onclick={() => deleteRole(role)}
+								>
+									<Trash2 size={14} strokeWidth={2} aria-hidden="true" />
+								</button>
+							</div>
+						{/if}
+					</div>
+				{/each}
 			</div>
+		{/if}
+	</section>
 
-			{#if loading && roles.length === 0}
-				<p class="muted small">Loading…</p>
-			{:else}
-				<div class="entity-list">
-					{#each roles as role (role.id)}
-						<div class="entity-list-item role-entity-item">
-							<button
-								type="button"
-								class={`entity-list-button${selected?.kind === 'role' && selected.id === role.id ? ' active' : ''}`}
-								onclick={() => (selected = { kind: 'role', id: role.id })}
-							>
-								<span class="role-at">@</span>
-								<span class="entity-list-name">{role.name}</span>
-								{#if role.owner}
-									<span class="badge">fixed</span>
-								{:else if role.member}
-									<span class="badge">default</span>
-								{/if}
-							</button>
-							{#if canManage && !role.owner && !role.member}
-								<div class="role-order-actions">
-									<button
-										type="button"
-										class="secondary tiny-btn"
-										title="Move role up"
-										disabled={busy || customRoles[0]?.id === role.id}
-										onclick={() => moveRole(role, -1)}
-									>
-										↑
-									</button>
-									<button
-										type="button"
-										class="secondary tiny-btn"
-										title="Move role down"
-										disabled={busy || customRoles[customRoles.length - 1]?.id === role.id}
-										onclick={() => moveRole(role, 1)}
-									>
-										↓
-									</button>
-								</div>
-							{/if}
-						</div>
-					{/each}
-				</div>
-
-				<div class="permissions-sidebar-head members-head">
-					<h3>Members</h3>
-				</div>
-				<div class="entity-list">
-					{#each sortedMembers as member (member.user_id)}
-						<button
-							type="button"
-							class={`entity-list-button entity-member-button${selected?.kind === 'user' && selected.id === member.user_id ? ' active' : ''}`}
-							onclick={() => (selected = { kind: 'user', id: member.user_id })}
-						>
-							<Avatar
-								name={member.display_name || member.email}
-								url={member.avatar_url}
-								size={22}
-							/>
-							<span class="entity-list-member-text">
-								<span class="entity-list-name">{member.display_name || member.email}</span>
-								<span class="muted tiny-text">
-									{member.is_guest ? 'Guest' : member.email}
-								</span>
-							</span>
-						</button>
-					{/each}
-				</div>
-			{/if}
-		</aside>
-
-		<section class="card permissions-main">
-			{#if selectedRole}
-				<div class="permissions-main-head">
+	<section class="card permissions-main">
+		{#if selectedRole}
+			<div class="permissions-main-head">
+				<h3>@{selectedRole.name}</h3>
+			</div>
+			<PermissionRules
+				rules={selectedRole.owner ? allAllowRules : selectedRole.rules}
+				canEdit={canManage && !selectedRole.owner}
+				disableNone={selectedRole.member}
+				onsave={(rules) => saveRoleRules(selectedRole, rules)}
+			/>
+		{:else if selectedMember}
+			{@const isOwnerMember = selectedMember.role === 'owner'}
+			<div class="permissions-main-head">
+				<div class="member-heading">
+					<Avatar
+						name={selectedMember.display_name || selectedMember.email}
+						url={selectedMember.avatar_url}
+						size={28}
+					/>
 					<div>
-						<h3>@{selectedRole.name}</h3>
-						<p class="muted small">
-							{#if selectedRole.owner}
-								Project owners always have every permission. This role cannot be modified.
-							{:else if selectedRole.member}
-								Default role for every member. These permissions apply before assigned roles.
-							{:else}
-								Custom role. Position {selectedRole.position} in the precedence order.
-							{/if}
-						</p>
+						<h3>{selectedMember.display_name || selectedMember.email}</h3>
+						<span class="muted small">{selectedMember.email}</span>
 					</div>
-					{#if canManage && !selectedRole.owner && !selectedRole.member}
-						<div class="role-edit-actions">
-							<input
-								type="text"
-								aria-label="Role name"
-								bind:value={roleNameDraft}
-								onkeydown={(event) => {
-									if (event.key === 'Enter') {
-										event.preventDefault();
-										void renameRole(selectedRole);
-									}
-								}}
-							/>
-							<button
-								type="button"
-								class="secondary small-btn"
-								disabled={busy || !roleNameDraft.trim() || roleNameDraft.trim() === selectedRole.name}
-								onclick={() => renameRole(selectedRole)}
-							>
-								Rename
-							</button>
-							<button
-								type="button"
-								class="danger small-btn"
-								disabled={busy}
-								onclick={() => deleteRole(selectedRole)}
-							>
-								Delete
-							</button>
-						</div>
-					{/if}
 				</div>
-
-				<PermissionRules
-					rules={selectedRole.owner ? allAllowRules : selectedRole.rules}
-					canEdit={canManage && !selectedRole.owner}
-					onsave={(rules) => saveRoleRules(selectedRole, rules)}
-				/>
-			{:else if selectedMember}
-				{@const isOwnerMember = selectedMember.role === 'owner'}
-				<div class="permissions-main-head">
-					<div class="member-heading">
-						<Avatar
-							name={selectedMember.display_name || selectedMember.email}
-							url={selectedMember.avatar_url}
-							size={32}
-						/>
-						<div>
-							<h3>{selectedMember.display_name || selectedMember.email}</h3>
-							<p class="muted small">
-								{selectedMember.is_guest ? 'Guest account' : selectedMember.email}
-								{#if !isOwnerMember}
-									· Role: @{selectedMember.role}
-								{/if}
-							</p>
-						</div>
-					</div>
-					{#if isOwnerMember}
-						<p class="muted small">Project owners always have every permission.</p>
-					{:else if !canManage}
-						<p class="muted small">
-							You need the Manage permissions permission to edit member overrides.
-						</p>
-					{:else}
-						<p class="muted small">
-							Member overrides are applied after all role permissions.
-						</p>
-					{/if}
-				</div>
-
-				<PermissionRules
-					rules={isOwnerMember ? allAllowRules : selectedMember.permission_rules}
-					canEdit={canManage && !isOwnerMember}
-					onsave={(rules) => saveMemberRules(selectedMember, rules)}
-				/>
-			{:else}
-				<div class="empty compact-empty">
-					<p class="muted">Select a role or member to view and edit permissions.</p>
-				</div>
-			{/if}
-		</section>
-	</div>
+			</div>
+			<PermissionRules
+				rules={isOwnerMember ? allAllowRules : selectedMember.permission_rules}
+				canEdit={canManage && !isOwnerMember}
+				onsave={(rules) => saveMemberRules(selectedMember, rules)}
+			/>
+		{:else}
+			<div class="empty compact-empty">
+				<p class="muted">Search for a role or member to edit its permissions.</p>
+			</div>
+		{/if}
+	</section>
 {/if}

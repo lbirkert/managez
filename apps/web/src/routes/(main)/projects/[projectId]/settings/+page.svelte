@@ -3,7 +3,6 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
-	import AvatarControls from '#lib/AvatarControls.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		api,
@@ -162,7 +161,15 @@
 	<section class="section-head">
 		<div>
 			<div class="machine-title">
-				<Avatar name={project.project_name} url={project.icon_url} size={34} />
+				<Avatar
+					name={project.project_name}
+					url={project.icon_url}
+					size={26}
+					kind="project"
+					ownerId={project.project_id}
+					onchange={(url) => setProjectIcon(project.project_id, url)}
+					disabled={!canManageProject}
+				/>
 				{#if canManageProject}
 					<input
 						class="machine-title-input"
@@ -192,19 +199,6 @@
 			{/if}
 		</div>
 	</section>
-
-	{#if canManageProject}
-		<div class="card">
-			<h3>Project icon</h3>
-			<AvatarControls
-				kind="project"
-				ownerId={project.project_id}
-				name={project.project_name}
-				url={project.icon_url}
-				onchange={(url) => setProjectIcon(project.project_id, url)}
-			/>
-		</div>
-	{/if}
 
 	<div class="card">
 		<h3>Details</h3>
