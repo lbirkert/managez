@@ -1,0 +1,10 @@
+[package]
+name = "managez-email"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+mrml.workspace = true
+thiserror.workspace = true

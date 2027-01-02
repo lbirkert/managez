@@ -60,14 +60,13 @@ pub async fn send_verification_mail(state: &AppState, user: &user::Model) -> Res
         .await
         .map_err(|e| format!("create token: {e:?}"))?;
     let base = mail::app_base_url(&state.config, &settings);
-    mail::send_mail(
-        &state.config,
-        &settings,
-        &user.email,
-        "Verify your managez email address",
-        &mail::verification_body(&base, &token),
-    )
-    .await
+    let email = managez_email::verify_email(managez_email::VerifyEmail {
+        base_url: &base,
+        token: &token,
+        display_name: &user.display_name,
+    })
+    .map_err(|err| format!("render verification email: {err}"))?;
+    mail::send_mail(&state.config, &settings, &user.email, &email).await
 }
 
 pub async fn email_verification_required(state: &AppState, user: &user::Model) -> ApiResult<bool> {
@@ -195,15 +194,18 @@ pub async fn forgot_password(
             )
             .await?;
             let base = mail::app_base_url(&state.config, &settings);
-            if let Err(err) = mail::send_mail(
-                &state.config,
-                &settings,
-                &user.email,
-                "Reset your managez password",
-                &mail::password_reset_body(&base, &token),
-            )
-            .await
-            {
+            let email = match managez_email::password_reset(managez_email::PasswordResetEmail {
+                base_url: &base,
+                token: &token,
+                display_name: &user.display_name,
+            }) {
+                Ok(email) => email,
+                Err(err) => {
+                    tracing::error!(error = %err, user_id = user.id, "failed to render password reset mail");
+                    return Ok(Json(json!({ "ok": true })));
+                }
+            };
+            if let Err(err) = mail::send_mail(&state.config, &settings, &user.email, &email).await {
                 tracing::error!(error = %err, user_id = user.id, "failed to send password reset mail");
             }
         }

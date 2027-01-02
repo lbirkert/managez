@@ -16,6 +16,7 @@ The workspace requires a running PostgreSQL database for the server. Set
 crates/
   managez-core/       shared types, protocol, snowflake IDs, permissions
   managez-db/         SeaORM entities and connection setup
+  managez-email/      MJML email templates and renderers
   managez-migration/  migrations
   managez-providers/  provider trait and legacy direct provider stubs
   managez-server/     Axum API, WebSockets, static serving

@@ -7,7 +7,7 @@ Central HTTP and WebSocket server for managez: authentication, projects and perm
 - `src/auth.rs`, `authz.rs`, `session.rs`, `config_auth.rs`, `settings.rs` — auth, permissions, sessions and settings
 - `src/security/` — password/token helpers (`auth.rs`) and WebAuthn setup
 - `src/agent_hub.rs` — pending agent RPC and console session hubs
-- `src/mail.rs` — SMTP mail delivery
+- `src/mail.rs` — SMTP mail delivery for rendered emails
 - `src/routes/` — HTTP/WebSocket handlers:
   - `agents.rs` and `agents/{console,docker,files,records,scripts}.rs` — machines, consoles, Docker, files and install scripts
   - `projects.rs` and `projects/{members,roles,guest,dismiss,invitations}.rs` — projects, permissions and invitations

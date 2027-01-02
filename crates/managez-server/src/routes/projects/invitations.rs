@@ -1,7 +1,9 @@
 //! Project invitation endpoints (email invitations and reusable invite links).
 
+use managez_email::ProjectInvitationEmail;
+
 use super::*;
-use crate::mail::{app_base_url, invitation_body, send_mail};
+use crate::mail::{app_base_url, send_mail};
 use crate::settings::load_settings;
 
 #[derive(Debug, Serialize)]
@@ -275,24 +277,24 @@ pub async fn create_invitation(
             .one(&state.db)
             .await?
         {
-            let body = invitation_body(
-                &app_base_url(&state.config, &settings),
-                &token,
-                &project.name,
-                &auth_session.user.display_name,
-            );
-            match send_mail(
-                &state.config,
-                &settings,
-                &email,
-                &format!("You've been invited to {}", project.name),
-                &body,
-            )
-            .await
-            {
-                Ok(()) => mail_sent = true,
+            let base = app_base_url(&state.config, &settings);
+            let email_input = ProjectInvitationEmail {
+                base_url: &base,
+                token: &token,
+                project_name: &project.name,
+                inviter_name: &auth_session.user.display_name,
+            };
+            match managez_email::project_invitation(email_input) {
+                Ok(rendered) => {
+                    match send_mail(&state.config, &settings, &email, &rendered).await {
+                        Ok(()) => mail_sent = true,
+                        Err(err) => {
+                            tracing::warn!(error = %err, invitation_id, "failed to send invitation mail");
+                        }
+                    }
+                }
                 Err(err) => {
-                    tracing::warn!(error = %err, invitation_id, "failed to send invitation mail");
+                    tracing::warn!(error = %err, invitation_id, "failed to render invitation mail");
                 }
             }
         }

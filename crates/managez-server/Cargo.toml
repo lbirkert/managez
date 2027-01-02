@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 managez-core.workspace = true
 managez-db.workspace = true
+managez-email.workspace = true
 managez-providers.workspace = true
 
 anyhow.workspace = true

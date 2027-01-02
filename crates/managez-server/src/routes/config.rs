@@ -170,15 +170,12 @@ pub async fn test_mail(
             "a valid recipient email is required".to_owned(),
         ));
     }
-    mail::send_mail(
-        &state.config,
-        &settings,
-        to,
-        "managez test email",
-        "This is a test message from your managez server. Mail is configured correctly.",
-    )
-    .await
-    .map_err(ApiError::Validation)?;
+    let base_url = mail::app_base_url(&state.config, &settings);
+    let email = managez_email::test_email(&base_url)
+        .map_err(|err| ApiError::Validation(format!("failed to render test email: {err}")))?;
+    mail::send_mail(&state.config, &settings, to, &email)
+        .await
+        .map_err(ApiError::Validation)?;
     Ok(Json(json!({ "ok": true })))
 }
 

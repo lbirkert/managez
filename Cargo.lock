@@ -1340,6 +1340,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ac312ad587ffc81c0295a636520aff8b16a5f925c2a9f6a6b2f40453c25b1bc"
 
 [[package]]
+name = "enum-as-inner"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0359ee92f81184d7985519e474bda2a5738476334edd3746c9b1265c067afe70"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1725,6 +1737,12 @@ dependencies = [
  "libc",
  "windows-link 0.2.1",
 ]
+
+[[package]]
+name = "htmlparser"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48ce8546b993eaf241d69ded33b1be6d205dd9857ec879d9d18bd05d3676e144"
 
 [[package]]
 name = "http"
@@ -2412,6 +2430,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "managez-email"
+version = "0.1.0"
+dependencies = [
+ "mrml",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "managez-migration"
 version = "0.1.0"
 dependencies = [
@@ -2446,6 +2472,7 @@ dependencies = [
  "lettre",
  "managez-core",
  "managez-db",
+ "managez-email",
  "managez-providers",
  "md-5 0.10.6",
  "rand 0.8.8",
@@ -2580,6 +2607,19 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "mrml"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "047bbe35e5c5b05208318edcb42fae3f56c4890b01cd6318124b63e1b53d996c"
+dependencies = [
+ "enum-as-inner",
+ "htmlparser",
+ "indexmap 2.15.0",
+ "rustc-hash",
+ "thiserror 2.0.27",
 ]
 
 [[package]]

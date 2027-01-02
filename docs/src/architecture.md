@@ -14,6 +14,7 @@ Supporting crates:
 - `managez-core` — shared protocol types, snowflake IDs, permissions, provider
   trait and error types.
 - `managez-db` — SeaORM entities and connection setup.
+- `managez-email` — MJML email templates and HTML/plain-text renderers.
 - `managez-migration` — versioned database migrations.
 - `managez-providers` — provider abstraction and legacy direct provider stubs.
 
