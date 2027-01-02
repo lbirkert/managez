@@ -1,7 +1,8 @@
 //! Network interface and listening-service discovery for host pages.
 
+#[cfg(target_os = "linux")]
 use std::collections::HashMap;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 
 use managez_core::{NetworkDevice, NetworkService};
