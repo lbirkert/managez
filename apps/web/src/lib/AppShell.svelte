@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { FolderKanban, Server, ShieldCheck, Users } from '@lucide/svelte';
+	import { ArrowLeft, FolderKanban, Server, ShieldCheck, Users } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
 	import Popup from '#lib/Popup.svelte';
@@ -48,6 +48,9 @@
 	}
 
 	const projectBase = $derived(activeProjectId ? `/projects/${activeProjectId}` : '');
+	const showProjectNav = $derived(
+		Boolean(activeProjectId && project && path !== '/projects' && path !== '/projects/new')
+	);
 	const canReadPermissions = $derived(hasPermission(project, 'members.read'));
 	const canReadAgents = $derived(hasPermission(project, 'agents.read'));
 	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
@@ -117,35 +120,12 @@
 			<h1>managez</h1>
 		</a>
 
-		<nav class="sidebar-nav" aria-label="Navigation">
-			<a
-				class={`sidebar-item${path === '/projects' || path === '/projects/new' ? ' active' : ''}`}
-				href="/projects"
-				title="Projects"
-			>
-				<FolderKanban class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
-				<span class="sidebar-label">Projects</span>
-				<span class="nav-count">{me.projects.length}</span>
-			</a>
-			<div class="sidebar-tree-children" aria-label="Projects">
-				{#if me.projects.length === 0}
-					<p class="sidebar-empty muted small">No projects yet.</p>
-				{:else}
-					{#each me.projects as item (item.project_id)}
-						<a
-							class={`sidebar-item sidebar-machine sidebar-project-item${activeProjectId === item.project_id && path !== `/projects/${item.project_id}/settings` ? ' active' : ''}`}
-							href={`/projects/${item.project_id}/machines`}
-							title={item.project_name}
-						>
-							<Avatar name={item.project_name} url={item.icon_url} size={20} />
-							<span class="sidebar-machine-name">{item.project_name}</span>
-						</a>
-					{/each}
-				{/if}
-			</div>
-
-			{#if activeProjectId && project}
-				<div class="sidebar-divider" role="separator"></div>
+		{#if showProjectNav && project}
+			<nav class="sidebar-nav" aria-label="Project sections">
+				<a class="sidebar-item sidebar-back" href="/projects" title="Back to Projects">
+					<ArrowLeft class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+					<span class="sidebar-label">Back to Projects</span>
+				</a>
 				<a
 					class={`sidebar-item sidebar-project-link${path === `${projectBase}/settings` ? ' active' : ''}`}
 					href={`${projectBase}/settings`}
@@ -233,8 +213,36 @@
 						{/if}
 					</div>
 				{/if}
-			{/if}
-		</nav>
+			</nav>
+		{:else}
+			<nav class="sidebar-nav" aria-label="Navigation">
+				<a
+					class={`sidebar-item${path === '/projects' || path === '/projects/new' ? ' active' : ''}`}
+					href="/projects"
+					title="Projects"
+				>
+					<FolderKanban class="nav-icon" size={15} strokeWidth={1.8} aria-hidden="true" />
+					<span class="sidebar-label">Projects</span>
+					<span class="nav-count">{me.projects.length}</span>
+				</a>
+				<div class="sidebar-tree-children" aria-label="Projects">
+					{#if me.projects.length === 0}
+						<p class="sidebar-empty muted small">No projects yet.</p>
+					{:else}
+						{#each me.projects as item (item.project_id)}
+							<a
+								class={`sidebar-item sidebar-machine sidebar-project-item${activeProjectId === item.project_id && path !== `/projects/${item.project_id}/settings` ? ' active' : ''}`}
+								href={`/projects/${item.project_id}/machines`}
+								title={item.project_name}
+							>
+								<Avatar name={item.project_name} url={item.icon_url} size={20} />
+								<span class="sidebar-machine-name">{item.project_name}</span>
+							</a>
+						{/each}
+					{/if}
+				</div>
+			</nav>
+		{/if}
 
 		<div class="sidebar-footer">
 			<button

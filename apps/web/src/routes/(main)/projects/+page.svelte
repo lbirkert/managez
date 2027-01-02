@@ -152,25 +152,23 @@
 	<div>
 		<h2>Projects</h2>
 	</div>
-	<div class="section-actions">
-		<input
-			class="search-input projects-search"
-			type="search"
-			placeholder="Search projects"
-			aria-label="Search projects"
-			bind:value={searchQuery}
-		/>
-		<button type="button" class="secondary" onclick={() => loadProjects()} disabled={loading}>
-			{loading ? 'Refreshing…' : 'Refresh'}
-		</button>
-		{#if !session.me?.user.is_guest}
-			<button type="button" onclick={openCreateDialog}>
-				<Plus size={14} strokeWidth={2.4} aria-hidden="true" />
-				Create
-			</button>
-		{/if}
-	</div>
 </section>
+
+<div class="projects-toolbar">
+	<input
+		class="search-input projects-search"
+		type="search"
+		placeholder="Search projects"
+		aria-label="Search projects"
+		bind:value={searchQuery}
+	/>
+	{#if !session.me?.user.is_guest}
+		<button type="button" onclick={openCreateDialog}>
+			<Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+			Create
+		</button>
+	{/if}
+</div>
 
 {#if error}
 	<p class="error">{error}</p>
