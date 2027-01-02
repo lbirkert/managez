@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { Plus } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import Avatar from '#lib/Avatar.svelte';
+	import Popup from '#lib/Popup.svelte';
 	import {
 		api,
 		createProject,
@@ -29,9 +31,28 @@
 	let newName = $state('');
 	let createBusy = $state(false);
 	let createError = $state('');
+	let createDialogOpen = $state(false);
+	let searchQuery = $state('');
 
-	const active = $derived(projects.filter((project) => !project.dismissed));
-	const dismissed = $derived(projects.filter((project) => project.dismissed));
+	const searchTerm = $derived(searchQuery.trim().toLowerCase());
+	const active = $derived(
+		projects.filter(
+			(project) =>
+				!project.dismissed &&
+				(!searchTerm ||
+					project.name.toLowerCase().includes(searchTerm) ||
+					project.slug.toLowerCase().includes(searchTerm))
+		)
+	);
+	const dismissed = $derived(
+		projects.filter(
+			(project) =>
+				project.dismissed &&
+				(!searchTerm ||
+					project.name.toLowerCase().includes(searchTerm) ||
+					project.slug.toLowerCase().includes(searchTerm))
+		)
+	);
 
 	onMount(() => {
 		void loadProjects();
@@ -55,6 +76,18 @@
 		}
 	}
 
+	function openCreateDialog() {
+		newName = '';
+		createError = '';
+		createDialogOpen = true;
+	}
+
+	function closeCreateDialog() {
+		if (createBusy) return;
+		createDialogOpen = false;
+		createError = '';
+	}
+
 	async function submitCreate(event: SubmitEvent) {
 		event.preventDefault();
 		const name = newName.trim();
@@ -68,6 +101,8 @@
 			return;
 		}
 		newName = '';
+		createError = '';
+		createDialogOpen = false;
 		await goto(`/projects/${result.project.id}/machines`);
 	}
 
@@ -116,36 +151,26 @@
 <section class="section-head">
 	<div>
 		<h2>Projects</h2>
-		<p class="muted">Projects group machines, permissions and provider connections.</p>
 	</div>
 	<div class="section-actions">
+		<input
+			class="search-input projects-search"
+			type="search"
+			placeholder="Search projects"
+			aria-label="Search projects"
+			bind:value={searchQuery}
+		/>
 		<button type="button" class="secondary" onclick={() => loadProjects()} disabled={loading}>
 			{loading ? 'Refreshing…' : 'Refresh'}
 		</button>
+		{#if !session.me?.user.is_guest}
+			<button type="button" onclick={openCreateDialog}>
+				<Plus size={14} strokeWidth={2.4} aria-hidden="true" />
+				Create
+			</button>
+		{/if}
 	</div>
 </section>
-
-{#if !session.me?.user.is_guest}
-	<form class="card project-create-form" onsubmit={submitCreate}>
-		<label>
-			New project name
-			<input
-				type="text"
-				required
-				maxlength="100"
-				placeholder="e.g. Production"
-				bind:value={newName}
-				autocomplete="organization"
-			/>
-		</label>
-		<button type="submit" disabled={createBusy}>
-			{createBusy ? 'Creating…' : 'Create project'}
-		</button>
-		{#if createError}
-			<p class="error">{createError}</p>
-		{/if}
-	</form>
-{/if}
 
 {#if error}
 	<p class="error">{error}</p>
@@ -156,8 +181,10 @@
 {:else}
 	{#if active.length === 0}
 		<div class="card empty">
-			<h3>No projects yet</h3>
-			<p class="muted">Create a project to start adding machines and permissions.</p>
+			<h3>{searchTerm ? 'No matching projects' : 'No projects yet'}</h3>
+			{#if !searchTerm}
+				<p class="muted">Create a project to start adding machines and permissions.</p>
+			{/if}
 		</div>
 	{:else}
 		<div class="project-cards">
@@ -232,3 +259,52 @@
 {#if session.me?.user.is_guest}
 	<p class="hint">You are browsing as a guest. Projects shared with guests are listed above.</p>
 {/if}
+
+<Popup
+	open={createDialogOpen}
+	title="Create project"
+	size="sm"
+	onclose={closeCreateDialog}
+>
+	<form
+		id="create-project-form"
+		class="popup-form"
+		onsubmit={(event) => {
+			event.preventDefault();
+			void submitCreate(event);
+		}}
+	>
+		<label>
+			Project name
+			<input
+				type="text"
+				required
+				maxlength="100"
+				placeholder="e.g. Production"
+				bind:value={newName}
+				autocomplete="organization"
+			/>
+		</label>
+		{#if createError}
+			<p class="error small">{createError}</p>
+		{/if}
+	</form>
+	{#snippet footer()}
+		<button
+			type="button"
+			class="secondary small-btn"
+			disabled={createBusy}
+			onclick={closeCreateDialog}
+		>
+			Cancel
+		</button>
+		<button
+			type="submit"
+			form="create-project-form"
+			class="small-btn"
+			disabled={createBusy || !newName.trim()}
+		>
+			{createBusy ? 'Creating…' : 'Create project'}
+		</button>
+	{/snippet}
+</Popup>
