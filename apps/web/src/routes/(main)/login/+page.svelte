@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AuthShell from '#lib/AuthShell.svelte';
+	import Popup from '#lib/Popup.svelte';
 	import { api, defaultProjectHref, loadMe, responseError, session } from '#lib/state.svelte.js';
 	import { getPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
@@ -22,6 +23,8 @@
 	let guestEnabled = $state(false);
 	let guestBusy = $state(false);
 	let guestName = $state('');
+	let guestDialogOpen = $state(false);
+	let guestError = $state('');
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
@@ -44,28 +47,40 @@
 		}
 	});
 
+	function openGuestDialog() {
+		guestName = '';
+		guestError = '';
+		guestDialogOpen = true;
+	}
+
+	function closeGuestDialog() {
+		if (guestBusy) return;
+		guestDialogOpen = false;
+		guestError = '';
+	}
+
 	async function continueAsGuest(event: SubmitEvent) {
 		event.preventDefault();
 		if (guestBusy) return;
 		const displayName = guestName.trim();
 		if (!displayName) {
-			error = 'Enter a display name to continue as guest';
+			guestError = 'Enter a display name to continue as guest';
 			return;
 		}
 		guestBusy = true;
-		error = '';
+		guestError = '';
 		try {
 			const res = await api('/api/auth/guest', {
 				method: 'POST',
 				body: JSON.stringify({ display_name: displayName })
 			});
 			if (!res.ok) {
-				error = await responseError(res, 'Guest access is unavailable');
+				guestError = await responseError(res, 'Guest access is unavailable');
 				return;
 			}
 			await finishLogin();
 		} catch {
-			error = 'API unreachable';
+			guestError = 'API unreachable';
 		} finally {
 			guestBusy = false;
 		}
@@ -333,24 +348,45 @@
 		</form>
 		{#if guestEnabled}
 			<div class="auth-divider"><span>or</span></div>
-			<form onsubmit={continueAsGuest}>
-				<p class="muted small">
-					Continue as a temporary guest. Enter a display name so others can recognize you.
-				</p>
-				<label>
-					Display name
-					<input
-						type="text"
-						required
-						maxlength="64"
-						bind:value={guestName}
-						autocomplete="nickname"
-					/>
-				</label>
-				<button type="submit" class="secondary" disabled={guestBusy || busy}>
-					{guestBusy ? 'Entering…' : 'Continue as guest'}
-				</button>
-			</form>
+			<button type="button" class="secondary" onclick={openGuestDialog} disabled={busy}>
+				Continue as guest
+			</button>
 		{/if}
 	{/if}
 </AuthShell>
+
+<Popup
+	open={guestDialogOpen}
+	title="Continue as guest"
+	size="sm"
+	onclose={closeGuestDialog}
+>
+	<form id="guest-form" class="popup-form" onsubmit={continueAsGuest}>
+		<label>
+			Display name
+			<input
+				type="text"
+				required
+				maxlength="64"
+				bind:value={guestName}
+				autocomplete="nickname"
+			/>
+		</label>
+		{#if guestError}
+			<p class="error">{guestError}</p>
+		{/if}
+	</form>
+	{#snippet footer()}
+		<button
+			type="button"
+			class="secondary small-btn"
+			disabled={guestBusy}
+			onclick={closeGuestDialog}
+		>
+			Cancel
+		</button>
+		<button type="submit" form="guest-form" class="small-btn" disabled={guestBusy || busy}>
+			{guestBusy ? 'Entering…' : 'Continue as guest'}
+		</button>
+	{/snippet}
+</Popup>

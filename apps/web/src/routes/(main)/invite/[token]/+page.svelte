@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import Popup from '#lib/Popup.svelte';
 	import {
 		api,
 		defaultProjectHref,
@@ -42,6 +43,8 @@
 	let resendBusy = $state(false);
 	let guestName = $state('');
 	let guestBusy = $state(false);
+	let guestDialogOpen = $state(false);
+	let guestError = $state('');
 
 	const inviteEmail = $derived(preview?.email ?? '');
 	const isEmailInvite = $derived(preview?.kind === 'email');
@@ -109,37 +112,49 @@
 		}
 	}
 
+	function openGuestDialog() {
+		guestName = '';
+		guestError = '';
+		guestDialogOpen = true;
+	}
+
+	function closeGuestDialog() {
+		if (guestBusy) return;
+		guestDialogOpen = false;
+		guestError = '';
+	}
+
 	async function joinAsGuest(event: SubmitEvent) {
 		event.preventDefault();
 		if (!token || guestBusy) return;
 		const name = guestName.trim();
 		if (!name) {
-			error = 'Enter a display name to join as guest';
+			guestError = 'Enter a display name to join as guest';
 			return;
 		}
 		guestBusy = true;
-		error = '';
+		guestError = '';
 		try {
 			const guestRes = await api('/api/auth/guest', {
 				method: 'POST',
 				body: JSON.stringify({ display_name: name })
 			});
 			if (!guestRes.ok) {
-				error = await responseError(guestRes, 'Guest access is unavailable');
+				guestError = await responseError(guestRes, 'Guest access is unavailable');
 				return;
 			}
 			const acceptRes = await api(`/api/invitations/${encodeURIComponent(token)}/accept`, {
 				method: 'POST'
 			});
 			if (!acceptRes.ok) {
-				error = await responseError(acceptRes, 'Could not accept invitation');
+				guestError = await responseError(acceptRes, 'Could not accept invitation');
 				return;
 			}
 			const payload = (await acceptRes.json()) as { project: { id: string } };
 			await loadMe(true);
 			await goto(`/projects/${payload.project.id}/machines`, { replaceState: true });
 		} catch {
-			error = 'API unreachable';
+			guestError = 'API unreachable';
 		} finally {
 			guestBusy = false;
 		}
@@ -336,26 +351,14 @@
 
 					{#if canGuestJoin}
 						<div class="auth-divider"><span>or</span></div>
-						<form class="invite-register-form" onsubmit={joinAsGuest}>
-							<p class="muted small">
-								Join without an account as a temporary guest. Enter a display name.
-							</p>
-							<label>
-								Display name
-								<input
-									type="text"
-									required
-									maxlength="64"
-									bind:value={guestName}
-									autocomplete="nickname"
-								/>
-							</label>
-							<div>
-								<button class="secondary" type="submit" disabled={guestBusy || busy}>
-									{guestBusy ? 'Joining…' : 'Join as guest'}
-								</button>
-							</div>
-						</form>
+						<button
+							class="secondary"
+							type="button"
+							disabled={guestBusy || busy}
+							onclick={openGuestDialog}
+						>
+							Join as guest
+						</button>
 					{/if}
 				{/if}
 				<p class="muted small">
@@ -367,3 +370,39 @@
 		{/if}
 	</div>
 </main>
+
+<Popup
+	open={guestDialogOpen}
+	title="Join as guest"
+	size="sm"
+	onclose={closeGuestDialog}
+>
+	<form id="guest-join-form" class="popup-form" onsubmit={joinAsGuest}>
+		<label>
+			Display name
+			<input
+				type="text"
+				required
+				maxlength="64"
+				bind:value={guestName}
+				autocomplete="nickname"
+			/>
+		</label>
+		{#if guestError}
+			<p class="error">{guestError}</p>
+		{/if}
+	</form>
+	{#snippet footer()}
+		<button
+			type="button"
+			class="secondary small-btn"
+			disabled={guestBusy}
+			onclick={closeGuestDialog}
+		>
+			Cancel
+		</button>
+		<button type="submit" form="guest-join-form" class="small-btn" disabled={guestBusy || busy}>
+			{guestBusy ? 'Joining…' : 'Join as guest'}
+		</button>
+	{/snippet}
+</Popup>
