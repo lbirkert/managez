@@ -322,16 +322,6 @@
 				<a class="link" href={forgotHref}>Forgot password?</a>
 			</div>
 		{:else}
-			{#if canUsePasskey && passkeyAvailable}
-				<button
-					class="link auth-passkey-link"
-					type="button"
-					onclick={choosePasskey}
-					disabled={busy}
-				>
-					Sign in with a passkey
-				</button>
-			{/if}
 			<form onsubmit={submitAuth}>
 				<label>
 					Password
@@ -365,6 +355,11 @@
 				<button type="submit" disabled={busy}>
 					{busy ? 'Signing in…' : 'Sign in'}
 				</button>
+				{#if canUsePasskey && passkeyAvailable}
+					<button class="link" type="button" onclick={choosePasskey} disabled={busy}>
+						Sign in with a passkey
+					</button>
+				{/if}
 				<a class="link" href={forgotHref}>Forgot password?</a>
 			</form>
 		{/if}

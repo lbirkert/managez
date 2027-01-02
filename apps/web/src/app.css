@@ -1204,12 +1204,6 @@ body.resizing-sidebar {
 	margin-top: 1rem;
 }
 
-.auth-passkey-link {
-	display: block;
-	margin-top: 1rem;
-	text-align: left;
-}
-
 .auth-links {
 	display: flex;
 	flex-direction: column;
