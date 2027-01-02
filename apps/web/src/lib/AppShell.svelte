@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { ArrowLeft, FolderKanban, Server, ShieldCheck, Users } from '@lucide/svelte';
+	import { ArrowLeft, FolderKanban, Menu, Server, ShieldCheck, Users, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
 	import Logo from '#lib/Logo.svelte';
 	import Popup from '#lib/Popup.svelte';
@@ -28,8 +28,11 @@
 	let sidebarWidth = $state(SIDEBAR_DEFAULT_WIDTH);
 	let resizingSidebar = $state(false);
 	let settingsOpen = $state(false);
+	let mobileViewport = $state(false);
+	let mobileNavOpen = $state(false);
 	let resizeStartX = 0;
 	let resizeStartWidth = SIDEBAR_DEFAULT_WIDTH;
+	let lastPath = '';
 
 	const path = $derived(page.url.pathname);
 	const project = $derived(
@@ -56,7 +59,36 @@
 	const canViewMetrics = $derived(hasPermission(project, 'agents.metrics.read'));
 	const sidebarCollapsed = $derived(sidebarWidth <= SIDEBAR_COLLAPSED_WIDTH);
 
+	$effect(() => {
+		const currentPath = path;
+		if (currentPath !== lastPath) {
+			lastPath = currentPath;
+			mobileNavOpen = false;
+		}
+	});
+
 	onMount(() => {
+		const media = window.matchMedia('(max-width: 860px)');
+		mobileViewport = media.matches;
+
+		function handleMediaChange(event: MediaQueryListEvent) {
+			mobileViewport = event.matches;
+			if (!event.matches) mobileNavOpen = false;
+		}
+
+		function handleKeydown(event: KeyboardEvent) {
+			if (event.key === 'Escape') mobileNavOpen = false;
+		}
+
+		function handleDocumentClick(event: MouseEvent) {
+			if (!mobileNavOpen) return;
+			const target = event.target as HTMLElement | null;
+			if (target?.closest('#project-sidebar a')) mobileNavOpen = false;
+		}
+
+		media.addEventListener('change', handleMediaChange);
+		window.addEventListener('keydown', handleKeydown);
+		document.addEventListener('click', handleDocumentClick);
 		const stored = Number(localStorage.getItem(SIDEBAR_STORAGE_KEY));
 		if (Number.isFinite(stored) && stored >= SIDEBAR_COLLAPSED_WIDTH && stored <= SIDEBAR_MAX_WIDTH) {
 			sidebarWidth = stored;
@@ -85,6 +117,9 @@
 		window.addEventListener('pointerup', finishResize);
 		window.addEventListener('pointercancel', finishResize);
 		return () => {
+			media.removeEventListener('change', handleMediaChange);
+			window.removeEventListener('keydown', handleKeydown);
+			document.removeEventListener('click', handleDocumentClick);
 			window.removeEventListener('pointermove', handlePointerMove);
 			window.removeEventListener('pointerup', finishResize);
 			window.removeEventListener('pointercancel', finishResize);
@@ -111,10 +146,31 @@
 </script>
 
 <div
-	class={sidebarCollapsed ? 'app-body sidebar-collapsed' : 'app-body'}
+	class={`app-body${sidebarCollapsed && !mobileViewport ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}`}
 	style={`--sidebar-width: ${sidebarWidth}px`}
 >
-	<aside class="sidebar" aria-label="Project navigation">
+	<header class="mobile-header">
+		<a class="mobile-brand" href="/projects" title="managez">
+			<Logo size={26} />
+			<span>managez</span>
+		</a>
+		<button
+			type="button"
+			class="mobile-menu-button"
+			aria-label={mobileNavOpen ? 'Close navigation' : 'Open navigation'}
+			aria-expanded={mobileNavOpen}
+			aria-controls="project-sidebar"
+			onclick={() => (mobileNavOpen = !mobileNavOpen)}
+		>
+			{#if mobileNavOpen}
+				<X size={20} strokeWidth={2} aria-hidden="true" />
+			{:else}
+				<Menu size={20} strokeWidth={2} aria-hidden="true" />
+			{/if}
+		</button>
+	</header>
+
+	<aside id="project-sidebar" class="sidebar" aria-label="Project navigation">
 		<a class="sidebar-brand" href="/projects" title="managez">
 			<Logo size={28} />
 			<h1>managez</h1>
@@ -250,7 +306,10 @@
 				class={`sidebar-account${settingsOpen ? ' active' : ''}`}
 				aria-haspopup="dialog"
 				title="Open user settings"
-				onclick={() => (settingsOpen = true)}
+				onclick={() => {
+					settingsOpen = true;
+					mobileNavOpen = false;
+				}}
 			>
 				<Avatar
 					name={me.user.display_name || me.user.email}
@@ -263,6 +322,14 @@
 			</button>
 		</div>
 	</aside>
+
+	<button
+		type="button"
+		class="mobile-nav-backdrop"
+		aria-label="Close navigation"
+		tabindex={mobileNavOpen ? 0 : -1}
+		onclick={() => (mobileNavOpen = false)}
+	></button>
 
 	<div
 		class="sidebar-resizer"

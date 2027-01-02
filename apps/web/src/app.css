@@ -75,6 +75,11 @@ body.resizing-sidebar .sidebar-resizer::after {
 	background: var(--border-strong);
 }
 
+.mobile-header,
+.mobile-nav-backdrop {
+	display: none;
+}
+
 body.resizing-sidebar {
 	cursor: col-resize;
 	user-select: none;
@@ -1303,11 +1308,63 @@ body.resizing-sidebar {
 	}
 }
 
-@media (max-width: 680px) {
+@media (max-width: 860px) {
 	.app-body {
 		display: flex;
 		flex-direction: column;
-		overflow-y: auto;
+		overflow: hidden;
+	}
+
+	.mobile-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		height: 52px;
+		flex: none;
+		padding: 0 0.75rem 0 0.9rem;
+		border-bottom: 1px solid #242424;
+		background: #050505;
+		color: #f7f7f7;
+		color-scheme: dark;
+		z-index: 70;
+	}
+
+	.mobile-brand {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		min-width: 0;
+		color: inherit;
+		font-size: 1.05rem;
+		font-weight: 650;
+		line-height: 1;
+		letter-spacing: 0.03em;
+		text-decoration: none;
+	}
+
+	.mobile-header .mobile-menu-button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 38px;
+		height: 38px;
+		flex: none;
+		margin-left: auto;
+		padding: 0;
+		border: 1px solid transparent;
+		border-radius: var(--radius-2);
+		background: transparent;
+		color: #f7f7f7;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+	}
+
+	.mobile-header .mobile-menu-button:hover:not(:disabled),
+	.mobile-header .mobile-menu-button:focus-visible {
+		border-color: transparent;
+		background: #1c1c1c;
+		color: #f7f7f7;
 	}
 
 	.sidebar-resizer {
@@ -1315,18 +1372,63 @@ body.resizing-sidebar {
 	}
 
 	.sidebar {
-		position: static;
+		position: fixed;
+		top: 52px;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 60;
 		width: 100%;
 		height: auto;
-		flex: none;
-		padding: 0.75rem;
+		padding: 0.85rem 0.75rem 1.25rem;
 		border-right: 0;
-		border-bottom: 1px solid var(--border);
-		overflow-y: visible;
+		border-bottom: 0;
+		overflow-y: auto;
+		transform: translateX(-100%);
+		visibility: hidden;
+		transition:
+			transform 180ms ease,
+			visibility 180ms ease;
+	}
+
+	.sidebar-brand {
+		display: none;
 	}
 
 	.sidebar-footer {
-		margin-top: 0;
+		margin-top: auto;
+	}
+
+	.app-body.mobile-nav-open .sidebar {
+		transform: translateX(0);
+		visibility: visible;
+	}
+
+	.app-body .mobile-nav-backdrop {
+		display: block;
+		position: fixed;
+		inset: 52px 0 0;
+		z-index: 55;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: rgba(0, 0, 0, 0.6);
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity 180ms ease,
+			visibility 180ms ease;
+		cursor: default;
+	}
+
+	.app-body .mobile-nav-backdrop:hover:not(:disabled) {
+		border-color: transparent;
+		background: rgba(0, 0, 0, 0.6);
+	}
+
+	.app-body.mobile-nav-open .mobile-nav-backdrop {
+		opacity: 1;
+		visibility: visible;
 	}
 
 	.content {
@@ -1334,7 +1436,8 @@ body.resizing-sidebar {
 		height: auto;
 		flex: 1;
 		min-height: 0;
-		overflow-y: visible;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		padding: 0.85rem 0.85rem 2.5rem;
 	}
 
