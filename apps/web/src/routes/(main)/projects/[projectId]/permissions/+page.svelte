@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Pencil, Plus, Trash2 } from '@lucide/svelte';
 	import { page } from '$app/state';
-	import Avatar from '#lib/Avatar.svelte';
 	import PermissionRules from '#lib/PermissionRules.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -468,7 +467,7 @@
 	<section class="card roles-card">
 		<div class="card-head roles-card-head">
 			<h3>Roles</h3>
-			<div class="roles-card-actions">
+			<div class="card-actions">
 				<input
 					class="search-input"
 					type="search"
@@ -546,24 +545,8 @@
 
 	<section class="card permissions-main">
 		<div class="card-head permissions-main-head">
-			{#if selectedRole}
-				<h3>@{selectedRole.name}</h3>
-			{:else if selectedMember}
-				<div class="member-heading">
-					<Avatar
-						name={selectedMember.display_name || selectedMember.email}
-						url={selectedMember.avatar_url}
-						size={26}
-					/>
-					<div>
-						<h3>{selectedMember.display_name || selectedMember.email}</h3>
-						<span class="muted small">{selectedMember.email}</span>
-					</div>
-				</div>
-			{:else}
-				<h3>Rules</h3>
-			{/if}
-			<div class="entity-selector">
+			<h3>Rules</h3>
+			<div class="entity-selector card-actions">
 				<input
 					bind:this={selectorInput}
 					class="entity-selector-input"

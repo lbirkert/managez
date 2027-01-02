@@ -396,13 +396,15 @@
 	<section class="card members-card">
 		<div class="card-head members-card-head">
 			<h3>Members</h3>
-			<input
-				class="search-input"
-				type="search"
-				placeholder="Search members"
-				aria-label="Search members"
-				bind:value={memberSearch}
-			/>
+			<div class="card-actions">
+				<input
+					class="search-input"
+					type="search"
+					placeholder="Search members"
+					aria-label="Search members"
+					bind:value={memberSearch}
+				/>
+			</div>
 		</div>
 		{#if loading && members.length === 0}
 			<p class="muted small">Loading…</p>
