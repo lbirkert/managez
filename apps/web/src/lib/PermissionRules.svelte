@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Check, Minus, X } from '@lucide/svelte';
-	import { PERMISSION_OPTIONS, type PermissionRule } from '#lib/state.svelte.js';
+	import { PERMISSION_OPTIONS, type PermissionOption, type PermissionRule } from '#lib/state.svelte.js';
 
 	type Props = {
 		rules: PermissionRule[];
@@ -19,6 +19,16 @@
 	}: Props = $props();
 
 	type TriState = 'none' | 'allow' | 'deny';
+
+	const categories = Array.from(
+		PERMISSION_OPTIONS.reduce((groups, option) => {
+			const existing = groups.get(option.category);
+			if (existing) existing.push(option);
+			else groups.set(option.category, [option]);
+			return groups;
+		}, new Map<string, PermissionOption[]>()),
+		([name, options]) => ({ name, options })
+	);
 
 	let draft = $state<Record<string, TriState>>({});
 	let busy = $state(false);
@@ -44,6 +54,23 @@
 
 	function setEffect(permission: string, effect: TriState) {
 		draft = { ...draft, [permission]: effect };
+		saved = '';
+		error = '';
+	}
+
+	function categoryEffect(options: PermissionOption[]): TriState | null {
+		const effects = options.map(
+			(option) => draft[option.value] ?? (disableNone ? 'deny' : 'none')
+		);
+		const first = effects[0];
+		return first && effects.every((effect) => effect === first) ? first : null;
+	}
+
+	function setCategoryEffect(options: PermissionOption[], effect: TriState) {
+		if (!canEdit || (disableNone && effect === 'none')) return;
+		const next = { ...draft };
+		for (const option of options) next[option.value] = effect;
+		draft = next;
 		saved = '';
 		error = '';
 	}
@@ -79,50 +106,76 @@
 </script>
 
 <div class="permission-rules">
+	{#snippet triState(
+		label: string,
+		effect: TriState | null,
+		apply: (value: TriState) => void
+	)}
+		<div
+			class="tri-state"
+			class:mixed={effect === null}
+			role="group"
+			aria-label={label}
+		>
+			<button
+				type="button"
+				class={`tri-option deny${effect === 'deny' ? ' active' : ''}`}
+				aria-label={`Deny ${label}`}
+				title="Deny"
+				aria-pressed={effect === 'deny'}
+				disabled={!canEdit}
+				onclick={() => apply('deny')}
+			>
+				<X size={16} strokeWidth={2.4} aria-hidden="true" />
+			</button>
+			<button
+				type="button"
+				class={`tri-option none${effect === 'none' ? ' active' : ''}`}
+				aria-label={`Inherit ${label}`}
+				title={disableNone ? 'Base permissions must be explicitly set' : 'None'}
+				aria-pressed={effect === 'none'}
+				disabled={!canEdit || disableNone}
+				onclick={() => apply('none')}
+			>
+				<Minus size={16} strokeWidth={2.4} aria-hidden="true" />
+			</button>
+			<button
+				type="button"
+				class={`tri-option allow${effect === 'allow' ? ' active' : ''}`}
+				aria-label={`Allow ${label}`}
+				title="Allow"
+				aria-pressed={effect === 'allow'}
+				disabled={!canEdit}
+				onclick={() => apply('allow')}
+			>
+				<Check size={16} strokeWidth={2.4} aria-hidden="true" />
+			</button>
+		</div>
+	{/snippet}
+
 	<div class="permission-grid" class:readonly={!canEdit}>
-		{#each PERMISSION_OPTIONS as option (option.value)}
-			{@const effect = draft[option.value] ?? (disableNone ? 'deny' : 'none')}
-			<div class="permission-grid-row">
-				<div class="permission-grid-label">
-					<strong>{option.label}</strong>
-					<span class="muted small">{option.description}</span>
+		{#each categories as category (category.name)}
+			{@const categoryState = categoryEffect(category.options)}
+			<section class="permission-category">
+				<div class="permission-category-head">
+					<h4>{category.name}</h4>
+					{@render triState(`${category.name} category permissions`, categoryState, (value) =>
+						setCategoryEffect(category.options, value)
+					)}
 				</div>
-				<div class="tri-state" role="group" aria-label={`${option.label} permission`}>
-					<button
-						type="button"
-						class={`tri-option deny${effect === 'deny' ? ' active' : ''}`}
-						aria-label={`Deny ${option.label}`}
-						title="Deny"
-						aria-pressed={effect === 'deny'}
-						disabled={!canEdit}
-						onclick={() => setEffect(option.value, 'deny')}
-					>
-						<X size={16} strokeWidth={2.4} aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						class={`tri-option none${effect === 'none' ? ' active' : ''}`}
-						aria-label={`Inherit ${option.label}`}
-						title={disableNone ? 'Base permissions must be explicitly set' : 'None'}
-						aria-pressed={effect === 'none'}
-						disabled={!canEdit || disableNone}
-						onclick={() => setEffect(option.value, 'none')}
-					>
-						<Minus size={16} strokeWidth={2.4} aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						class={`tri-option allow${effect === 'allow' ? ' active' : ''}`}
-						aria-label={`Allow ${option.label}`}
-						title="Allow"
-						aria-pressed={effect === 'allow'}
-						disabled={!canEdit}
-						onclick={() => setEffect(option.value, 'allow')}
-					>
-						<Check size={16} strokeWidth={2.4} aria-hidden="true" />
-					</button>
-				</div>
-			</div>
+				{#each category.options as option (option.value)}
+					{@const effect = draft[option.value] ?? (disableNone ? 'deny' : 'none')}
+					<div class="permission-grid-row">
+						<div class="permission-grid-label">
+							<strong>{option.label}</strong>
+							<span class="muted small">{option.description}</span>
+						</div>
+						{@render triState(`${option.label} permission`, effect, (value) =>
+							setEffect(option.value, value)
+						)}
+					</div>
+				{/each}
+			</section>
 		{/each}
 	</div>
 

@@ -383,19 +383,6 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
-	<section class="section-head members-head">
-		<div>
-			<h2>Members</h2>
-		</div>
-		<input
-			class="search-input"
-			type="search"
-			placeholder="Search members"
-			aria-label="Search members"
-			bind:value={memberSearch}
-		/>
-	</section>
-
 	{#if loadError}
 		<p class="error">{loadError}</p>
 	{/if}
@@ -407,6 +394,16 @@
 	{/if}
 
 	<section class="card members-card">
+		<div class="card-head members-card-head">
+			<h3>Members</h3>
+			<input
+				class="search-input"
+				type="search"
+				placeholder="Search members"
+				aria-label="Search members"
+				bind:value={memberSearch}
+			/>
+		</div>
 		{#if loading && members.length === 0}
 			<p class="muted small">Loading…</p>
 		{:else if members.length === 0}
@@ -518,7 +515,8 @@
 				<div class="invite-kind-toggle">
 					<button
 						type="button"
-						class={inviteKind === 'email' ? 'small-btn active' : 'secondary small-btn'}
+						class="secondary small-btn"
+						class:active={inviteKind === 'email'}
 						onclick={() => {
 							inviteKind = 'email';
 							inviteError = '';
@@ -528,7 +526,8 @@
 					</button>
 					<button
 						type="button"
-						class={inviteKind === 'link' ? 'small-btn active' : 'secondary small-btn'}
+						class="secondary small-btn"
+						class:active={inviteKind === 'link'}
 						onclick={() => {
 							inviteKind = 'link';
 							inviteError = '';

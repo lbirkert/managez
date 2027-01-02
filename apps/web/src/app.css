@@ -3310,8 +3310,13 @@ body.resizing-sidebar {
 	font-size: 0.78rem;
 }
 
-.members-head .search-input {
+.members-card-head .search-input {
 	width: min(100%, 260px);
+}
+
+.content .card > .card-head:first-child .search-input,
+.content .card > .card-head:first-child .entity-selector-input {
+	background: var(--bg);
 }
 
 .entity-selector {
@@ -3395,18 +3400,22 @@ button.entity-selector-option:hover:not(:disabled) {
 	align-content: start;
 }
 
-.roles-toolbar {
+.roles-card-head {
 	display: flex;
 	align-items: center;
 	gap: 0.6rem;
 	flex-wrap: wrap;
 }
 
-.roles-toolbar h3 {
-	margin: 0;
+.roles-card-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	flex-wrap: wrap;
+	margin-left: auto;
 }
 
-.roles-toolbar .search-input {
+.roles-card .search-input {
 	width: min(100%, 220px);
 }
 
@@ -3557,17 +3566,16 @@ button.danger-icon:hover:not(:disabled) {
 }
 
 .permissions-main-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 0.75rem;
-	flex-wrap: wrap;
-	padding-bottom: 0.65rem;
-	border-bottom: 1px solid var(--border);
+	align-items: center;
 }
 
-.permissions-main-head h3 {
+.content .card > .card-head.permissions-main-head:first-child h3 {
 	margin: 0;
+	font-family: inherit;
+	font-size: 0.92rem;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	text-transform: none;
 }
 
 .member-heading {
@@ -3992,19 +4000,27 @@ button.role-picker-option:hover:not(:disabled) {
 	font-size: 0.75rem;
 }
 
+.invite-kind-toggle button.secondary:hover:not(:disabled),
+.invite-kind-toggle button.secondary.active {
+	border-color: var(--border-strong);
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
 @media (max-width: 640px) {
 	.invitation-row {
 		grid-template-columns: 1fr;
 	}
 
 	.entity-selector,
-	.members-head .search-input,
-	.roles-toolbar .search-input {
+	.members-card-head .search-input,
+	.roles-card .search-input {
 		width: 100%;
 		flex: 1 1 100%;
 	}
 
-	.role-create-form {
+	.roles-card-actions {
+		width: 100%;
 		margin-left: 0;
 	}
 }
@@ -4403,4 +4419,41 @@ button.role-picker-option:hover:not(:disabled) {
 	.vsc-path {
 		display: none;
 	}
+}
+
+/* Permission categories -------------------------------------------------- */
+
+.permission-category {
+	display: grid;
+	gap: 0.35rem;
+}
+
+.permission-category + .permission-category {
+	margin-top: 0.35rem;
+}
+
+.permission-category-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 0.15rem 0.1rem 0;
+}
+
+.permission-category-head h4 {
+	margin: 0;
+	color: var(--text-2);
+	font-size: 0.7rem;
+	font-weight: 600;
+	letter-spacing: 0.07em;
+	text-transform: uppercase;
+}
+
+.permission-category-head .tri-option {
+	width: 28px;
+	min-height: 24px;
+}
+
+.tri-state.mixed {
+	border-style: dashed;
 }

@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { Pencil, Trash2 } from '@lucide/svelte';
+	import { Pencil, Plus, Trash2 } from '@lucide/svelte';
 	import { page } from '$app/state';
 	import Avatar from '#lib/Avatar.svelte';
 	import PermissionRules from '#lib/PermissionRules.svelte';
+	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
 	import {
 		PERMISSION_OPTIONS,
@@ -60,7 +61,13 @@
 	let busy = $state(false);
 
 	let selected = $state<Selection | null>(null);
+	let createRoleDialogOpen = $state(false);
+	let createRoleError = $state('');
 	let newRoleName = $state('');
+	let renameRoleDialogOpen = $state(false);
+	let renameRoleTarget = $state<RoleInfo | null>(null);
+	let renameRoleName = $state('');
+	let renameRoleError = $state('');
 	let roleSearch = $state('');
 	let entityQuery = $state('');
 	let selectorFocused = $state(false);
@@ -190,6 +197,13 @@
 		entityQuery = '';
 	}
 
+	function handleSelectorClick() {
+		if (!selectorFocused) {
+			selectorFocused = true;
+			entityQuery = '';
+		}
+	}
+
 	function handleSelectorBlur() {
 		selectorFocused = false;
 		entityQuery = selectedLabel;
@@ -199,6 +213,7 @@
 		selected = { kind: option.kind, id: option.id };
 		selectorFocused = false;
 		entityQuery = option.label;
+		selectorInput?.blur();
 		actionError = '';
 	}
 
@@ -206,6 +221,7 @@
 		selected = { kind: 'role', id: role.id };
 		selectorFocused = false;
 		entityQuery = `@${role.name}`;
+		selectorInput?.blur();
 		actionError = '';
 	}
 
@@ -221,59 +237,90 @@
 		}
 	}
 
+	function openCreateRoleDialog() {
+		newRoleName = '';
+		createRoleError = '';
+		createRoleDialogOpen = true;
+	}
+
+	function closeCreateRoleDialog() {
+		if (busy) return;
+		createRoleDialogOpen = false;
+		createRoleError = '';
+	}
+
 	async function createRole() {
 		const name = newRoleName.trim();
 		if (!name || busy || !projectId) return;
 		busy = true;
-		actionError = '';
+		createRoleError = '';
 		try {
 			const res = await api(`/api/projects/${projectId}/roles`, {
 				method: 'POST',
 				body: JSON.stringify({ name })
 			});
 			if (!res.ok) {
-				actionError = await responseError(res, 'Could not create role');
+				createRoleError = await responseError(res, 'Could not create role');
 				return;
 			}
 			const payload = (await res.json()) as { role: RoleInfo };
 			newRoleName = '';
+			createRoleDialogOpen = false;
 			selected = { kind: 'role', id: payload.role.id };
 			selectorFocused = false;
 			entityQuery = `@${payload.role.name}`;
+			selectorInput?.blur();
 			await loadAll(true);
 		} catch {
-			actionError = 'API unreachable';
+			createRoleError = 'API unreachable';
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function renameRole(role: RoleInfo, name: string) {
-		if (!name || name === role.name || busy || !projectId) return;
+	function openRenameRoleDialog(role: RoleInfo) {
+		if (busy) return;
+		renameRoleTarget = role;
+		renameRoleName = role.name;
+		renameRoleError = '';
+		renameRoleDialogOpen = true;
+	}
+
+	function closeRenameRoleDialog() {
+		if (busy) return;
+		renameRoleDialogOpen = false;
+		renameRoleTarget = null;
+		renameRoleError = '';
+	}
+
+	async function renameRole() {
+		const role = renameRoleTarget;
+		const name = renameRoleName.trim();
+		if (!role || !name || busy || !projectId) return;
+		if (name === role.name) {
+			closeRenameRoleDialog();
+			return;
+		}
 		busy = true;
-		actionError = '';
+		renameRoleError = '';
 		try {
 			const res = await api(`/api/projects/${projectId}/roles/${role.id}`, {
 				method: 'PATCH',
 				body: JSON.stringify({ name })
 			});
 			if (!res.ok) {
-				actionError = await responseError(res, 'Could not rename role');
+				renameRoleError = await responseError(res, 'Could not rename role');
 				return;
 			}
+			renameRoleDialogOpen = false;
+			renameRoleTarget = null;
+			renameRoleError = '';
 			await Promise.all([loadAll(true), loadMe(true)]);
 		} catch {
-			actionError = 'API unreachable';
+			renameRoleError = 'API unreachable';
 		} finally {
 			busy = false;
 		}
-	}
-
-	async function askRenameRole(role: RoleInfo) {
-		if (busy) return;
-		const value = window.prompt('Rename role', role.name);
-		if (value === null) return;
-		await renameRole(role, value.trim());
 	}
 
 	async function deleteRole(role: RoleInfo) {
@@ -411,52 +458,6 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
-	<section class="section-head permissions-head">
-		<div>
-			<h2>Permissions</h2>
-		</div>
-		<div class="entity-selector">
-			<input
-				bind:this={selectorInput}
-				class="entity-selector-input"
-				type="text"
-				bind:value={entityQuery}
-				placeholder="Search role or member…"
-				aria-label="Select role or member"
-				autocomplete="off"
-				role="combobox"
-				aria-expanded={selectorFocused}
-				onfocus={handleSelectorFocus}
-				onblur={handleSelectorBlur}
-				onkeydown={handleSelectorKeydown}
-			/>
-			{#if selectorFocused}
-				<div class="entity-selector-menu" role="listbox">
-					{#if entityOptions.length === 0}
-						<p class="muted small selector-empty">No matches</p>
-					{:else}
-						{#each entityOptions as option (`${option.kind}:${option.id}`)}
-							<button
-								type="button"
-								class="entity-selector-option"
-								class:active={selected?.kind === option.kind && selected.id === option.id}
-								role="option"
-								aria-selected={selected?.kind === option.kind && selected.id === option.id}
-								onmousedown={(event) => event.preventDefault()}
-								onclick={() => selectEntity(option)}
-							>
-								<span class="entity-selector-label">{option.label}</span>
-								{#if option.sublabel}
-									<span class="muted small">{option.sublabel}</span>
-								{/if}
-							</button>
-						{/each}
-					{/if}
-				</div>
-			{/if}
-		</div>
-	</section>
-
 	{#if loadError}
 		<p class="error">{loadError}</p>
 	{/if}
@@ -465,34 +466,27 @@
 	{/if}
 
 	<section class="card roles-card">
-		<div class="roles-toolbar">
+		<div class="card-head roles-card-head">
 			<h3>Roles</h3>
-			<input
-				class="search-input"
-				type="search"
-				placeholder="Search roles"
-				aria-label="Search roles"
-				bind:value={roleSearch}
-			/>
-			{#if canManage}
-				<form
-					class="role-create-form"
-					onsubmit={(event) => {
-						event.preventDefault();
-						void createRole();
-					}}
-				>
-					<input
-						type="text"
-						placeholder="New role"
-						bind:value={newRoleName}
-						aria-label="New role name"
-					/>
-					<button type="submit" class="secondary small-btn" disabled={busy || !newRoleName.trim()}>
+			<div class="roles-card-actions">
+				<input
+					class="search-input"
+					type="search"
+					placeholder="Search roles"
+					aria-label="Search roles"
+					bind:value={roleSearch}
+				/>
+				{#if canManage}
+					<button
+						type="button"
+						class="secondary small-btn"
+						onclick={openCreateRoleDialog}
+					>
+						<Plus size={14} strokeWidth={2.4} aria-hidden="true" />
 						Add
 					</button>
-				</form>
-			{/if}
+				{/if}
+			</div>
 		</div>
 
 		{#if loading && roles.length === 0}
@@ -528,7 +522,7 @@
 									title="Edit role"
 									aria-label={`Edit ${role.name}`}
 									disabled={busy}
-									onclick={() => askRenameRole(role)}
+									onclick={() => openRenameRoleDialog(role)}
 								>
 									<Pencil size={14} strokeWidth={2} aria-hidden="true" />
 								</button>
@@ -551,10 +545,68 @@
 	</section>
 
 	<section class="card permissions-main">
-		{#if selectedRole}
-			<div class="permissions-main-head">
+		<div class="card-head permissions-main-head">
+			{#if selectedRole}
 				<h3>@{selectedRole.name}</h3>
+			{:else if selectedMember}
+				<div class="member-heading">
+					<Avatar
+						name={selectedMember.display_name || selectedMember.email}
+						url={selectedMember.avatar_url}
+						size={26}
+					/>
+					<div>
+						<h3>{selectedMember.display_name || selectedMember.email}</h3>
+						<span class="muted small">{selectedMember.email}</span>
+					</div>
+				</div>
+			{:else}
+				<h3>Rules</h3>
+			{/if}
+			<div class="entity-selector">
+				<input
+					bind:this={selectorInput}
+					class="entity-selector-input"
+					type="text"
+					bind:value={entityQuery}
+					placeholder="Search role or member…"
+					aria-label="Select role or member"
+					autocomplete="off"
+					role="combobox"
+					aria-expanded={selectorFocused}
+					onfocus={handleSelectorFocus}
+					onclick={handleSelectorClick}
+					onblur={handleSelectorBlur}
+					onkeydown={handleSelectorKeydown}
+				/>
+				{#if selectorFocused}
+					<div class="entity-selector-menu" role="listbox">
+						{#if entityOptions.length === 0}
+							<p class="muted small selector-empty">No matches</p>
+						{:else}
+							{#each entityOptions as option (`${option.kind}:${option.id}`)}
+								<button
+									type="button"
+									class="entity-selector-option"
+									class:active={selected?.kind === option.kind && selected.id === option.id}
+									role="option"
+									aria-selected={selected?.kind === option.kind && selected.id === option.id}
+									onmousedown={(event) => event.preventDefault()}
+									onclick={() => selectEntity(option)}
+								>
+									<span class="entity-selector-label">{option.label}</span>
+									{#if option.sublabel}
+										<span class="muted small">{option.sublabel}</span>
+									{/if}
+								</button>
+							{/each}
+						{/if}
+					</div>
+				{/if}
 			</div>
+		</div>
+
+		{#if selectedRole}
 			<PermissionRules
 				rules={selectedRole.owner ? allAllowRules : selectedRole.rules}
 				canEdit={canManage && !selectedRole.owner}
@@ -562,23 +614,11 @@
 				onsave={(rules) => saveRoleRules(selectedRole, rules)}
 			/>
 		{:else if selectedMember}
-			{@const isOwnerMember = selectedMember.role === 'owner'}
-			<div class="permissions-main-head">
-				<div class="member-heading">
-					<Avatar
-						name={selectedMember.display_name || selectedMember.email}
-						url={selectedMember.avatar_url}
-						size={28}
-					/>
-					<div>
-						<h3>{selectedMember.display_name || selectedMember.email}</h3>
-						<span class="muted small">{selectedMember.email}</span>
-					</div>
-				</div>
-			</div>
 			<PermissionRules
-				rules={isOwnerMember ? allAllowRules : selectedMember.permission_rules}
-				canEdit={canManage && !isOwnerMember}
+				rules={selectedMember.role === 'owner'
+					? allAllowRules
+					: selectedMember.permission_rules}
+				canEdit={canManage && selectedMember.role !== 'owner'}
 				onsave={(rules) => saveMemberRules(selectedMember, rules)}
 			/>
 		{:else}
@@ -587,4 +627,93 @@
 			</div>
 		{/if}
 	</section>
+
+	<Popup
+		open={createRoleDialogOpen}
+		title="Create role"
+		size="sm"
+		onclose={closeCreateRoleDialog}
+	>
+		<form id="create-role-form" class="popup-form" onsubmit={(event) => {
+			event.preventDefault();
+			void createRole();
+		}}>
+			<label>
+				Role name
+				<input
+					type="text"
+					maxlength="32"
+					placeholder="e.g. moderator"
+					bind:value={newRoleName}
+					autocomplete="off"
+				/>
+			</label>
+			{#if createRoleError}
+				<p class="error small">{createRoleError}</p>
+			{/if}
+		</form>
+		{#snippet footer()}
+			<button
+				type="button"
+				class="secondary small-btn"
+				disabled={busy}
+				onclick={closeCreateRoleDialog}
+			>
+				Cancel
+			</button>
+			<button
+				type="submit"
+				form="create-role-form"
+				class="small-btn"
+				disabled={busy || !newRoleName.trim()}
+			>
+				{busy ? 'Creating…' : 'Create role'}
+			</button>
+		{/snippet}
+	</Popup>
+
+	<Popup
+		open={renameRoleDialogOpen}
+		title="Rename role"
+		size="sm"
+		onclose={closeRenameRoleDialog}
+	>
+		<form id="rename-role-form" class="popup-form" onsubmit={(event) => {
+			event.preventDefault();
+			void renameRole();
+		}}>
+			<label>
+				Role name
+				<input
+					type="text"
+					maxlength="32"
+					bind:value={renameRoleName}
+					autocomplete="off"
+				/>
+			</label>
+			{#if renameRoleError}
+				<p class="error small">{renameRoleError}</p>
+			{/if}
+		</form>
+		{#snippet footer()}
+			<button
+				type="button"
+				class="secondary small-btn"
+				disabled={busy}
+				onclick={closeRenameRoleDialog}
+			>
+				Cancel
+			</button>
+			<button
+				type="submit"
+				form="rename-role-form"
+				class="small-btn"
+				disabled={busy ||
+					!renameRoleName.trim() ||
+					renameRoleName.trim() === renameRoleTarget?.name}
+			>
+				{busy ? 'Saving…' : 'Save changes'}
+			</button>
+		{/snippet}
+	</Popup>
 {/if}

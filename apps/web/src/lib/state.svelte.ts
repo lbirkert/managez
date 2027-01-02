@@ -31,6 +31,7 @@ export type PermissionRule = {
 export type PermissionOption = {
 	value: string;
 	permission: string;
+	category: string;
 	label: string;
 	description: string;
 };
@@ -39,96 +40,112 @@ export const PERMISSION_OPTIONS: PermissionOption[] = [
 	{
 		value: 'project_manage',
 		permission: 'project.manage',
+		category: 'Project',
 		label: 'Manage project',
 		description: 'Rename, configure and delete the project'
 	},
 	{
 		value: 'members_read',
 		permission: 'members.read',
+		category: 'Project',
 		label: 'Read permissions',
 		description: 'View members, invitations and permission rules'
 	},
 	{
 		value: 'members_manage',
 		permission: 'members.manage',
+		category: 'Project',
 		label: 'Manage permissions',
 		description: 'Invite, remove and change members and rules'
 	},
 	{
 		value: 'providers_read',
 		permission: 'providers.read',
+		category: 'Providers',
 		label: 'Read providers',
 		description: 'View provider connections'
 	},
 	{
 		value: 'providers_write',
 		permission: 'providers.write',
+		category: 'Providers',
 		label: 'Manage providers',
 		description: 'Create, edit and remove provider connections'
 	},
 	{
 		value: 'agents_read',
 		permission: 'agents.read',
+		category: 'Machines',
 		label: 'Read machines',
 		description: 'View machines and their details'
 	},
 	{
 		value: 'agents_manage',
 		permission: 'agents.manage',
+		category: 'Machines',
 		label: 'Manage machines',
 		description: 'Install, update, rename and remove machines'
 	},
 	{
 		value: 'agents_details_read',
 		permission: 'agents.details.read',
+		category: 'Machines',
 		label: 'View machine details',
 		description: 'View host hardware, OS, agent version and provider details'
 	},
 	{
 		value: 'agents_metrics_read',
 		permission: 'agents.metrics.read',
+		category: 'Machines',
 		label: 'View machine metrics',
 		description: 'View CPU, memory, disk, uptime and metric history'
 	},
 	{
 		value: 'resources_read',
 		permission: 'resources.read',
+		category: 'Workloads',
 		label: 'Read workloads',
 		description: 'View containers, VMs and workload details'
 	},
 	{
 		value: 'resources_logs_read',
 		permission: 'resources.logs.read',
+		category: 'Workloads',
 		label: 'View container logs',
 		description: 'View Docker container log output'
 	},
 	{
 		value: 'resources_control',
 		permission: 'resources.control',
+		category: 'Workloads',
 		label: 'Control workloads',
 		description: 'Start, stop and restart workloads'
 	},
 	{
 		value: 'console_access',
 		permission: 'console.access',
+		category: 'Workloads',
 		label: 'Console access',
 		description: 'Open terminal and VNC consoles'
 	},
 	{
 		value: 'files_read',
 		permission: 'files.read',
+		category: 'Files',
 		label: 'Read files',
 		description: 'Browse and view files on hosts and containers'
 	},
 	{
 		value: 'files_write',
 		permission: 'files.write',
+		category: 'Files',
 		label: 'Write files',
 		description: 'Create, edit, copy, move and delete files on hosts and containers'
 	},
 	{
 		value: 'audit_read',
 		permission: 'audit.read',
+		category: 'Audit',
 		label: 'Read audit log',
 		description: 'View project audit events'
 	}
