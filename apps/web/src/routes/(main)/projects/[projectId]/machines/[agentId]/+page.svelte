@@ -187,6 +187,15 @@
 	let loadedKey = '';
 	let detailsCopied = $state(false);
 	let detailsCopyTimer: ReturnType<typeof setTimeout> | undefined;
+	const detailTabs = [
+		{ id: 'info', label: 'Info' },
+		{ id: 'network', label: 'Network' },
+		{ id: 'storage', label: 'Storage' },
+		{ id: 'docker', label: 'Docker' },
+		{ id: 'proxmox', label: 'Proxmox' }
+	] as const;
+	type DetailTab = (typeof detailTabs)[number]['id'];
+	let detailTab = $state<DetailTab>('info');
 	let installOpen = $state(false);
 	let installLoading = $state(false);
 	let installError = $state('');
@@ -412,6 +421,20 @@
 		const provider = providers.find((item) => item.provider === kind);
 		return `${providerLabel(kind)}${provider?.provider_version ? ` ${provider.provider_version}` : ''}`;
 	});
+	function providerDetailRows(provider: {
+		provider_version?: string | null;
+		info?: { label: string; value: string }[];
+	}) {
+		const rows: { label: string; value: string }[] = [];
+		if (provider.provider_version) {
+			rows.push({ label: 'Version', value: `v${provider.provider_version}` });
+		}
+		for (const field of provider.info ?? []) {
+			rows.push({ label: field.label, value: field.value });
+		}
+		return rows;
+	}
+
 	const detailLines = $derived.by(() => {
 		if (!agent) return [];
 		if (resource) {
@@ -471,31 +494,42 @@
 			{ label: 'Memory', value: memoryDisplay ?? '—' },
 			{ label: 'RAM type', value: memoryTypeDisplay ?? 'unknown' }
 		];
-		for (const device of storageDevices) {
-			const parts = [device.name];
+		return lines;
+	});
+	const storageLines = $derived.by(() => {
+		if (isResource) return [];
+		return storageDevices.map((device) => {
+			const parts: string[] = [];
 			if (device.model) parts.push(device.model);
 			if (device.kind) parts.push(device.kind);
 			if (device.size_bytes != null) parts.push(formatBytes(device.size_bytes));
 			if (device.mount_point) parts.push(device.mount_point);
 			if (device.file_system) parts.push(device.file_system);
-			lines.push({ label: 'Storage', value: parts.join(' · ') });
-		}
+			return { label: device.name, value: parts.join(' · ') || '—' };
+		});
+	});
+	const dockerProvider = $derived(
+		providers.find((provider) => provider.provider === 'docker') ?? null
+	);
+	const proxmoxProvider = $derived(
+		providers.find((provider) => provider.provider === 'proxmox') ?? null
+	);
+	const dockerDetailRows = $derived(dockerProvider ? providerDetailRows(dockerProvider) : []);
+	const proxmoxDetailRows = $derived(proxmoxProvider ? providerDetailRows(proxmoxProvider) : []);
+	const detailLinesText = $derived.by(() => {
+		const lines = [...detailLines, ...storageLines];
 		for (const provider of providers) {
-			const parts = [];
-			if (provider.provider_version) parts.push(`v${provider.provider_version}`);
-			for (const field of provider.info ?? []) {
-				parts.push(`${field.label}: ${field.value}`);
-			}
+			const rows = providerDetailRows(provider);
+			if (rows.length === 0) continue;
 			lines.push({
 				label: providerLabel(provider.provider),
-				value: parts.join(' · ') || 'detected'
+				value: rows
+					.map((row) => (row.label === 'Version' ? row.value : `${row.label}: ${row.value}`))
+					.join(' · ')
 			});
 		}
-		return lines;
+		return lines.map((line) => `${line.label}: ${line.value}`).join('\n');
 	});
-	const detailLinesText = $derived(
-		detailLines.map((line) => `${line.label}: ${line.value}`).join('\n')
-	);
 
 	$effect(() => {
 		const currentName = resource ? resource.name : agent?.name;
@@ -520,6 +554,7 @@
 		actionError = '';
 		renameError = '';
 		consoleMode = null;
+		detailTab = 'info';
 		if (projectState.loadedProjectId !== projectId) {
 			void loadAgents(projectId);
 		}
@@ -1340,9 +1375,23 @@
 	{/if}
 
 	{#if canViewDetails}
-		<div class="card machine-details-card">
-			<div class="card-head">
-				<h3>Machine details</h3>
+		<div class="card machine-info-card">
+			<div class="card-head machine-info-head">
+				<div class="machine-info-tabs" role="tablist" aria-label="Machine information">
+					{#each detailTabs as tab (tab.id)}
+						<button
+							type="button"
+							role="tab"
+							id={`machine-info-tab-${tab.id}`}
+							aria-selected={detailTab === tab.id}
+							aria-controls={`machine-info-panel-${tab.id}`}
+							class={`machine-info-tab${detailTab === tab.id ? ' active' : ''}`}
+							onclick={() => (detailTab = tab.id)}
+						>
+							{tab.label}
+						</button>
+					{/each}
+				</div>
 				<button type="button" class="secondary small-btn details-copy" onclick={copyDetails}>
 					{#if detailsCopied}
 						<Check size={13} strokeWidth={2} aria-hidden="true" />
@@ -1353,82 +1402,120 @@
 					{/if}
 				</button>
 			</div>
-			<dl class="property-list">
-				{#each detailLines as line, index (`${line.label}-${index}`)}
-					<div class="property-row">
-						<dt>{line.label}</dt>
-						<dd>{line.value}</dd>
-					</div>
-				{/each}
-			</dl>
-		</div>
-	{/if}
-
-	{#if canViewDetails && !isResource}
-		<div class="card network-card">
-			<div class="card-head">
-				<h3>Network</h3>
-			</div>
-			<div class="network-section">
-				<h4>Devices</h4>
-				{#if networkDevices.length > 0}
+			<div
+				class="machine-info-panel"
+				role="tabpanel"
+				id={`machine-info-panel-${detailTab}`}
+				aria-labelledby={`machine-info-tab-${detailTab}`}
+			>
+				{#if detailTab === 'info'}
 					<dl class="property-list">
-						{#each networkDevices as device (device.name)}
+						{#each detailLines as line, index (`${line.label}-${index}`)}
 							<div class="property-row">
-								<dt>{device.name}</dt>
-								<dd>
-									{device.addresses.length > 0 ? device.addresses.join(', ') : 'no address'}{#if device.mac_address}
-										· {device.mac_address}{/if}{#if device.mtu}
-										· MTU {device.mtu}{/if}
-								</dd>
+								<dt>{line.label}</dt>
+								<dd>{line.value}</dd>
 							</div>
 						{/each}
 					</dl>
-				{:else}
-					<p class="muted small">No network devices reported.</p>
-				{/if}
-			</div>
-			<div class="network-section">
-				<h4>Services</h4>
-				{#if networkServices.length > 0}
-					<dl class="property-list">
-						{#each networkServices as service, index (`${service.name}-${service.protocol}-${service.address}-${service.port}-${index}`)}
-							<div class="property-row">
-								<dt>
-									{service.name}{#if service.source === 'docker'}
-										· Docker{/if}
-								</dt>
-								<dd>
-									{service.protocol}://{service.address}:{service.port}{#if service.target}
-										→ {service.target}{/if}
-								</dd>
-							</div>
-						{/each}
-					</dl>
-				{:else}
-					<p class="muted small">No listening services reported.</p>
-				{/if}
-			</div>
-		</div>
-	{/if}
-
-	{#if canViewDetails && isResource && resource && resource.kind === 'container'}
-		<div class="card network-card">
-			<div class="card-head">
-				<h3>Network</h3>
-			</div>
-			{#if resourcePorts.length > 0}
-				<dl class="property-list">
-					{#each resourcePorts as port, index (`${port.host_port}-${port.container_port}-${port.protocol}-${index}`)}
-						<div class="property-row">
-							<dt>{port.host_ip || '0.0.0.0'}:{port.host_port}/{port.protocol}</dt>
-							<dd>→ container port {port.container_port}/{port.protocol}</dd>
+				{:else if detailTab === 'network'}
+					{#if !isResource}
+						<div class="network-section">
+							<h4>Devices</h4>
+							{#if networkDevices.length > 0}
+								<dl class="property-list">
+									{#each networkDevices as device (device.name)}
+										<div class="property-row">
+											<dt>{device.name}</dt>
+											<dd>
+												{device.addresses.length > 0 ? device.addresses.join(', ') : 'no address'}{#if device.mac_address}
+													· {device.mac_address}{/if}{#if device.mtu}
+													· MTU {device.mtu}{/if}
+											</dd>
+										</div>
+									{/each}
+								</dl>
+							{:else}
+								<p class="muted small">No network devices.</p>
+							{/if}
 						</div>
-					{/each}
-				</dl>
-			{:else}
-				<p class="muted small">No published ports.</p>
-			{/if}
+						<div class="network-section">
+							<h4>Services</h4>
+							{#if networkServices.length > 0}
+								<dl class="property-list">
+									{#each networkServices as service, index (`${service.name}-${service.protocol}-${service.address}-${service.port}-${index}`)}
+										<div class="property-row">
+											<dt>
+												{service.name}{#if service.source === 'docker'}
+													· Docker{/if}
+											</dt>
+											<dd>
+												{service.protocol}://{service.address}:{service.port}{#if service.target}
+													→ {service.target}{/if}
+											</dd>
+										</div>
+									{/each}
+								</dl>
+							{:else}
+								<p class="muted small">No listening services.</p>
+							{/if}
+						</div>
+					{:else if resource && resource.kind === 'container'}
+						{#if resourcePorts.length > 0}
+							<dl class="property-list">
+								{#each resourcePorts as port, index (`${port.host_port}-${port.container_port}-${port.protocol}-${index}`)}
+									<div class="property-row">
+										<dt>{port.host_ip || '0.0.0.0'}:{port.host_port}/{port.protocol}</dt>
+										<dd>→ container port {port.container_port}/{port.protocol}</dd>
+									</div>
+								{/each}
+							</dl>
+						{:else}
+							<p class="muted small">No published ports.</p>
+						{/if}
+					{:else}
+						<p class="muted small">No network information.</p>
+					{/if}
+				{:else if detailTab === 'storage'}
+					{#if storageLines.length > 0}
+						<dl class="property-list">
+							{#each storageLines as line, index (`${line.label}-${index}`)}
+								<div class="property-row">
+									<dt>{line.label}</dt>
+									<dd>{line.value}</dd>
+								</div>
+							{/each}
+						</dl>
+					{:else}
+						<p class="muted small">No storage reported.</p>
+					{/if}
+				{:else if detailTab === 'docker'}
+					{#if dockerDetailRows.length > 0}
+						<dl class="property-list">
+							{#each dockerDetailRows as row, index (`${row.label}-${index}`)}
+								<div class="property-row">
+									<dt>{row.label}</dt>
+									<dd>{row.value}</dd>
+								</div>
+							{/each}
+						</dl>
+					{:else}
+						<p class="muted small">Docker not detected.</p>
+					{/if}
+				{:else}
+					{#if proxmoxDetailRows.length > 0}
+						<dl class="property-list">
+							{#each proxmoxDetailRows as row, index (`${row.label}-${index}`)}
+								<div class="property-row">
+									<dt>{row.label}</dt>
+									<dd>{row.value}</dd>
+								</div>
+							{/each}
+						</dl>
+					{:else}
+						<p class="muted small">Proxmox not detected.</p>
+					{/if}
+				{/if}
+			</div>
 		</div>
 	{/if}
 
