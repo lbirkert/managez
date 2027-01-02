@@ -2,6 +2,12 @@
 
 This is the **managez** monorepo: a Rust server, an outbound Rust agent, and a SvelteKit frontend.
 
+## Style
+
+**This is the MOST IMPORTANT SECTION in this document. Keep it in mind at all times when making any UI or product decision.**
+
+- Hide content that is not important most of the time behind a second step or popup. Keep the main surface focused on the common path: move rarely used fields, advanced options, and clarifying copy into a dialog, popup, or later step instead of showing them permanently.
+
 ## Where things are
 
 - `crates/managez-server/` — Axum HTTP/WebSocket server, auth, projects, machine APIs and static frontend hosting.
