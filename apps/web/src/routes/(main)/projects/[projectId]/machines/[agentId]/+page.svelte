@@ -188,12 +188,11 @@
 	let loadedKey = '';
 	let detailsCopied = $state(false);
 	let detailsCopyTimer: ReturnType<typeof setTimeout> | undefined;
-	type DetailTab = 'info' | 'network' | 'storage' | 'docker' | 'proxmox';
+	type DetailTab = 'info' | 'network' | 'docker' | 'proxmox';
 	const detailTabs = $derived.by(() => {
 		const tabs: { id: DetailTab; label: string }[] = [
 			{ id: 'info', label: 'Machine Information' },
 			{ id: 'network', label: 'Network' },
-			{ id: 'storage', label: 'Storage' },
 			{ id: 'docker', label: 'Docker' }
 		];
 		if (hasProxmoxProvider) tabs.push({ id: 'proxmox', label: 'Proxmox' });
@@ -383,9 +382,6 @@
 		if (speed) return `${speed} MHz`;
 		return null;
 	});
-	const storageDevices = $derived(
-		Array.isArray(hostInfo?.storage_devices) ? hostInfo.storage_devices : []
-	);
 	const networkServices = $derived.by(() => {
 		const hostServices = Array.isArray(hostInfo?.network_services)
 			? hostInfo.network_services
@@ -498,18 +494,6 @@
 		];
 		return lines;
 	});
-	const storageLines = $derived.by(() => {
-		if (isResource) return [];
-		return storageDevices.map((device) => {
-			const parts: string[] = [];
-			if (device.model) parts.push(device.model);
-			if (device.kind) parts.push(device.kind);
-			if (device.size_bytes != null) parts.push(formatBytes(device.size_bytes));
-			if (device.mount_point) parts.push(device.mount_point);
-			if (device.file_system) parts.push(device.file_system);
-			return { label: device.name, value: parts.join(' · ') || '—' };
-		});
-	});
 	const dockerProvider = $derived(
 		providers.find((provider) => provider.provider === 'docker') ?? null
 	);
@@ -519,7 +503,7 @@
 	const dockerDetailRows = $derived(dockerProvider ? providerDetailRows(dockerProvider) : []);
 	const proxmoxDetailRows = $derived(proxmoxProvider ? providerDetailRows(proxmoxProvider) : []);
 	const detailLinesText = $derived.by(() => {
-		const lines = [...detailLines, ...storageLines];
+		const lines = [...detailLines];
 		for (const provider of providers) {
 			const rows = providerDetailRows(provider);
 			if (rows.length === 0) continue;
@@ -1475,19 +1459,6 @@
 						{/if}
 					{:else}
 						<p class="muted small">No network information.</p>
-					{/if}
-				{:else if detailTab === 'storage'}
-					{#if storageLines.length > 0}
-						<dl class="property-list">
-							{#each storageLines as line, index (`${line.label}-${index}`)}
-								<div class="property-row">
-									<dt>{line.label}</dt>
-									<dd>{line.value}</dd>
-								</div>
-							{/each}
-						</dl>
-					{:else}
-						<p class="muted small">No storage reported.</p>
 					{/if}
 				{:else if detailTab === 'docker'}
 					{#if dockerDetailRows.length > 0}
