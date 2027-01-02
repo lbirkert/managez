@@ -1,9 +1,11 @@
+use crate::security::auth::{
+    generate_opaque_token, hash_opaque_token, hash_password, normalize_email,
+};
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use chrono::{Duration as ChronoDuration, Utc};
-use managez_auth::{generate_opaque_token, hash_opaque_token, hash_password, normalize_email};
 use managez_core::next_id;
 use managez_db::{auth_token, user};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};

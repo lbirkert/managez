@@ -15,7 +15,6 @@ The workspace requires a running PostgreSQL database for the server. Set
 ```text
 crates/
   managez-core/       shared types, protocol, snowflake IDs, permissions
-  managez-auth/       Argon2id, token generation/hashing, email helpers
   managez-db/         SeaORM entities and connection setup
   managez-migration/  migrations
   managez-providers/  provider trait and legacy direct provider stubs
@@ -26,6 +25,18 @@ scripts/             agent/server install and uninstall scripts
 docs/                mdBook documentation + OpenAPI spec + Scalar page
 docker/              container builds for API and web
 ```
+
+Each crate has a short `README.md` explaining its purpose and files. Notable
+module boundaries:
+
+- `managez-agent/src/virtualization/` is split into `detection.rs`,
+  `docker.rs`, `proxmox.rs` and `mod.rs` (shared filesystem/file operations).
+- `managez-agent/src/hostinfo/network.rs` holds network device/service
+  collection; `hostinfo.rs` holds hardware/OS info.
+- `managez-server/src/security/` holds auth helpers and WebAuthn setup.
+- `managez-server/src/routes/agents/` splits machine routes into `console`,
+  `docker`, `files`, `records` and `scripts`; `routes/projects/` splits member,
+  role, guest, dismissal and invitation handlers.
 
 ## Just recipes
 

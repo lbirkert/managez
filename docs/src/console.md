@@ -1,133 +1,51 @@
-# Console & VNC
+# Console, VNC & Files
 
-Console and VNC are embedded at the bottom of each machine page. The panel
-starts as a black idle area with **VNC** and **Console** buttons, and expands
-to fill the viewport height while preserving the remote aspect ratio. A close
-button is overlaid in the corner while a session is active.
+Open any machine and use the panel at the bottom of the page to launch **Console**, **VNC** or **Files**. Buttons are shown only when the machine type and your permissions allow it.
 
-## Terminal
+## Console terminal
 
-The terminal uses xterm.js with the FitAddon. The browser opens a WebSocket:
+The Console button opens an embedded terminal in the browser, backed by a shell on the machine:
 
-```text
-/api/projects/{project_id}/agents/{agent_id}/terminal?cols=120&rows=32
-```
+- **Host machines** — a PTY shell on the host.
+- **Docker containers** — `docker exec` inside the container.
+- **Proxmox LXC containers** — `pct enter` into the container.
 
-For Docker/Proxmox resources:
+Proxmox QEMU VMs do not have a host terminal; use VNC instead or install an agent inside the guest.
 
-```text
-/api/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/terminal
-```
-
-The server authorizes `console.access`, verifies the machine belongs to the
-project and is online, then asks the agent to open a PTY session. For
-resources the agent chooses an appropriate program:
-
-- Docker: `docker exec -it <container> sh -c ...` (passing `DOCKER_HOST` when
-  needed);
-- Proxmox LXC: `pct enter <vmid>`.
-
-Proxmox QEMU VMs have no terminal; use VNC instead.
-
-Messages are JSON text frames:
-
-```json
-{ "type": "input", "data": "ls\n" }
-{ "type": "resize", "cols": 120, "rows": 32 }
-{ "type": "close" }
-```
-
-Server → client:
-
-```json
-{ "type": "output", "data": "<base64 bytes>" }
-{ "type": "closed", "reason": "..." }
-{ "type": "error", "message": "..." }
-```
-
-The terminal font uses JetBrains Mono with Symbols Nerd Font as a fallback so
-Nerd Font glyphs render. Other UI headings and labels use non-Nerd fonts.
-
-## Files
-
-The same panel has a **Files** button next to VNC and Console. It opens a real
-VS Code workbench running entirely in the browser, built on
-[`monaco-vscode-api`](https://github.com/CodinGame/monaco-vscode-api). The
-workbench is isolated in its own embedded page and uses a custom `managez://`
-filesystem provider rooted at `/` for the host or, on a running Docker or
-Proxmox LXC container page, for that container's filesystem. All editing runs
-in the browser; the server and agent only relay file operations as
-base64-encoded payloads through the agent RPC channel, so no code-server or
-other server-side editor runtime is needed.
-
-Actions include creating files and folders, editing with syntax highlighting
-and Ctrl/Cmd+S saving, renaming, deleting entries, and clipboard-based
-copy/move through the workbench. Copying a path into itself and deleting the
-filesystem root are rejected.
-
-Access is split between `files.read` (browse and view) and `files.write`
-(create, edit, copy, move, delete):
-
-```text
-GET  /api/projects/{project_id}/agents/{agent_id}/files?path=/etc
-GET  /api/projects/{project_id}/agents/{agent_id}/files/read?path=/etc/hosts
-PUT  /api/projects/{project_id}/agents/{agent_id}/files/write
-POST /api/projects/{project_id}/agents/{agent_id}/files/create
-POST /api/projects/{project_id}/agents/{agent_id}/files/delete
-POST /api/projects/{project_id}/agents/{agent_id}/files/transfer
-```
-
-Pass `resource_id=<container-id>` (query or JSON body depending on the
-endpoint) to target a Docker container or Proxmox LXC container instead of the
-host.
+Terminal sessions use a Nerd Font fallback so shell glyphs and prompts render correctly. Resize the browser window and the terminal resizes with it. Closing the panel ends the session. Opening a console requires the `console.access` permission.
 
 ## VNC
 
-The VNC panel embeds the official noVNC web UI from vendored static assets
-under `/novnc/`. It connects to:
+The VNC button embeds the official noVNC interface and connects to:
 
-```text
-/api/projects/{project_id}/agents/{agent_id}/vnc
-/api/projects/{project_id}/agents/{agent_id}/resources/{resource_id}/vnc
-```
+- A VNC server reachable from the host agent (default `127.0.0.1:5900`) for host machines.
+- A temporary Proxmox VNC proxy for Proxmox QEMU VMs and LXC containers.
 
-For host machines the WebSocket carries raw binary RFB frames between the
-browser and the agent's local VNC server. Credentials are collected by the
-standard noVNC dialog when the remote server requests them (macOS Screen
-Sharing commonly needs the host username and password).
+For hosts, the agent can auto-provision a local VNC server when running as root: `x11vnc` with `Xvfb` on Linux, or macOS Screen Sharing. If the agent runs as a normal user, start or enable VNC yourself. noVNC prompts for credentials when the remote VNC server asks for them (macOS Screen Sharing usually needs the host username and password).
 
-For Proxmox QEMU VMs the agent creates a temporary Proxmox VNC proxy with
-`pvesh create /nodes/{node}/qemu/{vmid}/vncproxy --websocket 1`, authenticates
-to that proxy with its one-time VNC password over a DES challenge, performs a
-plain no-auth RFB handshake with the browser, and then relays the framebuffer
-stream. Proxmox LXC containers and Docker containers use the terminal console
-(and Proxmox LXC containers can also use VNC)
-instead.
+VNC in the panel has controls for scaling, view-only mode, clipboard and **Show local cursor**.
 
-### macOS notes
+### Troubleshooting VNC
 
-- Screen Sharing is socket-activated. The agent enables and bootstraps
-  `com.apple.screensharing` but deliberately avoids `launchctl kickstart -k`,
-  which can cause ScreenCaptureKit to return black frames because the daemon
-  was not spawned in a viewer-connect context.
-- `VNCAlwaysStartOnConsole` is set so legacy noVNC clients attach to the
-  logged-in console session rather than a fresh login window.
-- Auto-provisioning requires root (`system` or `transient-root` mode). If the
-  agent runs as a user, start/enable Screen Sharing manually or run the agent
-  as root.
-- If frames are black, verify Screen Recording permission for the agent /
-  Screen Sharing in macOS System Settings.
+- If the connection closes with a reason like `connection refused`, make sure a VNC server is listening on the configured `vnc_target` and that the agent can reach it.
+- On macOS, Screen Sharing must be enabled and the agent should run as root for automatic provisioning. If frames are black, check Screen Recording permission for Screen Sharing/the agent in System Settings.
+- On Linux, automatic provisioning requires root and a loopback VNC target.
 
-### Error reporting
+## Files
 
-When the agent cannot connect to `vnc_target` (default `127.0.0.1:5900`) it
-returns a concise reason such as `connection refused`; the server closes the
-browser WebSocket with code `1011` and forwards the reason. Common causes:
+The Files button opens a full VS Code-style workbench directly in the browser, built on `monaco-vscode-api`. No server-side editor process is started; the server and agent only handle file operations.
 
-- no VNC server is listening on the configured host:port;
-- macOS Screen Sharing is disabled or the agent is not root;
-- `vnc_target` points to the wrong host/port.
+The workbench is rooted at `/` and works on:
 
-The vendored noVNC UI includes a **Show local cursor** setting (in addition to
-its standard scaling, view-only and clipboard controls) that toggles whether
-the local browser cursor or the remote framebuffer cursor is displayed.
+- the host filesystem for host machines;
+- the container filesystem for Docker containers;
+- the container filesystem for Proxmox LXC containers.
+
+You can browse folders, open and edit files with syntax highlighting, save with Ctrl/Cmd+S, create files and folders, rename, delete, and copy/cut/paste files using the workbench clipboard. Deleting the filesystem root and copying a path into itself are rejected.
+
+Permissions:
+
+- `files.read` — browse and open files.
+- `files.write` — create, edit, move, copy and delete.
+
+For Docker and LXC containers, the container must be running. Files is not available for Proxmox QEMU VMs; install an agent inside the VM if you need file access there.

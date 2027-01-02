@@ -10,20 +10,22 @@ name = "managez-server"
 path = "src/main.rs"
 
 [dependencies]
-managez-auth.workspace = true
 managez-core.workspace = true
 managez-db.workspace = true
 managez-providers.workspace = true
 
 anyhow.workspace = true
+argon2 = { version = "0.5", features = ["std"] }
 axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 futures-util.workspace = true
+hex = "0.4"
 lettre.workspace = true
 md-5.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 sea-orm = { version = "2.0", features = [
     "runtime-tokio-rustls",
@@ -34,6 +36,7 @@ sea-orm = { version = "2.0", features = [
 ] }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 totp-rs.workspace = true

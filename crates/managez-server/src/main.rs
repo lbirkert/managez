@@ -94,10 +94,10 @@ async fn config_otp(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
         .filter(managez_db::config_otp::Column::ExpiresAt.lte(now.fixed_offset()))
         .exec(&db)
         .await?;
-    let token = managez_auth::generate_opaque_token();
+    let token = crate::security::auth::generate_opaque_token();
     let row = managez_db::config_otp::ActiveModel {
         id: sea_orm::ActiveValue::Set(managez_core::next_id()),
-        token_hash: sea_orm::ActiveValue::Set(managez_auth::hash_opaque_token(&token)),
+        token_hash: sea_orm::ActiveValue::Set(crate::security::auth::hash_opaque_token(&token)),
         created_at: sea_orm::ActiveValue::Set(now.fixed_offset()),
         expires_at: sea_orm::ActiveValue::Set(
             (now + chrono::Duration::seconds(config_auth::CONFIG_OTP_TTL_SECS)).fixed_offset(),

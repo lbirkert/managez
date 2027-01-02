@@ -1,3 +1,4 @@
+use crate::security::auth::{generate_opaque_token, normalize_email};
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -5,7 +6,6 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use base64::Engine as _;
 use chrono::Utc;
-use managez_auth::{generate_opaque_token, normalize_email};
 use managez_core::{Permission, next_id};
 use managez_db::{agent, agent_resource, avatar, project, user};
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};

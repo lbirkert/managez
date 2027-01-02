@@ -1,3 +1,5 @@
+pub mod auth;
+
 use std::time::Duration;
 
 use webauthn_rs::prelude::{Url, Webauthn, WebauthnBuilder};

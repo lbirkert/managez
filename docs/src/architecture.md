@@ -13,11 +13,13 @@ Supporting crates:
 
 - `managez-core` — shared protocol types, snowflake IDs, permissions, provider
   trait and error types.
-- `managez-auth` — Argon2id password hashing, random token generation and
-  hashing, email normalization.
 - `managez-db` — SeaORM entities and connection setup.
 - `managez-migration` — versioned database migrations.
 - `managez-providers` — provider abstraction and legacy direct provider stubs.
+
+Server-side authentication helpers (Argon2id password hashing, token hashing,
+email normalization) live in `crates/managez-server/src/security/`, not in a
+separate crate. See [Development](development.md) for the module layout.
 
 ## Data flow
 
@@ -33,7 +35,8 @@ managez-agent (on each host)
    ├─ PTY shell / xterm.js
    ├─ RFB/VNC tunnel (local VNC server)
    ├─ Docker Engine API (unix socket / DOCKER_HOST)
-   └─ Proxmox VE (pvesh + /etc/pve)
+   ├─ Proxmox VE (pvesh + /etc/pve)
+   └─ host/container/LXC file operations
 ```
 
 All management traffic is initiated by the agent over an outbound WebSocket to

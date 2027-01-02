@@ -4,7 +4,6 @@ members = [
     "crates/managez-core",
     "crates/managez-migration",
     "crates/managez-db",
-    "crates/managez-auth",
     "crates/managez-providers",
     "crates/managez-server",
     "crates/managez-agent",
@@ -20,7 +19,6 @@ repository = "https://github.com/lbirkert/managez"
 managez-core = { version = "0.1.0", path = "crates/managez-core" }
 managez-db = { version = "0.1.0", path = "crates/managez-db" }
 managez-migration = { version = "0.1.0", path = "crates/managez-migration" }
-managez-auth = { version = "0.1.0", path = "crates/managez-auth" }
 managez-providers = { version = "0.1.0", path = "crates/managez-providers" }
 
 anyhow = "1"

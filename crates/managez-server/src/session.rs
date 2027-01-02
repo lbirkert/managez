@@ -1,5 +1,5 @@
+use crate::security::auth::{generate_session_token, hash_session_token};
 use chrono::{Duration, Utc};
-use managez_auth::{generate_session_token, hash_session_token};
 use managez_core::next_id;
 use managez_db::{session, user};
 use sea_orm::{

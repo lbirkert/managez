@@ -2390,18 +2390,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "managez-auth"
-version = "0.1.0"
-dependencies = [
- "argon2 0.5.3",
- "base64 0.22.1",
- "hex",
- "rand 0.8.8",
- "sha2 0.10.9",
- "thiserror 2.0.27",
-]
-
-[[package]]
 name = "managez-core"
 version = "0.1.0"
 dependencies = [
@@ -2447,22 +2435,25 @@ name = "managez-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "argon2 0.5.3",
  "axum",
  "base64 0.22.1",
  "chrono",
  "clap",
  "dotenvy",
  "futures-util",
+ "hex",
  "lettre",
- "managez-auth",
  "managez-core",
  "managez-db",
  "managez-providers",
  "md-5 0.10.6",
+ "rand 0.8.8",
  "reqwest",
  "sea-orm",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.27",
  "tokio",
  "totp-rs",

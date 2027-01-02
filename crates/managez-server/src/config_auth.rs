@@ -1,9 +1,9 @@
+use crate::security::auth::hash_opaque_token;
 use axum::extract::FromRequestParts;
 use axum::http::HeaderMap;
 use axum::http::header::COOKIE;
 use axum::http::request::Parts;
 use chrono::{Duration, Utc};
-use managez_auth::hash_opaque_token;
 use managez_db::config_otp;
 use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 

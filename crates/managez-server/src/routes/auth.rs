@@ -1,10 +1,12 @@
+use crate::security::auth::{
+    AuthError, hash_password, is_valid_email, normalize_email, verify_password,
+};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use managez_auth::{AuthError, hash_password, is_valid_email, normalize_email, verify_password};
 use managez_core::next_id;
 use managez_db::{membership, project, session, user};
 use sea_orm::{

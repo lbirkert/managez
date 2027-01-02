@@ -2,63 +2,35 @@
 
 ![managez logo](assets/logo.svg)
 
-**managez** is a self-hosted control plane for managing machines, Docker
-containers and Proxmox VE workloads from one browser dashboard. It is designed
-around a small outbound agent: hosts connect to the server, so no inbound
-firewall ports or NAT forwarding are required.
+**managez** is a self-hosted control panel for managing standalone servers, Docker hosts and Proxmox VE from one browser. Each managed host runs a small agent that connects out to the server, so you do not need inbound firewall ports, NAT forwarding or SSH access for day-to-day management.
 
-The project takes inspiration from [Cockpit](https://cockpit-project.org/) for
-day-to-day host management, [OpenRPort](https://github.com/openrport/openrport)
-for the outbound-agent architecture, and
-[cfcenter](https://github.com/PyKestrel/cfcenter) for its Proxmox-oriented
-resource view.
+## What you can do
 
-## What it does
+- **Monitor machines** — live CPU, memory and disk usage with history charts.
+- **Control workloads** — start, stop and restart containers and VMs; shut down or reboot hosts.
+- **Open a console** — terminal, VNC, and a browser-side VS Code-style file editor.
+- **Manage Docker** — create, edit, start, stop and inspect containers and their logs.
+- **Manage Proxmox VE** — see QEMU VMs and LXC containers, control them, open their consoles and browse LXC files.
+- **Share projects** — invite users, configure role defaults and per-user allow/deny permission rules, or enable read-only guest access.
+- **Stay secure** — two-factor authentication, passkeys, email verification, password reset and revocable sessions.
+- **Keep things updated** — agents update themselves and the server can be updated from the web UI.
 
-- **Live monitoring** — CPU, memory and disk usage per machine, with colored
-  history charts and absolute + percentage values.
-- **Machine control** — shutdown and reboot for hosts; start, stop and restart
-  for virtual workloads.
-- **Console and VNC** — an embedded terminal and an official noVNC session
-  directly inside the machine page.
-- **Flat machine model** — standalone hosts, Docker containers and Proxmox
-  VMs/LXCs are all machines. Each one has its own page, avatar, metrics and
-  lifecycle actions.
-- **Automatic discovery** — invite a host and its agent detects Docker or
-  Proxmox VE automatically, then reports its provider details and children.
-- **Multi-user projects** — projects and shared projects with dismiss/restore,
-  invitations, roles, firewall-style per-user permission rules, optional guest
-  access, and audit events.
-- **Strong authentication** — Argon2id passwords, TOTP two-factor
-  authentication with downloadable recovery codes, passkeys/WebAuthn and
-  revocable sessions.
-- **Self-updating agents** — agents compare their build version with the
-  server and update themselves on reconnect, with no persistent build cache.
-- **Single-binary-friendly deployment** — the Rust server can serve the static
-  SvelteKit frontend via `WEB_DIR`; Docker Compose, Linux and Windows installers
-  are provided.
+New here? Start with [Quick start](quickstart.md). For all feature documentation use the navigation, and see [FAQ](faq.md) for common questions.
 
-## Documentation map
+## Feature guides
 
-- [Architecture](architecture.md) explains the server, agent, web app and
-  database and how they fit together.
-- [Machines & virtualization](machines.md) covers the flat machine model,
-  machine API keys, Docker and Proxmox discovery.
-- [Agent](agent.md) describes enrollment, heartbeat protocol, install modes and
-  automatic updates.
-- [Console & VNC](console.md) explains the WebSocket tunnels and VNC
-  provisioning.
-- [Security & authentication](security.md) details sessions, 2FA, passkeys,
-  RBAC and security boundaries.
-- [Deployment](deployment.md) covers Docker, release installers and GitHub
-  Pages.
-- [Development](development.md) describes the workspace, `just` recipes and
-  tests.
-- [API reference](api.md) links to the interactive Scalar documentation
-  generated from the OpenAPI specification.
+- [Machines & monitoring](machines.md) — the machine list, details, metrics, network information and actions.
+- [Docker containers](docker.md) — discovery, creating and editing containers, logs and ports.
+- [Proxmox VE](proxmox.md) — VMs, LXC containers, consoles and limitations.
+- [Console, VNC & Files](console.md) — remote terminals, VNC sessions and the file workbench.
+- [Projects & permissions](permissions.md) — roles, firewall-style rules, guest access and shared projects.
+- [Security & authentication](security.md) — account security, 2FA, passkeys and machine keys.
+- [Server configuration & updates](configuration.md) — the `/config` dashboard, mail and server updates.
 
-## Status
+## Advanced documentation
 
-managez is under active development. The core agent, machine, Docker, Proxmox
-VE, console/VNC, authentication and deployment flows are implemented; the API
-may still change between releases.
+- [Architecture](architecture.md)
+- [Agent](agent.md)
+- [Deployment](deployment.md)
+- [Development](development.md)
+- [API reference](api.md)
