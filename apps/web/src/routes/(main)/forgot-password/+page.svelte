@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import AuthShell from '#lib/AuthShell.svelte';
 	import { api, responseError } from '#lib/state.svelte.js';
 
-	let email = $state('');
+	let email = $state(page.url.searchParams.get('email') ?? '');
 	let busy = $state(false);
 	let error = $state('');
 	let message = $state('');

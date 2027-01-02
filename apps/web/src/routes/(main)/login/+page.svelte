@@ -3,11 +3,10 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import AuthShell from '#lib/AuthShell.svelte';
-	import Popup from '#lib/Popup.svelte';
 	import { api, defaultProjectHref, loadMe, responseError, session } from '#lib/state.svelte.js';
 	import { getPasskey, passkeyErrorMessage, passkeysAvailable } from '#lib/webauthn.js';
 
-	type LoginStep = 'email' | 'auth' | 'totp';
+	type LoginStep = 'email' | 'auth' | 'guest' | 'totp';
 
 	let step = $state<LoginStep>('email');
 	let email = $state('');
@@ -23,8 +22,8 @@
 	let guestEnabled = $state(false);
 	let guestBusy = $state(false);
 	let guestName = $state('');
-	let guestDialogOpen = $state(false);
 	let guestError = $state('');
+	let authMode = $state<'passkey' | 'password'>('password');
 
 	const redirect = $derived.by(() => {
 		const value = page.url.searchParams.get('redirect') ?? '';
@@ -32,6 +31,9 @@
 	});
 	const signupHref = $derived(
 		redirect ? `/signup?redirect=${encodeURIComponent(redirect)}` : '/signup'
+	);
+	const forgotHref = $derived(
+		email.trim() ? `/forgot-password?email=${encodeURIComponent(email.trim())}` : '/forgot-password'
 	);
 	const canUsePasskey = passkeysAvailable();
 
@@ -47,16 +49,28 @@
 		}
 	});
 
-	function openGuestDialog() {
+	function startGuest() {
 		guestName = '';
 		guestError = '';
-		guestDialogOpen = true;
+		error = '';
+		step = 'guest';
 	}
 
-	function closeGuestDialog() {
-		if (guestBusy) return;
-		guestDialogOpen = false;
+	function backToEmail() {
+		step = 'email';
+		guestName = '';
 		guestError = '';
+		error = '';
+	}
+
+	function choosePassword() {
+		authMode = 'password';
+		error = '';
+	}
+
+	function choosePasskey() {
+		authMode = 'passkey';
+		error = '';
 	}
 
 	async function continueAsGuest(event: SubmitEvent) {
@@ -113,6 +127,7 @@
 			email = trimmed;
 			passkeyAvailable = Boolean(payload.passkey_available);
 			password = '';
+			authMode = canUsePasskey && passkeyAvailable ? 'passkey' : 'password';
 			step = 'auth';
 		} catch {
 			error = 'API unreachable';
@@ -125,6 +140,7 @@
 		step = 'email';
 		password = '';
 		passkeyAvailable = false;
+		authMode = 'password';
 		challengeToken = '';
 		code = '';
 		error = '';
@@ -287,49 +303,92 @@
 				Change account
 			</button>
 		</div>
-		{#if canUsePasskey && passkeyAvailable}
-			<button class="secondary" type="button" onclick={signInWithPasskey} disabled={busy}>
+		{#if canUsePasskey && passkeyAvailable && authMode === 'passkey'}
+			<button
+				class="auth-passkey-button"
+				type="button"
+				onclick={signInWithPasskey}
+				disabled={busy}
+			>
 				{busy ? 'Waiting for passkey…' : 'Sign in with a passkey'}
 			</button>
-			<div class="auth-divider"><span>or</span></div>
-		{/if}
-		<form onsubmit={submitAuth}>
-			<label>
-				Password
-				<input
-					type="password"
-					required
-					minlength="12"
-					bind:value={password}
-					autocomplete="current-password"
-				/>
-			</label>
 			{#if error}
 				<p class="error">{error}</p>
-				{#if error.toLowerCase().includes('verify your email')}
-					{#if resendMessage}
-						<p class="ok">{resendMessage}</p>
+			{/if}
+			<div class="auth-links">
+				<button class="link" type="button" onclick={choosePassword} disabled={busy}>
+					Sign in with password
+				</button>
+				<a class="link" href={forgotHref}>Forgot password?</a>
+			</div>
+		{:else}
+			{#if canUsePasskey && passkeyAvailable}
+				<button
+					class="link auth-passkey-link"
+					type="button"
+					onclick={choosePasskey}
+					disabled={busy}
+				>
+					Sign in with a passkey
+				</button>
+			{/if}
+			<form onsubmit={submitAuth}>
+				<label>
+					Password
+					<input
+						type="password"
+						required
+						minlength="12"
+						bind:value={password}
+						autocomplete="current-password"
+					/>
+				</label>
+				{#if error}
+					<p class="error">{error}</p>
+					{#if error.toLowerCase().includes('verify your email')}
+						{#if resendMessage}
+							<p class="ok">{resendMessage}</p>
+						{/if}
+						{#if resendError}
+							<p class="error">{resendError}</p>
+						{/if}
+						<button
+							class="link"
+							type="button"
+							onclick={resendVerification}
+							disabled={resendBusy}
+						>
+							{resendBusy ? 'Sending…' : 'Resend verification email'}
+						</button>
 					{/if}
-					{#if resendError}
-						<p class="error">{resendError}</p>
-					{/if}
-					<button
-						class="link"
-						type="button"
-						onclick={resendVerification}
-						disabled={resendBusy}
-					>
-						{resendBusy ? 'Sending…' : 'Resend verification email'}
-					</button>
 				{/if}
+				<button type="submit" disabled={busy}>
+					{busy ? 'Signing in…' : 'Sign in'}
+				</button>
+				<a class="link" href={forgotHref}>Forgot password?</a>
+			</form>
+		{/if}
+	{:else if step === 'guest'}
+		<form onsubmit={continueAsGuest}>
+			<label>
+				Display name
+				<input
+					type="text"
+					required
+					maxlength="64"
+					bind:value={guestName}
+					autocomplete="nickname"
+				/>
+			</label>
+			{#if guestError}
+				<p class="error">{guestError}</p>
 			{/if}
-			<button type="submit" disabled={busy}>
-				{busy ? 'Signing in…' : 'Sign in'}
+			<button type="submit" disabled={guestBusy || busy}>
+				{guestBusy ? 'Entering…' : 'Continue as guest'}
 			</button>
-			<a class="link" href="/forgot-password">Forgot password?</a>
-			{#if canUsePasskey && !passkeyAvailable}
-				<p class="muted small">No passkey is registered for this account.</p>
-			{/if}
+			<button class="link" type="button" onclick={backToEmail} disabled={guestBusy || busy}>
+				Back to sign in
+			</button>
 		</form>
 	{:else}
 		<form onsubmit={submitEmail}>
@@ -345,48 +404,13 @@
 				{busy ? 'Checking…' : 'Next'}
 			</button>
 			<a class="link" href={signupHref}>Need an account? Register</a>
+			<a class="link" href="/forgot-password">Forgot password?</a>
 		</form>
 		{#if guestEnabled}
 			<div class="auth-divider"><span>or</span></div>
-			<button type="button" class="secondary" onclick={openGuestDialog} disabled={busy}>
+			<button type="button" class="secondary" onclick={startGuest} disabled={busy}>
 				Continue as guest
 			</button>
 		{/if}
 	{/if}
 </AuthShell>
-
-<Popup
-	open={guestDialogOpen}
-	title="Continue as guest"
-	size="sm"
-	onclose={closeGuestDialog}
->
-	<form id="guest-form" class="popup-form" onsubmit={continueAsGuest}>
-		<label>
-			Display name
-			<input
-				type="text"
-				required
-				maxlength="64"
-				bind:value={guestName}
-				autocomplete="nickname"
-			/>
-		</label>
-		{#if guestError}
-			<p class="error">{guestError}</p>
-		{/if}
-	</form>
-	{#snippet footer()}
-		<button
-			type="button"
-			class="secondary small-btn"
-			disabled={guestBusy}
-			onclick={closeGuestDialog}
-		>
-			Cancel
-		</button>
-		<button type="submit" form="guest-form" class="small-btn" disabled={guestBusy || busy}>
-			{guestBusy ? 'Entering…' : 'Continue as guest'}
-		</button>
-	{/snippet}
-</Popup>

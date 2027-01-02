@@ -635,12 +635,29 @@ body.resizing-sidebar {
 	background: var(--bg-sub);
 }
 
-.content .card > .card-head:first-child h3 {
+.content .card > .card-head:first-child h3,
+.section-card > .section-card-head h3 {
+	margin: 0;
 	font-family: var(--font-mono);
 	font-size: 0.72rem;
 	font-weight: 600;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
+}
+
+.section-card {
+	display: grid;
+	gap: 0.65rem;
+	align-content: start;
+}
+
+.section-card > .section-card-head {
+	align-items: center;
+	margin: -1.25rem -1.25rem 0.95rem;
+	padding: 0.62rem 1rem;
+	border-bottom: 1px solid var(--border);
+	border-radius: var(--radius-3) var(--radius-3) 0 0;
+	background: var(--bg-sub);
 }
 
 .content .card.empty > h3:first-child {
@@ -1229,6 +1246,26 @@ body.resizing-sidebar {
 
 .auth-card > button.secondary {
 	width: 100%;
+	margin-top: 1rem;
+}
+
+.auth-passkey-button {
+	width: 100%;
+	margin-top: 1rem;
+}
+
+.auth-passkey-link {
+	display: block;
+	margin-top: 1rem;
+	text-align: left;
+}
+
+.auth-links {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.5rem;
+	margin-top: 1rem;
 }
 
 .auth-divider {
@@ -2238,10 +2275,26 @@ body.resizing-sidebar {
 	cursor: pointer;
 }
 
-.machine-info-tab:hover,
+.machine-info-tab:hover:not(:disabled),
 .machine-info-tab.active {
 	background: var(--surface-hover);
 	color: var(--text);
+}
+
+.logs-section {
+	margin-top: 0.85rem;
+}
+
+.logs-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	margin-bottom: 0.35rem;
+}
+
+.logs-section-head h4 {
+	margin: 0;
 }
 
 .machine-info-card .network-section + .network-section {
@@ -2958,10 +3011,7 @@ body.resizing-sidebar {
 	grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
 }
 
-.permissions-sidebar,
-.permissions-main,
-.members-card,
-.invitations-card {
+.permissions-sidebar {
 	display: grid;
 	gap: 0.65rem;
 	align-content: start;
@@ -3073,21 +3123,6 @@ body.resizing-sidebar {
 	padding: 0.1rem 0.35rem;
 	font-size: 0.7rem;
 	line-height: 1;
-}
-
-.permissions-main-head {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 0.75rem;
-	flex-wrap: wrap;
-	padding-bottom: 0.65rem;
-	border-bottom: 1px solid var(--border);
-}
-
-.permissions-main-head h3,
-.permissions-main-head p {
-	margin: 0;
 }
 
 .role-edit-actions {
@@ -3368,7 +3403,7 @@ body.resizing-sidebar {
 	margin-left: auto;
 }
 
-.members-card-head .search-input {
+.section-card-head .search-input {
 	width: min(100%, 260px);
 }
 
@@ -3450,23 +3485,6 @@ button.entity-selector-option:hover:not(:disabled) {
 .selector-empty {
 	padding: 0.45rem 0.55rem;
 	margin: 0;
-}
-
-.roles-card {
-	display: grid;
-	gap: 0.65rem;
-	align-content: start;
-}
-
-.roles-card-head {
-	display: flex;
-	align-items: center;
-	gap: 0.6rem;
-	flex-wrap: wrap;
-}
-
-.roles-card .search-input {
-	width: min(100%, 220px);
 }
 
 .role-create-form {
@@ -3609,25 +3627,6 @@ button.danger-icon:hover:not(:disabled) {
 	color: var(--color-offline);
 }
 
-.permissions-main {
-	display: grid;
-	gap: 0.65rem;
-	align-content: start;
-}
-
-.permissions-main-head {
-	align-items: center;
-}
-
-.content .card > .card-head.permissions-main-head:first-child h3 {
-	margin: 0;
-	font-family: inherit;
-	font-size: 0.92rem;
-	font-weight: 600;
-	letter-spacing: -0.015em;
-	text-transform: none;
-}
-
 .member-heading {
 	display: flex;
 	align-items: center;
@@ -3736,18 +3735,6 @@ button.tri-option.active:disabled {
 	gap: 0.65rem;
 	flex-wrap: wrap;
 	padding-top: 0.35rem;
-}
-
-.members-card,
-.invitations-card {
-	display: grid;
-	gap: 0.65rem;
-	align-content: start;
-}
-
-.members-card .card-head,
-.invitations-card .card-head {
-	margin: 0;
 }
 
 .member-list,
@@ -4063,8 +4050,7 @@ button.role-picker-option:hover:not(:disabled) {
 	}
 
 	.entity-selector,
-	.members-card-head .search-input,
-	.roles-card .search-input {
+	.section-card-head .search-input {
 		width: 100%;
 		flex: 1 1 auto;
 		min-width: 0;

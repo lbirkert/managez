@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { Check, Copy, Pencil, Plus, X } from '@lucide/svelte';
 	import Avatar from '#lib/Avatar.svelte';
+	import { colorizeAnsi } from '#lib/ansi.js';
 	import MetricChart from '#lib/MetricChart.svelte';
 	import Popup from '#lib/Popup.svelte';
 	import { confirmAction } from '#lib/confirm.svelte.js';
@@ -187,14 +188,17 @@
 	let loadedKey = '';
 	let detailsCopied = $state(false);
 	let detailsCopyTimer: ReturnType<typeof setTimeout> | undefined;
-	const detailTabs = [
-		{ id: 'info', label: 'Info' },
-		{ id: 'network', label: 'Network' },
-		{ id: 'storage', label: 'Storage' },
-		{ id: 'docker', label: 'Docker' },
-		{ id: 'proxmox', label: 'Proxmox' }
-	] as const;
-	type DetailTab = (typeof detailTabs)[number]['id'];
+	type DetailTab = 'info' | 'network' | 'storage' | 'docker' | 'proxmox';
+	const detailTabs = $derived.by(() => {
+		const tabs: { id: DetailTab; label: string }[] = [
+			{ id: 'info', label: 'Machine Information' },
+			{ id: 'network', label: 'Network' },
+			{ id: 'storage', label: 'Storage' },
+			{ id: 'docker', label: 'Docker' }
+		];
+		if (hasProxmoxProvider) tabs.push({ id: 'proxmox', label: 'Proxmox' });
+		return tabs;
+	});
 	let detailTab = $state<DetailTab>('info');
 	let installOpen = $state(false);
 	let installLoading = $state(false);
@@ -262,6 +266,7 @@
 	let logsLoading = $state(false);
 	let logsError = $state('');
 	let logsKey = '';
+	const logSegments = $derived.by(() => colorizeAnsi(containerLogs));
 
 	const filteredDockerApps = $derived.by(() => {
 		const query = imageQuery.trim().toLowerCase();
@@ -380,9 +385,6 @@
 	});
 	const storageDevices = $derived(
 		Array.isArray(hostInfo?.storage_devices) ? hostInfo.storage_devices : []
-	);
-	const networkDevices = $derived(
-		Array.isArray(hostInfo?.network_devices) ? hostInfo.network_devices : []
 	);
 	const networkServices = $derived.by(() => {
 		const hostServices = Array.isArray(hostInfo?.network_services)
@@ -1342,7 +1344,7 @@
 		<div class="histogram-grid">
 			<MetricChart
 				title="Average CPU usage"
-				subtitle="Last 60 minutes"
+				subtitle="Used of total"
 				samples={cpuSeries}
 				unit="%"
 				max={100}
@@ -1417,41 +1419,40 @@
 							</div>
 						{/each}
 					</dl>
+					{#if canViewLogs && isResource && resource && hasDockerProvider && resource.kind === 'container'}
+						<section class="logs-section">
+							<div class="logs-section-head">
+								<h4>Container logs</h4>
+								<button
+									type="button"
+									class="secondary small-btn"
+									disabled={logsLoading}
+									onclick={() => loadContainerLogs()}
+								>
+									{logsLoading ? 'Refreshing…' : 'Refresh'}
+								</button>
+							</div>
+							{#if logsError}
+								<p class="error small">{logsError}</p>
+							{:else if logsLoading && !containerLogs}
+								<p class="muted small">Loading container logs…</p>
+							{:else if !containerLogs}
+								<p class="muted small">No log output.</p>
+							{:else}
+								<pre class="container-logs">{#each logSegments as segment, index (index)}{#if segment.style}<span style={segment.style}>{segment.text}</span>{:else}{segment.text}{/if}{/each}</pre>
+							{/if}
+						</section>
+					{/if}
 				{:else if detailTab === 'network'}
 					{#if !isResource}
-						<div class="network-section">
-							<h4>Devices</h4>
-							{#if networkDevices.length > 0}
-								<dl class="property-list">
-									{#each networkDevices as device (device.name)}
-										<div class="property-row">
-											<dt>{device.name}</dt>
-											<dd>
-												{device.addresses.length > 0 ? device.addresses.join(', ') : 'no address'}{#if device.mac_address}
-													· {device.mac_address}{/if}{#if device.mtu}
-													· MTU {device.mtu}{/if}
-											</dd>
-										</div>
-									{/each}
-								</dl>
-							{:else}
-								<p class="muted small">No network devices.</p>
-							{/if}
-						</div>
 						<div class="network-section">
 							<h4>Services</h4>
 							{#if networkServices.length > 0}
 								<dl class="property-list">
 									{#each networkServices as service, index (`${service.name}-${service.protocol}-${service.address}-${service.port}-${index}`)}
 										<div class="property-row">
-											<dt>
-												{service.name}{#if service.source === 'docker'}
-													· Docker{/if}
-											</dt>
-											<dd>
-												{service.protocol}://{service.address}:{service.port}{#if service.target}
-													→ {service.target}{/if}
-											</dd>
+											<dt>{service.address}:{service.port}/{service.protocol}</dt>
+											<dd>→ {service.name}</dd>
 										</div>
 									{/each}
 								</dl>
@@ -1516,31 +1517,6 @@
 					{/if}
 				{/if}
 			</div>
-		</div>
-	{/if}
-
-	{#if canViewLogs && isResource && resource && hasDockerProvider && resource.kind === 'container'}
-		<div class="card container-logs-card">
-			<div class="card-head">
-				<h3>Container logs</h3>
-				<button
-					type="button"
-					class="secondary small-btn"
-					disabled={logsLoading}
-					onclick={() => loadContainerLogs()}
-				>
-					{logsLoading ? 'Refreshing…' : 'Refresh'}
-				</button>
-			</div>
-			{#if logsError}
-				<p class="error small">{logsError}</p>
-			{:else if logsLoading && !containerLogs}
-				<p class="muted small">Loading container logs…</p>
-			{:else if !containerLogs}
-				<p class="muted small">No log output.</p>
-			{:else}
-				<pre class="container-logs">{containerLogs}</pre>
-			{/if}
 		</div>
 	{/if}
 

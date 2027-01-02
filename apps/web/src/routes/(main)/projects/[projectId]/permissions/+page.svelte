@@ -457,6 +457,12 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
+	<section class="section-head">
+		<div>
+			<h2>Permissions</h2>
+			<p class="muted">Configure roles and permission rules for members.</p>
+		</div>
+	</section>
 	{#if loadError}
 		<p class="error">{loadError}</p>
 	{/if}
@@ -464,8 +470,8 @@
 		<p class="error">{actionError}</p>
 	{/if}
 
-	<section class="card roles-card">
-		<div class="card-head roles-card-head">
+	<section class="card section-card roles-card">
+		<div class="card-head section-card-head">
 			<h3>Roles</h3>
 			<div class="card-actions">
 				<input
@@ -543,8 +549,8 @@
 		{/if}
 	</section>
 
-	<section class="card permissions-main">
-		<div class="card-head permissions-main-head">
+	<section class="card section-card permissions-main">
+		<div class="card-head section-card-head">
 			<h3>Rules</h3>
 			<div class="entity-selector card-actions">
 				<input

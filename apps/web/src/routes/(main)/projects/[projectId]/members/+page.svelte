@@ -398,6 +398,12 @@
 		<a class="btn" href="/projects">Back to projects</a>
 	</div>
 {:else}
+	<section class="section-head">
+		<div>
+			<h2>Members</h2>
+			<p class="muted">Manage project members, roles and invitations.</p>
+		</div>
+	</section>
 	{#if loadError}
 		<p class="error">{loadError}</p>
 	{/if}
@@ -408,8 +414,8 @@
 		<p class="ok">{actionMessage}</p>
 	{/if}
 
-	<section class="card members-card">
-		<div class="card-head members-card-head">
+	<section class="card section-card members-card">
+		<div class="card-head section-card-head">
 			<h3>Members</h3>
 			<div class="card-actions">
 				<input
@@ -522,8 +528,8 @@
 		{/if}
 	</section>
 
-	<section class="card invitations-card">
-		<div class="card-head">
+	<section class="card section-card invitations-card">
+		<div class="card-head section-card-head">
 			<h3>Invitations</h3>
 			{#if canManage}
 				<div class="card-actions">
